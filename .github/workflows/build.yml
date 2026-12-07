@@ -1,0 +1,71 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python packages
+        run: pip install -r requirements.txt pyinstaller
+      - name: Download ffmpeg (gyan.dev essentials, includes libtheora + libmp3lame)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_raw
+          New-Item -ItemType Directory -Force ffmpeg | Out-Null
+          $bin = Get-ChildItem ffmpeg_raw -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $bin.FullName ffmpeg\ffmpeg.exe
+          $lic = Get-ChildItem ffmpeg_raw -Recurse -Filter LICENSE | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName ffmpeg\FFMPEG_LICENSE.txt } else { Set-Content ffmpeg\FFMPEG_LICENSE.txt "FFmpeg is licensed under GPL v3. See https://ffmpeg.org/legal.html" }
+          .\ffmpeg\ffmpeg.exe -hide_banner -encoders | Select-String "libtheora|libmp3lame"
+      - name: Build
+        run: >
+          pyinstaller --noconfirm --windowed --name "ENSO Level Tool"
+          --add-binary "ffmpeg/ffmpeg.exe;."
+          --add-data "ffmpeg/FFMPEG_LICENSE.txt;."
+          --add-data "THIRD_PARTY.md;."
+          run_enso_tool.py
+      - name: Smoke test (frozen exe finds ffmpeg and encoders)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/ENSO Level Tool/ENSO Level Tool.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "dist/ENSO Level Tool/selftest.txt"
+          Remove-Item "dist/ENSO Level Tool/selftest.txt"
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist/ENSO Level Tool" -DestinationPath ENSO-Level-Tool-win64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ENSO-Level-Tool-win64
+          path: ENSO-Level-Tool-win64.zip
+      - name: Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ENSO-Level-Tool-win64.zip

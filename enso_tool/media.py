@@ -1,0 +1,196 @@
+"""ffmpeg 로 하는 일: 음원 추출, ogv 변환, 싱크 검사, 길이 확인."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+
+import numpy as np
+
+MAX_HEIGHT = 1080
+MAX_WIDTH = 1920
+MAX_FPS = 60
+SYNC_RATE = 8000           # 싱크 검사용 샘플레이트
+SYNC_SECONDS = 90          # 앞부분 몇 초로 검사할지
+SYNC_MAX_LAG = 5.0         # 찾을 최대 어긋남 (초)
+SYNC_FIX_THRESHOLD_MS = 10
+
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+def _bin(name: str) -> str:
+    """exe 옆이나 PyInstaller 묶음 안의 ffmpeg 를 우선 사용."""
+    exe = name + (".exe" if sys.platform == "win32" else "")
+    for base in (getattr(sys, "_MEIPASS", None), os.path.dirname(sys.executable),
+                 os.path.dirname(os.path.abspath(__file__))):
+        if base:
+            for p in (os.path.join(base, exe), os.path.join(base, "ffmpeg", exe)):
+                if os.path.isfile(p):
+                    return p
+    found = shutil.which(name)
+    if not found:
+        raise RuntimeError(f"{name} 를 찾지 못했어요. 프로그램 폴더에 {exe} 가 있어야 해요.")
+    return found
+
+
+def _run(args: list[str], **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, creationflags=_NO_WINDOW, **kw)
+
+
+@dataclass
+class Probe:
+    duration_ms: int
+    has_audio: bool
+    has_video: bool
+    width: int = 0
+    height: int = 0
+    fps: float = 0.0
+
+
+def probe(path: str) -> Probe:
+    """ffmpeg -i 출력으로 길이/트랙 정보를 읽는다 (ffprobe 없이)."""
+    r = _run([_bin("ffmpeg"), "-hide_banner", "-i", path])
+    err = r.stderr.decode("utf-8", "replace")
+    if "Invalid data" in err or "No such file" in err:
+        raise RuntimeError("파일을 읽지 못했어요: " + err[-300:])
+    p = Probe(0, False, False)
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
+    if m:
+        p.duration_ms = int((int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) * 1000)
+    for line in err.splitlines():
+        if "Stream #" not in line:
+            continue
+        if "Audio:" in line:
+            p.has_audio = True
+        elif "Video:" in line and "attached pic" not in line and not p.has_video:
+            p.has_video = True
+            sm = re.search(r",\s*(\d{2,5})x(\d{2,5})", line)
+            if sm:
+                p.width, p.height = int(sm.group(1)), int(sm.group(2))
+            fm = re.search(r"([\d.]+)\s*fps", line) or re.search(r"([\d.]+)\s*tbr", line)
+            if fm:
+                p.fps = float(fm.group(1))
+    return p
+
+
+def extract_mp3(src: str, dst: str) -> None:
+    r = _run([_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-vn", "-map", "0:a:0",
+              "-c:a", "libmp3lame", "-b:a", "320k", dst])
+    if r.returncode != 0:
+        raise RuntimeError("음원 추출 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
+
+
+def _decode_mono(path: str, seconds: float = SYNC_SECONDS) -> np.ndarray:
+    r = _run([_bin("ffmpeg"), "-v", "error", "-i", path, "-vn", "-map", "0:a:0",
+              "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(SYNC_RATE), "-t", str(seconds), "-f", "f32le", "-"])
+    if r.returncode != 0:
+        raise RuntimeError("소리를 읽지 못했어요: " + r.stderr.decode("utf-8", "replace")[-300:])
+    return np.frombuffer(r.stdout, dtype=np.float32).astype(np.float64)
+
+
+@dataclass
+class SyncResult:
+    lag_ms: int          # + : 영상 속 소리가 mp3 보다 늦음 (영상 앞을 잘라야 함)
+    confidence: float    # 0~1, 0.5 이상이면 믿을 만함
+
+    @property
+    def reliable(self) -> bool:
+        return self.confidence >= 0.5
+
+    def describe(self) -> str:
+        if not self.reliable:
+            return "영상의 소리가 레벨 음원과 달라서 싱크를 확인하지 못했어요"
+        if abs(self.lag_ms) <= SYNC_FIX_THRESHOLD_MS:
+            return f"싱크가 맞아요 (차이 {self.lag_ms:+d}ms)"
+        return f"영상이 {abs(self.lag_ms)}ms {'늦어요' if self.lag_ms > 0 else '빨라요'}"
+
+
+def measure_sync(video: str, audio: str) -> SyncResult:
+    a = _decode_mono(audio)
+    v = _decode_mono(video, SYNC_SECONDS + SYNC_MAX_LAG)
+    return _xcorr(a, v)
+
+
+def _xcorr(a: np.ndarray, v: np.ndarray) -> SyncResult:
+    if len(a) < SYNC_RATE or len(v) < SYNC_RATE:
+        return SyncResult(0, 0.0)
+    a = a - a.mean()
+    v = v - v.mean()
+    n = 1
+    while n < len(a) + len(v):
+        n *= 2
+    fa = np.fft.rfft(a, n)
+    fv = np.fft.rfft(v, n)
+    cc = np.fft.irfft(fv * np.conj(fa), n)
+    max_lag = int(SYNC_MAX_LAG * SYNC_RATE)
+    cand = np.concatenate([cc[:max_lag + 1], cc[-max_lag:]])
+    lags = np.concatenate([np.arange(0, max_lag + 1), np.arange(-max_lag, 0)])
+    i = int(np.argmax(cand))
+    lag = int(lags[i])
+    # 겹치는 구간의 정규화 상관값
+    if lag >= 0:
+        x, y = a, v[lag:]
+    else:
+        x, y = a[-lag:], v
+    m = min(len(x), len(y))
+    x, y = x[:m], y[:m]
+    denom = float(np.sqrt(np.dot(x, x) * np.dot(y, y))) or 1.0
+    conf = float(np.dot(x, y) / denom)
+    return SyncResult(int(round(lag * 1000 / SYNC_RATE)), max(0.0, conf))
+
+
+def convert_ogv(src: str, dst: str, *, shift_ms: int = 0, max_height: int = MAX_HEIGHT,
+                max_fps: int = MAX_FPS, progress=None, duration_ms: int | None = None) -> None:
+    """mp4 등을 Theora ogv(소리 없음)로. shift_ms>0 이면 앞을 잘라내고, <0 이면 검은 화면을 덧붙인다."""
+    pr = probe(src)
+    filters = []
+    if shift_ms > 0:
+        filters.append(f"trim=start={shift_ms / 1000:.3f},setpts=PTS-STARTPTS")
+    elif shift_ms < 0:
+        filters.append(f"tpad=start_duration={-shift_ms / 1000:.3f}:start_mode=add:color=black")
+    max_width = int(round(max_height * 16 / 9))
+    if pr.width > max_width or pr.height > max_height:
+        if pr.width >= pr.height:
+            filters.append(f"scale={max_width}:{max_height}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+        else:
+            filters.append(f"scale={max_height}:{max_width}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+    if pr.fps > max_fps + 0.5:
+        filters.append(f"fps={max_fps}")
+    filters.append("format=yuv420p")
+    args = [_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an", "-sn",
+            "-vf", ",".join(filters), "-c:v", "libtheora", "-q:v", "8", "-fps_mode", "cfr",
+            "-progress", "pipe:1", "-nostats", dst]
+    total = (duration_ms or pr.duration_ms) or 1
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace").strip()
+        m = re.match(r"out_time_us=(\d+)", line) or re.match(r"out_time_ms=(\d+)", line)
+        if m and progress:
+            progress(min(1.0, int(m.group(1)) / 1000 / total))
+    err = proc.stderr.read().decode("utf-8", "replace")
+    if proc.wait() != 0:
+        raise RuntimeError("영상 변환 실패: " + err[-400:])
+    if progress:
+        progress(1.0)
+
+
+def audio_duration_ms(path: str) -> int:
+    try:
+        return probe(path).duration_ms
+    except Exception:
+        return 0
+
+
+def audio_duration_ms_bytes(mf) -> int:
+    """MediaFile(음원 바이트)의 길이."""
+    import tempfile
+    if not mf:
+        return 0
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "a" + os.path.splitext(mf.name)[1])
+        with open(p, "wb") as f:
+            f.write(mf.data)
+        return audio_duration_ms(p)
