@@ -48,4 +48,4 @@ python -m pytest
 python -m enso_tool        # run the GUI (ffmpeg must be on PATH)
 ```
 
-Pushing to `main` makes GitHub Actions run the tests and build the Windows exe (see Artifacts in the Actions tab). Pushing a `v*` tag publishes it to Releases.
+Pushing to `main` makes GitHub Actions run the tests, build the Windows exe, and publish it to Releases under the version in `enso_tool/__init__.py`. Bump the version to publish a new release.

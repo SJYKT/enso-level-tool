@@ -48,4 +48,4 @@ python -m pytest
 python -m enso_tool        # menjalankan GUI (ffmpeg harus ada di PATH)
 ```
 
-Push ke `main` membuat GitHub Actions menjalankan tes dan membangun exe Windows (lihat Artifacts di tab Actions). Push tag `v*` akan menerbitkannya ke Releases.
+Push ke `main` membuat GitHub Actions menjalankan tes, membangun exe Windows, dan menerbitkannya ke Releases sesuai versi di `enso_tool/__init__.py`. Naikkan versinya untuk menerbitkan rilis baru.

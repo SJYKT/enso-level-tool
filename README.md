@@ -46,4 +46,4 @@ python -m pytest
 python -m enso_tool        # 화면 실행 (ffmpeg가 PATH에 있어야 함)
 ```
 
-`main`에 올리면 GitHub Actions가 테스트 후 윈도우 exe를 만들어요(Actions 탭의 Artifacts). `v*` 태그를 올리면 Releases에 올라가요.
+`main`에 올리면 GitHub Actions가 테스트 후 윈도우 exe를 만들고, `enso_tool/__init__.py`의 버전으로 Releases에 올려요. 새 릴리스를 내려면 버전을 올리세요.
