@@ -1,5 +1,7 @@
 # ENSO 레벨 도구
 
+**한국어** | [English](README.en.md) | [Bahasa Indonesia](README.id.md)
+
 리듬게임 **ENSO**의 레벨(.ensz)을 osu! 에디터와 오가며 편하게 만드는 윈도우 프로그램이에요.
 osu!mania 맵의 **1번 칸(맨 왼쪽)** 노트를 ENSO의 타이밍으로 쓰고, 도형은 ENSO 레벨 에디터에서 지정해요.
 
