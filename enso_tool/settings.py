@@ -17,6 +17,14 @@ def _config_dir() -> str:
     return os.path.join(base, "ENSO Level Tool")
 
 
+def config_dir() -> str:
+    return _config_dir()
+
+
+def shapes_path() -> str:
+    return os.path.join(_config_dir(), "shapes.json")
+
+
 def default_save_dir() -> str:
     docs = os.path.join(os.path.expanduser("~"), "Documents")
     return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "ENSO 레벨")
@@ -32,6 +40,9 @@ class Settings:
     max_fps: int = 60
     open_folder: bool = True
     first_run: bool = True
+    overlay_geometry: str = ""
+    calibration: dict = field(default_factory=dict)   # ENSO 커스텀 도형 창 위치 (창 안 비율)
+    click_delay_ms: int = 45
 
     @classmethod
     def load(cls) -> "Settings":

@@ -14,6 +14,7 @@ from ..osu import TIMING_COLUMN, find_file, load_osu_source
 from ..settings import Settings
 from .common import PAD, Task, ask_open, open_folder, setup_style
 from .level_form import DIFF_LABELS, LevelForm, add_video
+from .shapes_tab import ShapesTab
 
 OSU_TYPES = [("osu! 비트맵", "*.olz *.osz *.osu")]
 ENSZ_TYPES = [("ENSO 레벨", "*.ensz")]
@@ -33,11 +34,13 @@ class App(tk.Tk):
         self.tab_new = NewLevelTab(nb, self)
         self.tab_edit = EditLevelTab(nb, self)
         self.tab_insert = InsertTab(nb, self)
+        self.tab_shapes = ShapesTab(nb, self)
         self.tab_settings = SettingsTab(nb, self)
         nb.add(self.tab_new, text="  1. 새 레벨  ")
         nb.add(self.tab_edit, text="  2. 레벨 수정  ")
         nb.add(self.tab_insert, text="  3. 채보 넣기  ")
-        nb.add(self.tab_settings, text="  4. 설정  ")
+        nb.add(self.tab_shapes, text="  4. 도형  ")
+        nb.add(self.tab_settings, text="  5. 설정  ")
         if self.settings.first_run:
             nb.select(self.tab_settings)
             self.after(300, lambda: messagebox.showinfo(
@@ -530,4 +533,6 @@ class SettingsTab(ttk.Frame):
 
 
 def main():
+    from .. import winput
+    winput.set_dpi_aware()
     App().mainloop()

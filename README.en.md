@@ -19,7 +19,8 @@ On first launch, set your save folder and mapper name in the **설정 (Settings)
 | 1. 새 레벨 (New level) | An osu! beatmap (.olz/.osz), an mp4, or an audio file | Imports title, image and audio. Fields osu! doesn't have (colors, difficulty values, etc.) are highlighted yellow so you can review them before creating the level |
 | 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values and names; add or remove the video (sync is checked automatically) |
 | 3. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
-| 4. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
+| 4. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
+| 5. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
 
 Every export goes to `save folder/Title_YYYY-MM-DD_HHmm/` and contains the `.ensz` (for the game), the `.olz` (for editing in osu!)
 and the audio (for video editing). All three use the exact same audio file, so timings and video stay in sync.
@@ -29,8 +30,19 @@ and the audio (for video editing). All three use the exact same audio file, so t
 1. Create a level in **New level**.
 2. Open the exported `.olz` in osu! lazer, place timings in column 1, and export it for editing (.olz).
 3. In **Insert chart**, pick the exported `.ensz` and the `.olz` you just saved.
-4. Load the new `.ensz` in the ENSO level editor, assign shapes, and export.
+4. Load the new `.ensz` in the ENSO level editor, assign shapes, and export. Favourite shapes can be placed from the **Shapes** overlay.
+   After exporting, import that .ensz again with **Import** on the game's main screen, otherwise the game's level list keeps the old copy.
 5. For the video, put the exported audio at 0:00 on your editing timeline, export an mp4 **with sound**, and add it in **Edit level**.
+
+## Shape overlay
+
+1. In the **Shapes** tab, draw a shape (point order = note order) or import shapes from an existing .ensz/.enso.
+   Open shape: N points = N-1 notes (the last point is the tail). Closed shape: N points = N notes.
+2. **Calibrate**: in the ENSO editor set the inspector shape to Custom, select 3 notes and press D to open the custom shape panel.
+   Hover the top-left and bottom-right corners of the drawing area, the 'closed' checkbox and the confirm button, pressing F8 on each.
+3. **Overlay ON** opens an always-on-top window. Select notes in ENSO and click a shape in the overlay:
+   the tool presses D and clicks the points in the custom shape panel for you, then confirms.
+- Calibrate again after resizing the ENSO window. Shapes are stored in `%APPDATA%\ENSO Level Tool\shapes.json`.
 
 ## Good to know
 

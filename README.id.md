@@ -19,7 +19,8 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | 1. 새 레벨 (Level baru) | Beatmap osu! (.olz/.osz), mp4, atau file audio | Mengambil judul, gambar, dan audio. Kolom yang tidak ada di osu! (warna, nilai kesulitan, dll.) ditandai kuning supaya bisa dicek sebelum level dibuat |
 | 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai dan nama kesulitan; menambah atau menghapus video (sinkronisasi dicek otomatis) |
 | 3. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
-| 4. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
+| 4. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
+| 5. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
 
 Setiap hasil ekspor disimpan di `folder simpan/Judul_YYYY-MM-DD_HHmm/` berisi `.ensz` (untuk game), `.olz` (untuk diedit di osu!),
 dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis, jadi timing dan video tidak bergeser.
@@ -29,8 +30,19 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 1. Buat level di **Level baru**.
 2. Buka `.olz` hasil ekspor di osu! lazer, taruh timing di kolom 1, lalu ekspor untuk diedit (.olz).
 3. Di **Masukkan chart**, pilih `.ensz` hasil ekspor dan `.olz` yang baru disimpan.
-4. Buka `.ensz` yang baru di editor level ENSO, atur bentuknya, lalu ekspor.
+4. Buka `.ensz` yang baru di editor level ENSO, atur bentuknya, lalu ekspor. Bentuk favorit bisa dipasang lewat overlay di tab **Bentuk**.
+   Setelah ekspor, impor lagi .ensz itu lewat **Impor** di layar utama game, kalau tidak daftar level game tetap memakai salinan lama.
 5. Untuk video, letakkan audio hasil ekspor di detik 0 pada timeline editor video, ekspor mp4 **beserta suaranya**, lalu tambahkan di **Edit level**.
+
+## Overlay bentuk
+
+1. Di tab **Bentuk**, gambar bentuk (urutan titik = urutan not) atau ambil bentuk dari .ensz/.enso yang sudah ada.
+   Bentuk terbuka: N titik = N-1 not (titik terakhir adalah ekor). Bentuk tertutup: N titik = N not.
+2. **Kalibrasi**: di editor ENSO, atur bentuk di inspector ke Custom, pilih 3 not, lalu tekan D untuk membuka panel bentuk kustom.
+   Arahkan mouse ke sudut kiri atas dan kanan bawah area gambar, kotak centang 'closed', dan tombol konfirmasi, tekan F8 di tiap titik.
+3. **Overlay ON** membuka jendela yang selalu di atas. Pilih not di ENSO lalu klik bentuk di overlay:
+   program menekan D, mengklik titik-titiknya di panel bentuk kustom, lalu mengonfirmasi.
+- Kalibrasi ulang setelah mengubah ukuran jendela ENSO. Bentuk disimpan di `%APPDATA%\ENSO Level Tool\shapes.json`.
 
 ## Perlu diketahui
 
