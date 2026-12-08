@@ -21,7 +21,8 @@ On first launch, set your save folder and mapper name in the **설정 (Settings)
 | 3. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
 | 4. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
 | 5. 배속 (Rate) | Existing .ensz | Adds rate difficulties such as 1.2x or 0.8x inside the same level (audio, video and chart; choose pitch per rate) |
-| 6. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
+| 6. 자동 도형 (Auto shapes) | Existing .ensz | Places shapes on notes that have none (speed, corners, flow and repetition aware; preview, reroll, lock) |
+| 7. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
 
 Every export goes to `save folder/Title_YYYY-MM-DD_HHmm/` and contains the `.ensz` (for the game), the `.olz` (for editing in osu!)
 and the audio (for video editing). All three use the exact same audio file, so timings and video stay in sync.
@@ -52,6 +53,13 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - Note, shape, dead zone and flicker times and durations, preview start and beat0 are divided by the rate; BPM is multiplied. Shape geometry and HP/judgement values stay the same.
 - The ENSO level editor writes the same song into every difficulty when exporting. If you re-export a level with rate difficulties from the editor,
   open that .ensz in the **Rate** tab and export again; the rate difficulties are rebuilt from the base ones.
+
+## Auto shapes
+
+- Notes are grouped by gaps and strong beats (1 to 6 per shape), then shapes are scored on mouse speed, corner angles, flow from the previous shape, cursor drift and repetition.
+- Fast triplets prefer flowing shapes such as triangles and Z; repeated rhythms reuse the same shape.
+- **Note**: when the ENSO level editor opens an .ensz, it turns custom shapes with 1 to 4 notes into the closest built-in shape. Gameplay uses them as written,
+  so import the exported .ensz with the game's **Import** instead of reopening it in the editor.
 
 ## Good to know
 
