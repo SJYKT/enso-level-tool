@@ -20,7 +20,8 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai dan nama kesulitan; menambah atau menghapus video (sinkronisasi dicek otomatis) |
 | 3. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
 | 4. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
-| 5. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
+| 5. 배속 (Kecepatan) | .ensz yang ada | Menambah tingkat kesulitan kecepatan seperti 1.2x atau 0.8x di level yang sama (audio, video, dan chart; pilih pitch untuk tiap kecepatan) |
+| 6. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
 
 Setiap hasil ekspor disimpan di `folder simpan/Judul_YYYY-MM-DD_HHmm/` berisi `.ensz` (untuk game), `.olz` (untuk diedit di osu!),
 dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis, jadi timing dan video tidak bergeser.
@@ -43,6 +44,14 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 3. **Overlay ON** membuka jendela yang selalu di atas. Pilih not di ENSO lalu klik bentuk di overlay:
    program menekan D, mengklik titik-titiknya di panel bentuk kustom, lalu mengonfirmasi.
 - Kalibrasi ulang setelah mengubah ukuran jendela ENSO. Bentuk disimpan di `%APPDATA%\ENSO Level Tool\shapes.json`.
+
+## Tingkat kesulitan kecepatan
+
+- Nama tingkat kesulitan menjadi `nama_1.2x`, dengan `audio_1.2x.mp3` (`_nc` jika pitch berubah) dan `video_1.2x.ogv`.
+  ENSO membaca lagu dan video tiap tingkat kesulitan secara terpisah.
+- Waktu dan durasi not, bentuk, dead zone, dan flicker, awal preview, serta beat0 dibagi dengan kecepatan; BPM dikalikan. Bentuk dan nilai HP/penilaian tetap.
+- Saat ekspor, editor level ENSO menulis lagu yang sama ke semua tingkat kesulitan. Jika level yang berisi tingkat kecepatan diekspor ulang dari editor,
+  buka .ensz itu di tab **Kecepatan** dan ekspor lagi; tingkat kecepatan dibuat ulang dari tingkat dasarnya.
 
 ## Perlu diketahui
 

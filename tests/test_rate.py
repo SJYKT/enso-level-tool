@@ -1,0 +1,102 @@
+import shutil
+import subprocess
+
+import pytest
+
+from enso_tool import media, rate
+from enso_tool.chart import EnsoChart
+from enso_tool.level import Level, MediaFile
+
+CHART = """[metadata]
+name = t
+source = s
+mapper = me
+song = ./audio.mp3
+color_scheme = ["#FFFFFF", "#5BA5FF"]
+preview_start = 1200
+bpm = 120
+beat0 = 600
+overall_difficulty = 5
+health_gain = 5
+health_drain = 5
+shape_accuracy = 5
+time_accuracy = 5
+bg = ./bg.png
+
+[notes]
+[[zig]]
+@ 1200 0 0
+@ 2400 1 0.5
+! 0 1
+
+[[solo_1]]
+@ 3600
+
+{deadzone_spawn}
+#1200 a 0.1,0.1,0.2,0.2
+
+{deadzone_trans}
+#2400 a 0.5,0.5,0.2,0.2,linear,in,600
+
+{deadzone_del}
+#3600 a
+
+{flickers}
+#4800 f 3,1200
+
+"""
+
+
+def test_scale_chart_and_tail():
+    c = rate.scale_chart(EnsoChart.parse(CHART), 1.2)
+    assert [p.time for p in c.shapes[0].points] == [1000, 2000, None]
+    assert c.shapes[1].points[0].time == 3000
+    assert "#1000 a 0.1,0.1,0.2,0.2" in c.tail
+    assert "#2000 a 0.5,0.5,0.2,0.2,linear,in,500" in c.tail
+    assert "#3000 a" in c.tail
+    assert "#4000 f 3,1000" in c.tail
+
+
+def test_names():
+    assert rate.rate_diff_name("sj's hyper", 1.2) == "sj's_hyper_1.2x"
+    assert rate.is_rate_diff("sj's_hyper_1.2x") and not rate.is_rate_diff("hyper")
+    assert media.atempo_chain(0.4).startswith("atempo=0.5,")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 없음")
+def test_make_rate_versions_roundtrip(tmp_path):
+    a, v = tmp_path / "a.mp3", tmp_path / "v.ogv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=6", "-c:a", "libmp3lame",
+                    str(a)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=160x120:r=30", "-t", "6",
+                    "-c:v", "libtheora", str(v)], check=True)
+    lv = Level(name="t", source="s", mapper="me", preview_start=1200, bpm=120, beat0=600,
+               audio=MediaFile("audio.mp3", a.read_bytes()), bg=MediaFile("bg.png", b"png"),
+               video=MediaFile("video.ogv", v.read_bytes()))
+    lv.diffs["hyper"] = EnsoChart.parse(CHART)
+    made = rate.make_rate_versions(lv, ["hyper"], [rate.RateJob(1.5, keep_pitch=False),
+                                                   rate.RateJob(0.8, keep_pitch=True)])
+    assert made == ["hyper_1.5x", "hyper_0.8x"]
+    txt = lv.chart_text("hyper_1.5x")
+    assert "song = ./audio_1.5x_nc.mp3" in txt and "video_bg = ./video_1.5x.ogv" in txt
+    assert "bpm = 180" in txt and "beat0 = 400" in txt and "preview_start = 800" in txt
+    assert "song = ./audio.mp3" in lv.chart_text("hyper")
+
+    for name, mf in (("1.5", lv.diff_media["hyper_1.5x"]["song"]), ("0.8", lv.diff_media["hyper_0.8x"]["song"])):
+        p = tmp_path / mf.name
+        p.write_bytes(mf.data)
+        assert abs(media.audio_duration_ms(str(p)) - 6000 / float(name)) < 120
+    pv = tmp_path / "v15.ogv"
+    pv.write_bytes(lv.diff_media["hyper_1.5x"]["video"].data)
+    assert abs(media.probe(str(pv)).duration_ms - 4000) < 150
+
+    again = Level.from_ensz(lv.to_ensz())
+    assert again.audio.name == "audio.mp3"
+    assert set(again.diff_media) == {"hyper_1.5x", "hyper_0.8x"}
+    assert again.chart_text("hyper_0.8x") == lv.chart_text("hyper_0.8x")
+    assert again.chart_text("hyper") == lv.chart_text("hyper")
+    olz = again.to_olz()
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(olz)).namelist()
+    assert "audio_1.5x_nc.mp3" in names and "audio.mp3" in names

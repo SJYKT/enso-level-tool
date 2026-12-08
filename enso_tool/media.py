@@ -194,3 +194,57 @@ def audio_duration_ms_bytes(mf) -> int:
         with open(p, "wb") as f:
             f.write(mf.data)
         return audio_duration_ms(p)
+
+
+def audio_sample_rate(path: str) -> int:
+    r = _run([_bin("ffmpeg"), "-hide_banner", "-i", path])
+    m = re.search(r"Audio:.*?(\d{4,6}) Hz", r.stderr.decode("utf-8", "replace"))
+    return int(m.group(1)) if m else 44100
+
+
+def atempo_chain(rate: float) -> str:
+    """atempo 한 번에 0.5~2.0 만 확실하므로 나눠서 건다."""
+    parts, r = [], rate
+    while r > 2.0:
+        parts.append("atempo=2.0")
+        r /= 2.0
+    while r < 0.5:
+        parts.append("atempo=0.5")
+        r /= 0.5
+    parts.append(f"atempo={r:.6f}")
+    return ",".join(parts)
+
+
+def rate_audio(src: str, dst: str, rate: float, keep_pitch: bool) -> None:
+    """배속 음원. keep_pitch=True 는 osu! DT/HT 방식, False 는 나이트코어/데이코어(음 높이도 바뀜)."""
+    if keep_pitch:
+        af = atempo_chain(rate)
+    else:
+        sr = audio_sample_rate(src)
+        af = f"asetrate={round(sr * rate)},aresample={sr}"
+    r = _run([_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-vn", "-map", "0:a:0", "-af", af,
+              "-c:a", "libmp3lame", "-b:a", "320k", dst])
+    if r.returncode != 0:
+        raise RuntimeError("음원 배속 변환 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
+
+
+def rate_video(src: str, dst: str, rate: float, *, max_fps: int = MAX_FPS, progress=None) -> None:
+    """ogv 영상을 배속. 0초 시작은 그대로라 음원과 싱크가 유지된다."""
+    pr = probe(src)
+    filters = [f"setpts=PTS/{rate:.6f}"]
+    out_fps = (pr.fps or 30) * rate
+    if out_fps > max_fps + 0.5:
+        filters.append(f"fps={max_fps}")
+    filters.append("format=yuv420p")
+    args = [_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an", "-sn",
+            "-vf", ",".join(filters), "-c:v", "libtheora", "-q:v", "8",
+            "-progress", "pipe:1", "-nostats", dst]
+    total = (pr.duration_ms / rate) or 1
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+    for raw in proc.stdout:
+        m = re.match(r"out_time_us=(\d+)", raw.decode("utf-8", "replace").strip())
+        if m and progress:
+            progress(min(1.0, int(m.group(1)) / 1000 / total))
+    err = proc.stderr.read().decode("utf-8", "replace")
+    if proc.wait() != 0:
+        raise RuntimeError("영상 배속 변환 실패: " + err[-400:])

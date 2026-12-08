@@ -40,6 +40,8 @@ class Level:
     osu_templates: dict[str, OsuMap] = field(default_factory=dict)   # 이름 → 원래 osu 맵 (있으면 보존)
     extra_meta: dict[str, str] = field(default_factory=dict)         # end_song_position 등
     needs_check: set[str] = field(default_factory=set)               # 확인 화면에서 노란색으로 보일 항목
+    # 난이도별로 다른 음원/영상/메타 (배속 난이도). 이름 → {"song": MediaFile, "video": MediaFile|None, "meta": {}}
+    diff_media: dict[str, dict] = field(default_factory=dict)
 
     # ------------------------------------------------------------ 불러오기
     @classmethod
@@ -52,15 +54,20 @@ class Level:
             raise ValueError(".ensz 안에 .enso 채보가 없어요")
         base = posixpath.dirname(charts[0])
         first = None
+        parsed = {}
         for k in charts:
             c = EnsoChart.parse(files[k].decode("utf-8", "replace"))
             name = posixpath.splitext(posixpath.basename(k))[0]
             lv.diffs[name] = c
+            parsed[name] = c
             first = first or c
-        lv._read_common(first)
+        # 기본 음원 = 배속 표시(1.2x)가 없는 첫 난이도의 음원
+        from .rate import is_rate_diff  # noqa: PLC0415 (순환 import 방지)
+        main = next((parsed[n] for n in parsed if not is_rate_diff(n)), first)
+        lv._read_common(main)
 
-        def media(key):
-            v = (first.get(key) or "").strip()
+        def media(key, chart=None):
+            v = ((chart or main).get(key) or "").strip()
             if not v:
                 return None
             rel = v[2:] if v.startswith("./") else v
@@ -71,6 +78,14 @@ class Level:
         lv.audio = media("song")
         lv.bg = media("bg")
         lv.video = media("video_bg")
+        for name, c in parsed.items():
+            song, video = media("song", c), media("video_bg", c)
+            same_song = (song is None or lv.audio is None or song.name == lv.audio.name)
+            same_video = ((video.name if video else None) == (lv.video.name if lv.video else None))
+            if same_song and same_video:
+                continue
+            meta = {k: c.get(k) for k in ("preview_start", "bpm", "beat0", "end_song_position") if c.get(k)}
+            lv.diff_media[name] = {"song": song or lv.audio, "video": video, "meta": meta}
         if lv.audio is None:
             lv.needs_check.add("audio")
         return lv
@@ -169,6 +184,8 @@ class Level:
         if new in self.diffs:
             raise ValueError(f"'{new}' 난이도가 이미 있어요")
         self.diffs = {(new if k == old else k): v for k, v in self.diffs.items()}
+        if old in self.diff_media:
+            self.diff_media[new] = self.diff_media.pop(old)
         if old in self.osu_templates:
             self.osu_templates[new] = self.osu_templates.pop(old)
         return new
@@ -218,7 +235,27 @@ class Level:
                 c.set(k, fmt_number(DEFAULT_DIFF_VALUE))
         c.set("bg", f"./{self.bg.name}" if self.bg else "")
         c.set("video_bg", f"./{self.video.name}" if self.video else "")
+        dm = self.diff_media.get(name)
+        if dm:
+            if dm.get("song"):
+                c.set("song", f"./{dm['song'].name}")
+            c.set("video_bg", f"./{dm['video'].name}" if dm.get("video") else "")
+            for k, v in (dm.get("meta") or {}).items():
+                c.set(k, v)
         return c.to_text()
+
+    def media_files(self) -> list[MediaFile]:
+        """ensz 에 들어갈 미디어 (난이도별 배속 음원/영상 포함, 이름 중복 제거)."""
+        out, seen = [], set()
+        extra = []
+        for name in self.diffs:
+            dm = self.diff_media.get(name) or {}
+            extra += [dm.get("song"), dm.get("video")]
+        for mf in [self.audio, self.bg, self.video] + extra:
+            if mf and mf.name not in seen:
+                seen.add(mf.name)
+                out.append(mf)
+        return out
 
     def to_ensz(self) -> bytes:
         probs = [p for p in self.problems() if "비어" not in p or "제목" in p]
@@ -228,11 +265,8 @@ class Level:
         folder = self.folder_name
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr(zipfile.ZipInfo(folder + "/"), b"")
-            written = set()
-            for mf in (self.audio, self.bg, self.video):
-                if mf and mf.name not in written:
-                    z.writestr(f"{folder}/{mf.name}", mf.data, compress_type=zipfile.ZIP_STORED)
-                    written.add(mf.name)
+            for mf in self.media_files():
+                z.writestr(f"{folder}/{mf.name}", mf.data, compress_type=zipfile.ZIP_STORED)
             for name in self.diffs:
                 z.writestr(f"{folder}/{name}.enso", self.chart_text(name).encode("utf-8"),
                            compress_type=zipfile.ZIP_DEFLATED)
@@ -244,6 +278,16 @@ class Level:
         for name, chart in self.diffs.items():
             times = chart.all_times
             tpl = self.osu_templates.get(name)
+            dm = self.diff_media.get(name)
+            if dm:
+                meta = dm.get("meta") or {}
+                song = dm.get("song") or self.audio
+                out[name] = new_mania_map(
+                    title=self.name, artist=self.source, creator=self.mapper, version=name,
+                    audio=song.name if song else "audio.mp3", background=self.bg.name if self.bg else None,
+                    bpm=float(meta.get("bpm", self.bpm)), beat0=int(float(meta.get("beat0", self.beat0))),
+                    preview=int(float(meta["preview_start"])) if meta.get("preview_start") else None, times=times)
+                continue
             if tpl is not None:
                 m = tpl.with_changes(version=name, audio=self.audio.name if self.audio else None,
                                      background=self.bg.name if self.bg else None, column_times=times)
@@ -258,10 +302,9 @@ class Level:
     def to_olz(self) -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
-            if self.audio:
-                z.writestr(self.audio.name, self.audio.data, compress_type=zipfile.ZIP_STORED)
-            if self.bg:
-                z.writestr(self.bg.name, self.bg.data, compress_type=zipfile.ZIP_STORED)
+            for mf in self.media_files():
+                if mf is not self.video and not mf.name.lower().endswith(".ogv"):
+                    z.writestr(mf.name, mf.data, compress_type=zipfile.ZIP_STORED)
             used = set()
             for name, m in self.osu_maps().items():
                 fn = m.file_name_for()
