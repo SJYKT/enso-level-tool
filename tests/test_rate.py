@@ -100,3 +100,30 @@ def test_make_rate_versions_roundtrip(tmp_path):
     import zipfile
     names = zipfile.ZipFile(io.BytesIO(olz)).namelist()
     assert "audio_1.5x_nc.mp3" in names and "audio.mp3" in names
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 없음")
+def test_rate_video_keeps_every_frame(tmp_path):
+    v, o = tmp_path / "v.ogv", tmp_path / "o.ogv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=160x120:r=30", "-t", "3",
+                    "-c:v", "libtheora", str(v)], check=True)
+    for r, fps in ((1.2, 36), (2.0, 60), (0.8, 24)):
+        media.rate_video(str(v), str(o), r)
+        out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
+                              "stream=r_frame_rate,nb_read_frames", "-of", "csv=p=0", str(o)],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        assert out == f"{fps}/1,90"
+
+
+def test_video_found_when_base_chart_does_not_name_it():
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("L/hyper.enso", CHART)
+        z.writestr("L/audio.mp3", b"a")
+        z.writestr("L/bg.png", b"b")
+        z.writestr("L/clip.ogv", b"v")
+    lv = Level.from_ensz(buf.getvalue())
+    assert lv.video and lv.video.name == "clip.ogv"
+    assert "video_bg = ./clip.ogv" in lv.chart_text("hyper")

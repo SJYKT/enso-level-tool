@@ -231,13 +231,12 @@ def rate_audio(src: str, dst: str, rate: float, keep_pitch: bool) -> None:
 def rate_video(src: str, dst: str, rate: float, *, max_fps: int = MAX_FPS, progress=None) -> None:
     """ogv 영상을 배속. 0초 시작은 그대로라 음원과 싱크가 유지된다."""
     pr = probe(src)
-    filters = [f"setpts=PTS/{rate:.6f}"]
-    out_fps = (pr.fps or 30) * rate
-    if out_fps > max_fps + 0.5:
-        filters.append(f"fps={max_fps}")
-    filters.append("format=yuv420p")
+    # setpts 만으로는 출력 프레임레이트가 원본 값으로 남아 프레임이 버려진다 -> fps 를 명시
+    out_fps = min(float(max_fps), round((pr.fps or 30) * rate, 3))
+    filters = ["settb=AVTB", f"setpts=PTS/{rate:.6f}", f"fps={out_fps:g}", "format=yuv420p"]
     args = [_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an", "-sn",
-            "-vf", ",".join(filters), "-c:v", "libtheora", "-q:v", "8",
+            "-vf", ",".join(filters), "-r", f"{out_fps:g}", "-fps_mode", "cfr",
+            "-c:v", "libtheora", "-q:v", "8",
             "-progress", "pipe:1", "-nostats", dst]
     total = (pr.duration_ms / rate) or 1
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)

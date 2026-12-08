@@ -51,6 +51,12 @@ class RateTab(ttk.Frame):
         ttk.Button(bf, text="레벨 열기 (.ensz)", command=self.open).pack(side="left")
         self.src = ttk.Label(bf, text="", style="Hint.TLabel")
         self.src.pack(side="left", padx=8)
+        vf = ttk.Frame(top)
+        vf.pack(anchor="w")
+        self.video_btn = ttk.Button(vf, text="영상 넣기/바꾸기 (mp4/ogv)", command=self.pick_video, state="disabled")
+        self.video_btn.pack(side="left")
+        self.video_lbl = ttk.Label(vf, text="")
+        self.video_lbl.pack(side="left", padx=8)
 
         body = ttk.Frame(self, padding=PAD)
         body.pack(fill="both", expand=True)
@@ -105,8 +111,9 @@ class RateTab(ttk.Frame):
             messagebox.showerror("읽기 실패", "이 레벨에서 음원을 찾지 못했어요.", parent=self)
             return
         self.level, self.path = lv, p
-        self.src.configure(text=f"{os.path.basename(p)} · 음원 {lv.audio.name}"
-                                f"{' · 영상 ' + lv.video.name if lv.video else ' · 영상 없음'}")
+        self.src.configure(text=f"{os.path.basename(p)} · 음원 {lv.audio.name}")
+        self.video_btn.configure(state="normal")
+        self.show_video()
         for w in self.base_box.winfo_children():
             w.destroy()
         self.base_vars = {}
@@ -118,6 +125,27 @@ class RateTab(ttk.Frame):
         self.existing.configure(text=("이미 있는 배속 난이도: " + ", ".join(old) + "\n같은 이름은 새로 만들어요.")
                                 if old else "")
         self.out_btn.configure(state="normal")
+
+    def show_video(self):
+        lv = self.level
+        if lv is None:
+            self.video_lbl.configure(text="")
+        elif lv.video:
+            self.video_lbl.configure(text=f"영상: {lv.video.name} ({len(lv.video.data) / 1e6:.1f}MB) → 모든 배속 난이도에 "
+                                          "배속 변환해서 넣어요", style="Ok.TLabel")
+        else:
+            self.video_lbl.configure(text="이 레벨에는 배경 영상이 없어요. 넣으려면 왼쪽 버튼으로 골라 주세요.",
+                                     style="Warn.TLabel")
+
+    def pick_video(self):
+        if self.level is None:
+            return
+        from .level_form import add_video
+        p = ask_open(self, "배경 영상", [("영상", "*.mp4 *.mov *.mkv *.webm *.ogv"), ("모든 파일", "*.*")])
+        if not p:
+            return
+        add_video(self, self.level, p, self.app.settings,
+                  lambda note: (self.show_video(), messagebox.showinfo("영상", note, parent=self)))
 
     def add_custom(self):
         try:
@@ -170,11 +198,14 @@ class RateTab(ttk.Frame):
 
         def done(res):
             made, path = res
-            messagebox.showinfo("출력 완료", f"배속 난이도 {len(made)}개를 넣었어요:\n" + ", ".join(made) +
+            vid = "배경 영상도 배속마다 변환해서 넣었어요." if lv.video else "배경 영상은 없어요."
+            messagebox.showinfo("출력 완료", f"배속 난이도 {len(made)}개를 넣었어요. {vid}\n" + ", ".join(made) +
                                 f"\n\n저장했어요:\n{path}\n\n게임 메인 화면의 '가져오기'로 .ensz를 넣으면 돼요.", parent=self)
             if settings.open_folder:
                 open_folder(path)
             self.level = None
             self.out_btn.configure(state="disabled")
             self.src.configure(text="출력했어요. 다시 만들려면 레벨을 새로 열어 주세요.")
+            self.video_btn.configure(state="disabled")
+            self.show_video()
         Task(self, "배속 버전 만드는 중", work, done, determinate=True)

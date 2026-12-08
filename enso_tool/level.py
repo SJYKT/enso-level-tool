@@ -78,10 +78,21 @@ class Level:
         lv.audio = media("song")
         lv.bg = media("bg")
         lv.video = media("video_bg")
+        if lv.video is None:
+            # 기본 난이도에 영상이 안 적혀 있어도, 다른 난이도가 쓰거나 ensz 안에 영상이 하나뿐이면 그걸 쓴다
+            for n, c in parsed.items():
+                if not is_rate_diff(n) and media("video_bg", c):
+                    lv.video = media("video_bg", c)
+                    break
+        if lv.video is None:
+            ogvs = [k for k in files if k.lower().endswith(".ogv")
+                    and not is_rate_diff(posixpath.splitext(posixpath.basename(k))[0])]
+            if len(ogvs) == 1:
+                lv.video = MediaFile(posixpath.basename(ogvs[0]), files[ogvs[0]])
         for name, c in parsed.items():
             song, video = media("song", c), media("video_bg", c)
             same_song = (song is None or lv.audio is None or song.name == lv.audio.name)
-            same_video = ((video.name if video else None) == (lv.video.name if lv.video else None))
+            same_video = video is None or lv.video is None or video.name == lv.video.name
             if same_song and same_video:
                 continue
             meta = {k: c.get(k) for k in ("preview_start", "bpm", "beat0", "end_song_position") if c.get(k)}
