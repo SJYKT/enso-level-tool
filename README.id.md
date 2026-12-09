@@ -63,6 +63,9 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 - **Not berkelompok**: not yang lebih rapat dari sekitarnya menjadi satu bentuk dengan jumlah not yang sama.
   2 → keluarga L, 3 → △ ▽ Z (U/∩ jarang), 4 → □, M, atau long note (atau dua L kalau tidak terlalu cepat), 5 → bintang atau zigzag5,
   6 → bintang enam atau segi enam (atau 3+3), 7+ → stream ㅡ atau potongan 4 dan 3. ▽, M, bintang, zigzag5, bintang enam, dan segi enam juga ditambahkan ke bentukmu di tab 5.
+- **Not berkelompok sebelum slider** (tab 3, aktif secara bawaan): tiap kesulitan punya "jarak kelompok", yaitu jarak yang paling sering di dalam not berkelompok.
+  Slider yang semua titiknya serapat itu menjadi bentuk dengan jumlah not yang sama (bersama not di sekitarnya), bukan long note.
+  Kalau awal (ujung) slider serapat itu dengan not sebelum (sesudah)nya, titik itu dipotong masuk ke bentuk kelompok; sisa 2 titik atau lebih tetap long note, dan kalau sisa 1 titik menjadi ㅡ, ㅣ, atau diagonal 1 not.
 - **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
 - **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk

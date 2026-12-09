@@ -229,3 +229,78 @@ def test_family_mix_follows_reference():
     groups = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=5, streams=False))
     fams = {g.cand.family for g in groups}
     assert len(fams) >= 4
+
+
+def _std(objs: str):
+    from enso_tool.osu import parse_osu
+    from enso_tool.level import Level
+    text = """osu file format v14
+
+[General]
+AudioFilename: a.mp3
+Mode: 0
+
+[Metadata]
+Title:T
+Artist:A
+Version:Hard
+
+[Difficulty]
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[HitObjects]
+""" + objs
+    m = parse_osu(text)
+    lv = Level.from_osu([(m, "hard")], {"a.mp3": b"x"}, mapper="me", long_notes=True)
+    return lv.diffs["hard"]
+
+
+# 모인 3개 (125ms 간격) 들로 난이도의 모인 간격을 만든다
+_BASE = "".join(f"256,192,{t},1,0,0:0:0:0:\n" for t0 in (0, 1000, 2000) for t in (t0, t0 + 125, t0 + 250))
+
+
+def test_cluster_gap_per_difficulty():
+    times = [0, 125, 250, 1000, 1125, 1250, 2000, 2125, 2250, 3000, 3500, 4000]
+    assert A.cluster_gap(times, A.Options(), 120) == 125
+
+
+def test_slider_end_cut_into_cluster():
+    # 4칸 슬라이더 (6000~7500) 끝 + 125ms 뒤 노트 2개 → 슬라이더는 3칸 롱노트, 끝+2개 = 모인 3개
+    c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,300\n256,192,7625,1,0,0:0:0:0:\n256,192,7750,1,0,0:0:0:0:\n")
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True))
+    longs = [g for g in groups if g.long]
+    assert [g.times for g in longs] == [[6000, 6500, 7000]]
+    tri = next(g for g in groups if 7500 in g.times)
+    assert tri.times == [7500, 7625, 7750] and tri.cand.family in ("Triangle", "TriInv", "ZigZag", "U", "UInv")
+    new = A.apply(c, groups)
+    assert new.solo_count == 0 and sorted(new.all_times) == sorted(c.all_times)
+    assert [s.spam for s in new.shapes if s.spam] == [3]
+
+
+def test_slider_both_ends_cut_middle_single_line():
+    # 3칸 슬라이더 앞뒤가 모두 모인 간격 → 앞뒤는 모인 노트, 가운데 1칸은 ㅡ/ㅣ/대각선 한 노트
+    c = _std(_BASE + "256,192,5875,1,0,0:0:0:0:\n100,100,6000,2,0,L|200:100,1,200\n256,192,7125,1,0,0:0:0:0:\n")
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True))
+    assert not any(g.long for g in groups)
+    mid = next(g for g in groups if 6500 in g.times)
+    assert mid.times == [6500] and mid.cand.family in ("HLine", "VLine", "Diag", "DiagInv")
+    assert next(g for g in groups if 6000 in g.times).times == [5875, 6000]
+    assert next(g for g in groups if 7000 in g.times).times == [7000, 7125]
+    new = A.apply(c, groups)
+    assert new.solo_count == 0 and sorted(new.all_times) == sorted(c.all_times)
+    assert not any(s.spam for s in new.shapes)
+
+
+def test_slider_at_cluster_gap_becomes_shape():
+    # 짧은 슬라이더 (점 2개, 125ms) + 125ms 뒤 노트 → 모인 3개 도형, 롱노트 아님
+    c = _std(_BASE + "100,100,6000,2,0,L|150:100,1,25\n256,192,6250,1,0,0:0:0:0:\n")
+    assert [s.times for s in c.shapes if s.spam] == [[6000, 6125]]
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True))
+    g = next(g for g in groups if 6000 in g.times)
+    assert g.times == [6000, 6125, 6250] and not g.long
+    off = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, cluster_first=False))
+    assert any(g.long and g.times == [6000, 6125] for g in off)

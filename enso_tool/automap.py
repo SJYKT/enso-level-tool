@@ -202,6 +202,8 @@ STREAM_MIN = 7      # 이만큼 이상 빠르게 이어지면 ㅡ 연타 (6개 �
 CLUSTER_RATIO = 1.6  # 앞뒤 간격이 안쪽 간격의 이 배 이상이면 '모인 노트'
 CLUSTER_EVEN = 1.35  # 모인 노트 안 간격의 최대/최소
 SPLIT_L_MS = 150     # 모인 4개를 ㄴ 두 개로 나눠도 되는 최소 간격
+GAP_TOL = 1.1        # 난이도 '모인 간격'의 허용 오차 (10%)
+GAP_VS_MEDIAN = 0.8  # 모인 간격이 난이도 보통 간격보다 이만큼은 좁아야 '모인 노트'
 BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
 WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
 NOISE_T = 1.0      # 도형 고르기 무작위 세기
@@ -222,6 +224,7 @@ class Options:
     stream_off: set = field(default_factory=set)   # 끈 연타 구간 (시작 시간)
     clusters: bool = True       # 모인 노트 = 노트 수와 같은 도형
     relong: bool = False        # 롱노트(선 spam) 모양도 다시 고르기 (한 번에 만들기 탭)
+    cluster_first: bool = True  # 모인 노트를 슬라이더보다 먼저 (난이도별 모인 간격, 슬라이더 앞뒤 끊기)
 
     @property
     def prof(self) -> dict:
@@ -328,10 +331,12 @@ def _even(gaps) -> bool:
     return bool(gaps) and max(gaps) <= min(gaps) * CLUSTER_EVEN
 
 
-def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float = 500.0) -> list[tuple[int, int]]:
+def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float = 500.0,
+                  lim: float | None = None) -> list[tuple[int, int]]:
     """다른 노트보다 촘촘하게 모인 노트 묶음 [(i, j)] (j 포함).
     1) 빠르게 이어지는 2~6개 (또는 ㅡ 연타를 끈 7개 이상)
-    2) 간격이 고른 2~6개이고 앞뒤 간격이 안쪽보다 CLUSTER_RATIO 배 이상 넓은 것"""
+    2) lim(난이도 모인 간격) 이하로 이어지는 2~6개
+    3) 간격이 고른 2~6개이고 앞뒤 간격이 안쪽보다 CLUSTER_RATIO 배 이상 넓은 것"""
     n = len(times)
     out: list[tuple[int, int]] = []
     used = list(taken)
@@ -341,6 +346,17 @@ def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float
         out.append((i, j))
         for k in range(i, j + 1):
             used[k] = True
+    if lim:
+        i = 0
+        while i < n:
+            j = i
+            while j + 1 < n and not used[i] and not used[j + 1] and times[j + 1] - times[j] <= lim:
+                j += 1
+            if 2 <= j - i + 1 <= MAX_NOTES:
+                out.append((i, j))
+                for k in range(i, j + 1):
+                    used[k] = True
+            i = j + 1
     i = 0
     while i < n - 1:
         if used[i]:
@@ -362,6 +378,77 @@ def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float
                 continue
         i += 1
     return sorted(out)
+
+
+def cluster_gap(times: list[int], opt: Options, bpm: float, owner: dict | None = None) -> float | None:
+    """난이도의 '모인 간격': 모인 노트 묶음 안 간격 중 가장 많이 나온 값 (없으면 None).
+    owner: 시간 → 슬라이더 번호. 슬라이더 하나 안에서만 모인 묶음은 세지 않는다."""
+    ts = sorted(set(times))
+    if len(ts) < 3:
+        return None
+    owner = owner or {}
+    clusters = find_clusters(ts, [False] * len(ts), opt, _beat(bpm))
+    inner = [ts[k + 1] - ts[k] for i, j in clusters if j - i + 1 <= MAX_NOTES
+             and not (owner.get(ts[i]) is not None and all(owner.get(ts[k]) == owner.get(ts[i])
+                                                            for k in range(i, j + 1)))
+             for k in range(i, j)]
+    if not inner:
+        return None
+    best, best_n = None, 0
+    for g in sorted(set(inner)):
+        near = [x for x in inner if g <= x <= g * GAP_TOL]
+        if len(near) > best_n:
+            best, best_n = max(near), len(near)
+    inside = {k for i, j in clusters for k in range(i, j)}
+    gaps = sorted(ts[k + 1] - ts[k] for k in range(len(ts) - 1) if k not in inside)
+    if not gaps:
+        return None
+    median = gaps[len(gaps) // 2]     # 모인 노트가 아닌 곳의 보통 간격
+    if best is None or best > median * GAP_VS_MEDIAN:
+        return None
+    return float(best)
+
+
+LINE1_POOL = {"b:HLine": 1.0, "b:VLine": 1.0, "b:Diag": 0.5, "b:DiagInv": 0.5}
+
+
+def split_sliders(longs: list[Shape], free: list[int], fixed: list[int], lim: float | None):
+    """슬라이더(롱노트)를 모인 노트 기준으로 나눈다.
+    → [(원래 도형, 남는 롱노트 시간, 끊은 쪽 설명)], 풀어 준 시간들.
+    - 점 사이가 모두 모인 간격이면 통째로 풀어서 모인 노트로
+    - 앞(뒤) 노트와 모인 간격이면 시작(끝) 한 칸을 떼어 모인 노트로"""
+    longs = sorted(longs, key=lambda s: min(s.times))
+    out, released = [], []
+    if not lim:
+        return [(s, sorted(s.times), "") for s in longs], released
+    free_set = set(free)
+    for s in longs:
+        free_set.update(s.times)
+    alltimes = sorted(set(free) | set(fixed) | {t for s in longs for t in s.times})
+    import bisect
+
+    def neighbour(t, side):
+        k = bisect.bisect_left(alltimes, t)
+        k = k - 1 if side < 0 else k + 1
+        return alltimes[k] if 0 <= k < len(alltimes) else None
+
+    for s in longs:
+        ts = sorted(s.times)
+        if all(b - a <= lim for a, b in zip(ts, ts[1:])):
+            released += ts
+            out.append((s, [], "모인 간격 슬라이더"))
+            continue
+        p, q = neighbour(ts[0], -1), neighbour(ts[-1], +1)
+        cut_h = p is not None and p in free_set and ts[0] - p <= lim
+        cut_t = q is not None and q in free_set and q - ts[-1] <= lim
+        rest = ts[int(cut_h): len(ts) - int(cut_t)]
+        if cut_h:
+            released.append(ts[0])
+        if cut_t:
+            released.append(ts[-1])
+        why = {(True, True): "앞뒤 끊음", (True, False): "앞 끊음", (False, True): "끝 끊음"}.get((cut_h, cut_t), "")
+        out.append((s, rest, why))
+    return out, sorted(released)
 
 
 def _chunks(n: int) -> list[int]:
@@ -523,16 +610,30 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     hline = hline or _builtin_cand("HLine", BUILTIN["HLine"])
     dp_sizes = {k for k in sizes if k <= 4} or sizes
     events: list[Group] = []
-    for s in chart.shapes:
-        if s.is_solo or not s.times:
-            continue
-        if opt.relong and is_long_shape(s):
-            n = len(s.times)
-            events.append(Group(sorted(s.times), fixed_shape=s, long=True, why0=f"슬라이더 → 롱노트×{n}",
-                                pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
-        else:
-            events.append(Group(sorted(s.times), fixed=True, fixed_shape=s))
     solo = sorted(set(t for s in chart.shapes if s.is_solo for t in s.times))
+    longs = [s for s in chart.shapes if not s.is_solo and s.times and opt.relong and is_long_shape(s)]
+    fixed_t: list[int] = []
+    for s in chart.shapes:
+        if s.is_solo or not s.times or s in longs:
+            continue
+        events.append(Group(sorted(s.times), fixed=True, fixed_shape=s))
+        fixed_t += s.times
+    lim = None
+    if opt.clusters and opt.cluster_first:
+        owner = {t: k for k, s in enumerate(longs) for t in s.times}
+        gap = cluster_gap(solo + fixed_t + list(owner), opt, bpm, owner)
+        lim = gap * GAP_TOL if gap else None
+    parts, released = split_sliders(longs, solo, fixed_t, lim if opt.relong else None)
+    rel_set = set(released)
+    for s, rest, why in parts:
+        n = len(rest)
+        if n >= 2:
+            label = f"슬라이더 → 롱노트×{n}" + (f" ({why})" if why else "")
+            events.append(Group(rest, fixed_shape=s, long=True, why0=label,
+                                pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
+        elif n == 1:
+            events.append(Group(rest, pool=dict(LINE1_POOL), why0=f"슬라이더 {why} → 남은 1칸은 선 한 노트"))
+    solo = sorted(set(solo) | rel_set)
     events.sort(key=lambda g: g.start)
     out: list[Group] = []
     run: list[int] = []
@@ -552,7 +653,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
         tags, sids, offs = mark_streams(run, bpm, opt)
         off_of.update({t: o for t, o in zip(run, offs) if o is not None})
         taken = [bool(t) for t in tags]
-        clusters = find_clusters(run, taken, opt, _beat(bpm)) if opt.clusters else []
+        clusters = find_clusters(run, taken, opt, _beat(bpm), lim) if opt.clusters else []
         cl_at = {i: j for i, j in clusters}
         free: list[int] = []
         free_was = None
@@ -568,7 +669,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
             if i in cl_at:
                 j = cl_at[i]
                 ts = run[i:j + 1]
-                why = f"모인 {len(ts)}개 → 한 도형"
+                why = f"모인 {len(ts)}개 → 한 도형" + (" (슬라이더 끊음)" if rel_set.intersection(ts) else "")
                 for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why):
                     g.was_sid = next((o for o in offs[i:j + 1] if o is not None), None)
                     out.append(g)
@@ -906,18 +1007,23 @@ def apply(chart: EnsoChart, groups: list[Group]) -> EnsoChart:
     """그룹 결과를 채보에 넣은 새 채보 (solo 와 다시 고른 롱노트만 바뀜)."""
     out = chart.copy()
     used = {t for g in groups if not g.fixed and g.cand for t in g.times}
-    replaced = {tuple(sorted(g.fixed_shape.times)) for g in groups
-                if g.long and g.cand and g.fixed_shape is not None}
-    keep = []
+    fixed_times = {tuple(sorted(g.fixed_shape.times)) for g in groups if g.fixed and g.fixed_shape is not None}
+    keep, back = [], []
     for s in out.shapes:
         if s.is_solo:
             rest = [t for t in s.times if t not in used]
             if not rest:
                 continue
             s.points = [p for p in s.points if p.time is None or p.time in rest]
-        elif s.spam and tuple(sorted(s.times)) in replaced:
+        elif s.spam and is_long_shape(s) and tuple(sorted(s.times)) not in fixed_times \
+                and any(t in used for t in s.times):
+            # 다시 고른(또는 끊은) 롱노트: 원래 것은 빼고, 도형을 못 받은 점은 타이밍 노트로 남긴다
+            back += [t for t in s.times if t not in used]
             continue
         keep.append(s)
+    if back:
+        from .chart import solo_shapes
+        keep += solo_shapes(sorted(set(back)))
     for g in groups:
         if g.fixed or not g.cand:
             continue

@@ -83,6 +83,10 @@ class AutoTab(ttk.Frame):
         ttk.Checkbutton(r4, text="ㅡ 빌드업", variable=self.build).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r4, text="   모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
+        self.cluster_first = tk.BooleanVar(value=True)
+        if self.embedded:
+            ttk.Checkbutton(r4, text="모인 노트를 슬라이더보다 먼저", variable=self.cluster_first).pack(
+                side="left", padx=(6, 0))
         r5 = ttk.Frame(top)
         r5.pack(anchor="w", pady=2)
         ttk.Label(r5, text="스타일:").pack(side="left")
@@ -158,7 +162,8 @@ class AutoTab(ttk.Frame):
         return A.Options(level=float(self.level_v.get()), repetition=float(self.rep_v.get()), seed=self.seed,
                          profile=self.app.settings.style_profile or None, streams=bool(self.streams.get()),
                          build=bool(self.build.get()), wind=bool(self.wind.get()),
-                         clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded)
+                         clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
+                         cluster_first=bool(self.cluster_first.get()))
 
     def toggle_section(self):
         s = self.sel()
