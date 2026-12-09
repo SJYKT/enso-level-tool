@@ -67,8 +67,13 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - Only built-in shapes are used by default. Tick the boxes to also use flipped/rotated variants and your shapes from tab 4.
 - **스타일 배우기** (learn style): pick your own maps (.ensz, several allowed) and the next placement follows their statistics.
   Small samples are blended with the default style. **기본 스타일로** goes back to the default.
-- **Note**: when the ENSO level editor opens an .ensz, it turns custom shapes with 1 to 4 notes into the closest built-in shape. Gameplay uses them as written,
-  so import the exported .ensz with the game's **Import** instead of reopening it in the editor.
+- **Several difficulties**: pick a difficulty, auto-place, press **이 난이도 저장** (save this difficulty), pick another difficulty (the table clears), place and save again,
+  then press **출력** (export) once to put every saved difficulty into one .ensz. **저장 취소** (unsave) puts a difficulty back as it was.
+- **Note**: when the ENSO level editor opens an .ensz, it turns custom shapes with 1 to 4 notes into built-in shapes
+  (4 notes → □, 3 → U unless another matches, 2 → L, 1 → ㅡ/ㅣ). The game reads the file's points as written,
+  so import the exported .ensz with the game's **Import** directly.
+- **도형 복구** (restore shapes, tab 4): if the editor already changed them, pick the .ensz from before the editor and the one exported from the editor.
+  Only shapes the editor changed on its own go back to your custom shapes, in a new folder. Shapes you changed yourself in the editor, or whose timing moved, stay as they are.
 
 ## Good to know
 

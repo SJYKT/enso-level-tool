@@ -117,6 +117,11 @@ class ShapesTab(ttk.Frame):
         ttk.Label(right, text="쓰는 법: ENSO 에디터에서 인스펙터 도형을 Custom으로 맞추고 → 노트를 선택하고 → "
                               "오버레이에서 도형을 누르면 돼요. 버튼의 '노트 N'이 선택할 노트 수예요.",
                   style="Hint.TLabel", wraplength=520).pack(anchor="w", pady=(6, 0))
+        rf = ttk.LabelFrame(right, text="도형 복구", padding=PAD)
+        rf.pack(fill="x", pady=(14, 0))
+        ttk.Button(rf, text="도형 복구…", command=self.open_restore).pack(side="left")
+        ttk.Label(rf, text="ENSO 에디터에서 열었다가 기본 도형으로 바뀐 커스텀 도형을 되돌려요.",
+                  style="Hint.TLabel", wraplength=380).pack(side="left", padx=8)
         self.refresh_list()
         self.refresh_calib()
         self.redraw()
@@ -337,6 +342,10 @@ class ShapesTab(ttk.Frame):
         msg = winput.check_calibration(self.app.settings.calibration)
         self.calib_lbl.configure(text="위치 맞추기 완료" if not msg else "위치 맞추기가 필요해요",
                                  style="Ok.TLabel" if not msg else "Warn.TLabel")
+
+    def open_restore(self):
+        from .restore_dialog import RestoreDialog
+        RestoreDialog(self, self.app)
 
     def toggle_overlay(self):
         if self.overlay:

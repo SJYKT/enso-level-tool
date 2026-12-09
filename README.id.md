@@ -67,8 +67,13 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 - Secara bawaan hanya bentuk bawaan yang dipakai. Centang kotaknya untuk juga memakai varian balik/putar dan bentukmu dari tab 4.
 - **스타일 배우기** (belajar gaya): pilih map milikmu (.ensz, boleh beberapa) dan penempatan berikutnya mengikuti statistiknya.
   Sampel kecil dicampur dengan gaya bawaan. **기본 스타일로** mengembalikan ke gaya bawaan.
-- **Catatan**: saat editor level ENSO membuka .ensz, bentuk kustom dengan 1 sampai 4 not diubah menjadi bentuk bawaan terdekat. Gameplay memakainya apa adanya,
-  jadi masukkan .ensz hasil ekspor lewat **Impor** di game, jangan dibuka lagi di editor.
+- **Beberapa tingkat kesulitan**: pilih kesulitan, tempatkan otomatis, tekan **이 난이도 저장** (simpan kesulitan ini), pilih kesulitan lain (tabel dikosongkan), tempatkan dan simpan lagi,
+  lalu tekan **출력** (ekspor) sekali untuk memasukkan semua kesulitan yang disimpan ke satu .ensz. **저장 취소** (batal simpan) mengembalikan kesulitan itu seperti semula.
+- **Catatan**: saat editor level ENSO membuka .ensz, bentuk kustom dengan 1 sampai 4 not diubah menjadi bentuk bawaan
+  (4 not → □, 3 → U kecuali ada yang cocok, 2 → L, 1 → ㅡ/ㅣ). Game membaca titik di file apa adanya,
+  jadi masukkan .ensz hasil ekspor langsung lewat **Impor** di game.
+- **도형 복구** (pulihkan bentuk, tab 4): kalau editor sudah mengubahnya, pilih .ensz sebelum masuk editor dan .ensz hasil ekspor editor.
+  Hanya bentuk yang diubah editor secara otomatis yang dikembalikan ke bentuk kustom, di folder baru. Bentuk yang kamu ubah sendiri di editor atau yang timingnya bergeser tetap apa adanya.
 
 ## Perlu diketahui
 

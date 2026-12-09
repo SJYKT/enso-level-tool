@@ -25,6 +25,11 @@ class AutoTab(ttk.Frame):
         self.cands: list[A.Cand] = []
         self.disabled: set[str] = set()
         self.seed = 1
+        self.names: list[str] = []          # 난이도 실제 이름 (콤보에는 ✓ 표시가 붙는다)
+        self.orig: dict = {}                # 열었을 때의 채보 (저장 취소용, 자동 배치는 항상 이것 기준)
+        self.saved: set[str] = set()
+        self.cur_name = ""
+        self.path = ""
 
         top = ttk.Frame(self, padding=PAD)
         top.pack(fill="x")
@@ -39,6 +44,7 @@ class AutoTab(ttk.Frame):
         self.diff = tk.StringVar()
         self.diff_cb = ttk.Combobox(r1, textvariable=self.diff, state="readonly", width=24)
         self.diff_cb.pack(side="left", padx=4)
+        self.diff_cb.bind("<<ComboboxSelected>>", lambda e: self.switch_diff())
         self.src = ttk.Label(r1, text="", style="Hint.TLabel")
         self.src.pack(side="left", padx=6)
 
@@ -106,16 +112,26 @@ class AutoTab(ttk.Frame):
 
         bottom = ttk.Frame(self, padding=PAD)
         bottom.pack(fill="x", side="bottom", before=mid)
-        self.out_btn = ttk.Button(bottom, text="출력", style="Accent.TButton", command=self.output, state="disabled")
+        btns = ttk.Frame(bottom)
+        btns.pack(fill="x")
+        self.out_btn = ttk.Button(btns, text="출력 (저장한 난이도 모두)", style="Accent.TButton", command=self.output,
+                                  state="disabled")
         self.out_btn.pack(side="right")
+        self.undo_btn = ttk.Button(btns, text="저장 취소", command=self.unsave_diff, state="disabled")
+        self.undo_btn.pack(side="right", padx=4)
+        self.save_btn = ttk.Button(btns, text="이 난이도 저장", command=self.save_diff, state="disabled")
+        self.save_btn.pack(side="right", padx=4)
+        self.state_lbl = ttk.Label(btns, text="", style="Hint.TLabel")
+        self.state_lbl.pack(side="right", padx=8)
         info = ttk.Frame(bottom)
-        info.pack(side="left", fill="x", expand=True)
+        info.pack(fill="x", pady=(4, 0))
         ttk.Label(info, text="고정한 줄은 다시 뽑아도 안 바뀌어요. 줄을 더블클릭하면 도형을 직접 고를 수 있어요. "
                              "편하게↔빡세게는 마우스 속도 한계(1.6~3.0px/ms), 한 도형 안 최소 간격, 날카로운 꺾임 비율을 바꿔요. "
                              "⚠ 표시는 손이 많이 빨라야 하거나 빽빽한 곳이에요.",
                   style="Hint.TLabel", wraplength=760).pack(anchor="w")
         ttk.Label(info, text="⚠ ENSO 에디터는 ensz를 불러올 때 노트 1~4개짜리 커스텀/변형 도형을 비슷한 기본 도형으로 바꿔 버려요. "
-                             "게임 플레이에는 그대로 나오니, 출력한 ensz는 에디터에서 다시 열지 말고 게임 '가져오기'로 바로 넣어 주세요.",
+                             "게임 플레이에는 그대로 나오니, 출력한 ensz는 게임 '가져오기'로 바로 넣어 주세요. "
+                             "에디터에서 열었다면 4번 탭의 '도형 복구'로 되돌릴 수 있어요.",
                   style="Warn.TLabel", wraplength=760).pack(anchor="w")
         self.rebuild_cands()
         self.show_style()
@@ -169,6 +185,11 @@ class AutoTab(ttk.Frame):
             c.enabled = c.key not in self.disabled
 
     def open(self):
+        if self.saved and not messagebox.askyesno(
+                "레벨 열기", "저장한 난이도를 아직 출력하지 않았어요. 버리고 다른 레벨을 열까요?", parent=self):
+            return
+        if not self.confirm_discard():
+            return
         p = ask_open(self, "레벨 선택", [("ENSO 레벨", "*.ensz")])
         if not p:
             return
@@ -179,15 +200,100 @@ class AutoTab(ttk.Frame):
             messagebox.showerror("읽기 실패", str(e), parent=self)
             return
         self.level = lv
-        names = list(lv.diffs)
-        self.diff_cb.configure(values=names)
-        best = max(names, key=lambda n: lv.diffs[n].solo_count)
-        self.diff.set(best)
-        self.src.configure(text=f"{os.path.basename(p)} · " + ", ".join(
-            f"{n}: solo {lv.diffs[n].solo_count}개" for n in names))
+        self.path = p
+        self.names = list(lv.diffs)
+        self.orig = {n: c.copy() for n, c in lv.diffs.items()}
+        self.saved = set()
+        best = max(self.names, key=lambda n: lv.diffs[n].solo_count)
+        self.cur_name = best
         self.run_btn.configure(state="normal")
         self.groups = []
+        self.refresh_diffs()
         self.fill()
+
+    def label_of(self, n: str) -> str:
+        return f"{n}  ✓ 저장됨" if n in self.saved else n
+
+    def refresh_diffs(self):
+        """콤보·상단 요약·버튼 상태를 지금 상태로."""
+        if self.level is None:
+            return
+        self.diff_cb.configure(values=[self.label_of(n) for n in self.names])
+        self.diff.set(self.label_of(self.cur_name))
+        parts = []
+        for n in self.names:
+            if n in self.saved:
+                parts.append(f"{n}: ✓")
+            else:
+                parts.append(f"{n}: solo {self.orig[n].solo_count}개")
+        self.src.configure(text=f"{os.path.basename(self.path)} · " + ", ".join(parts))
+        cur_saved = self.cur_name in self.saved
+        self.save_btn.configure(state="normal" if self.groups else "disabled")
+        self.undo_btn.configure(state="normal" if cur_saved else "disabled")
+        self.out_btn.configure(state="normal" if (self.saved or self.groups) else "disabled")
+        if self.groups:
+            st = "배치 중 (아직 저장 안 함)"
+        elif cur_saved:
+            st = "이 난이도는 저장됨. 다시 배치하면 바꿀 수 있어요"
+        else:
+            st = ""
+        self.state_lbl.configure(text=st + (f"   저장한 난이도 {len(self.saved)}개" if self.saved else ""))
+
+    def confirm_discard(self) -> bool:
+        if not self.groups:
+            return True
+        r = messagebox.askyesnocancel(
+            "저장 안 한 배치", f"'{self.cur_name}' 난이도에 배치한 도형을 아직 저장하지 않았어요.\n"
+                           "저장할까요? (아니요 = 버리기)", parent=self)
+        if r is None:
+            return False
+        if r:
+            self.save_diff()
+        else:
+            self.groups = []
+        return True
+
+    def switch_diff(self):
+        if self.level is None:
+            return
+        idx = self.diff_cb.current()
+        if idx < 0 or self.names[idx] == self.cur_name:
+            self.refresh_diffs()
+            return
+        new = self.names[idx]
+        if not self.confirm_discard():
+            self.refresh_diffs()        # 콤보를 원래 난이도로 되돌림
+            return
+        self.cur_name = new
+        self.groups = []
+        self.fill()
+        self.cv.delete("all")
+        self.pv_lbl.configure(text="")
+        self.refresh_diffs()
+
+    def save_diff(self):
+        if self.level is None or not self.groups:
+            return
+        missing = sum(1 for g in self.groups if not g.fixed and not g.cand)
+        if missing and not messagebox.askokcancel(
+                "저장", f"도형을 못 정한 묶음이 {missing}개 있어요. 그 노트는 solo로 남아요. 저장할까요?", parent=self):
+            return
+        name = self.cur_name
+        self.level.diffs[name] = A.apply(self.orig[name], self.groups)
+        self.saved.add(name)
+        self.groups = []
+        self.fill()
+        self.cv.delete("all")
+        self.pv_lbl.configure(text="")
+        self.refresh_diffs()
+
+    def unsave_diff(self):
+        name = self.cur_name
+        if self.level is None or name not in self.saved:
+            return
+        self.level.diffs[name] = self.orig[name].copy()
+        self.saved.discard(name)
+        self.refresh_diffs()
 
     def bpm_beat0(self, name):
         c = self.level.diffs[name]
@@ -199,8 +305,8 @@ class AutoTab(ttk.Frame):
     def run(self):
         if self.level is None:
             return
-        name = self.diff.get()
-        chart = self.level.diffs[name]
+        name = self.cur_name
+        chart = self.orig[name]
         if chart.solo_count == 0:
             messagebox.showinfo("자동 배치", "이 난이도에는 도형이 없는 노트가 없어요.", parent=self)
             return
@@ -211,7 +317,7 @@ class AutoTab(ttk.Frame):
         bpm, beat0 = self.bpm_beat0(name)
         self.groups = A.auto_map(chart, self.cands, bpm, beat0, self.opt())
         self.fill()
-        self.out_btn.configure(state="normal")
+        self.refresh_diffs()
 
     def fill(self, keep_sel=None):
         self.tree.delete(*self.tree.get_children())
@@ -275,7 +381,7 @@ class AutoTab(ttk.Frame):
             return
         self.seed += 1
         self.rebuild_cands()
-        A.reroll(self.groups, self.cands, self.bpm_beat0(self.diff.get())[0], self.opt())
+        A.reroll(self.groups, self.cands, self.bpm_beat0(self.cur_name)[0], self.opt())
         self.fill(self.tree.selection())
         self.preview()
 
@@ -286,7 +392,7 @@ class AutoTab(ttk.Frame):
             return
         self.seed += 1
         self.rebuild_cands()
-        A.reroll(self.groups, self.cands, self.bpm_beat0(self.diff.get())[0], self.opt(), only=set(s))
+        A.reroll(self.groups, self.cands, self.bpm_beat0(self.cur_name)[0], self.opt(), only=set(s))
         self.fill(self.tree.selection())
         self.preview()
 
@@ -323,15 +429,31 @@ class AutoTab(ttk.Frame):
             self.rebuild_cands()
 
     def output(self):
-        if self.level is None or not self.groups:
+        if self.level is None:
             return
-        name = self.diff.get()
-        missing = sum(1 for g in self.groups if not g.fixed and not g.cand)
-        if missing and not messagebox.askokcancel(
-                "출력", f"도형을 못 정한 묶음이 {missing}개 있어요. 그 노트는 solo로 남아요. 계속할까요?", parent=self):
+        if self.groups:
+            r = messagebox.askyesnocancel(
+                "출력", f"'{self.cur_name}' 난이도 배치를 아직 저장하지 않았어요. 저장하고 출력할까요?\n"
+                       "(아니요 = 이 배치는 빼고 출력)", parent=self)
+            if r is None:
+                return
+            if r:
+                self.save_diff()
+                if self.groups:         # 저장을 취소한 경우
+                    return
+            else:
+                self.groups = []
+                self.fill()
+        if not self.saved:
+            messagebox.showinfo("출력", "저장한 난이도가 없어요. 자동 배치 후 '이 난이도 저장'을 눌러 주세요.", parent=self)
+            self.refresh_diffs()
+            return
+        done_names = [n for n in self.names if n in self.saved]
+        if not messagebox.askokcancel(
+                "출력", "이 난이도들에 넣은 도형으로 새 폴더에 출력해요:\n\n" + "\n".join(f"  ✓ {n}" for n in done_names)
+                + "\n\n나머지 난이도는 원래대로 들어가요.", parent=self):
             return
         lv = self.level
-        lv.diffs[name] = A.apply(lv.diffs[name], self.groups)
         settings = self.app.settings
 
         def work(task):
@@ -339,15 +461,18 @@ class AutoTab(ttk.Frame):
             return lv.export_folder(settings.save_dir)
 
         def done(path):
-            left = lv.diffs[name].solo_count
-            messagebox.showinfo("출력 완료", f"저장했어요:\n{path}\n\n'{name}' 난이도에 도형을 넣었어요."
-                                + (f" 남은 solo 노트 {left}개." if left else " 이제 solo 노트가 없어요.")
+            left = {n: lv.diffs[n].solo_count for n in done_names if lv.diffs[n].solo_count}
+            messagebox.showinfo("출력 완료", f"저장했어요:\n{path}\n\n도형을 넣은 난이도: {', '.join(done_names)}"
+                                + ("\n남은 solo 노트: " + ", ".join(f"{n} {k}개" for n, k in left.items()) if left else "")
                                 + "\n게임 메인 화면의 '가져오기'로 .ensz를 넣으면 돼요.", parent=self)
             if settings.open_folder:
                 open_folder(path)
+            # 출력한 상태를 새 기준으로
+            self.orig = {n: c.copy() for n, c in lv.diffs.items()}
+            self.saved = set()
             self.groups = []
             self.fill()
-            self.out_btn.configure(state="disabled")
+            self.refresh_diffs()
         Task(self, "출력하는 중", work, done)
 
 
