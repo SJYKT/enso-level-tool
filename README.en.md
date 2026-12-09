@@ -65,7 +65,7 @@ and the audio (for video editing). All three use the exact same audio file, so t
   6 → six-point star or hexagon (or 3+3), 7+ → ㅡ stream or chunks of 4 and 3. ▽, M, star, zigzag5, six-point star and hexagon are also added to your shapes in tab 5.
 - **Grouped notes before sliders** (tab 3, on by default): each difficulty gets a "group gap", the most common gap inside its grouped notes.
   A slider whose points are all that close becomes a shape with the same note count (together with the notes around it) instead of a long note.
-  When a slider start (end) is that close to the note before (after) it, that point is cut off into the grouped shape; 2+ points left stay a long note, and a single point left becomes a 1-note ㅡ, ㅣ or diagonal.
+  When a slider start (end) is that close to the note before (after) it, that point (and any tick that close to it) is cut off into the grouped shape; 2+ points left stay a long note, and a single point left becomes a 1-note ㅡ, ㅣ or diagonal.
   Grouped notes (2 to 6) are never taken by ㅡ build-up or wind-down, so 3 grouped notes always become one 3-note shape.
 - **슬라이더를 도형으로** (sliders to shapes, tab 3 slider, 0 to 100%, default 30%): where sliders crowd (3+ long notes among the 6 nearby groups),
   some long notes become a shape with the same note count (3 points △ ▽ Z, 4 points □ M …). Long runs of sliders change more often; 7+ points stay long notes.

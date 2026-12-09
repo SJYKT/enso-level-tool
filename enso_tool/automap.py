@@ -461,11 +461,19 @@ def split_sliders(longs: list[Shape], free: list[int], fixed: list[int], lim: fl
         p, q = neighbour(ts[0], -1), neighbour(ts[-1], +1)
         cut_h = p is not None and p in free_set and ts[0] - p <= lim
         cut_t = q is not None and q in free_set and q - ts[-1] <= lim
-        rest = ts[int(cut_h): len(ts) - int(cut_t)]
+        # 떼어 낸 점과 모인 간격으로 이어진 점(틱·끝 등)도 같이 떼어 모인 노트에 넣는다
+        h = 0
         if cut_h:
-            released.append(ts[0])
+            h = 1
+            while h < len(ts) and ts[h] - ts[h - 1] <= lim:
+                h += 1
+        t = 0
         if cut_t:
-            released.append(ts[-1])
+            t = 1
+            while t < len(ts) - h and ts[-t] - ts[-t - 1] <= lim:
+                t += 1
+        rest = ts[h: len(ts) - t]
+        released += ts[:h] + (ts[len(ts) - t:] if t else [])
         why = {(True, True): "앞뒤 끊음", (True, False): "앞 끊음", (False, True): "끝 끊음"}.get((cut_h, cut_t), "")
         out.append((s, rest, why))
     return out, sorted(released)

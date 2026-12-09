@@ -345,3 +345,18 @@ def test_slider_shape_share_only_where_crowded():
         assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
         assert sum(1 for s in new.shapes if s.spam) == 11 - len(conv)
     assert 8 <= shaped <= 70
+
+
+def test_slider_tick_end_and_next_head_make_three():
+    # 슬라이더 A [6000, 틱 6500, 끝 6625] + 슬라이더 B [6750, 7250, 7750]: 틱·끝·다음 시작 = 모인 3개
+    c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,125\n100,100,6750,2,0,L|200:100,1,200\n")
+    assert sorted(s.times for s in c.shapes if s.spam) == [[6000, 6500, 6625], [6750, 7250, 7750]]
+    for seed in range(4):
+        groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=seed, relong=True, slider_shape=0))
+        gs = {tuple(g.times): g for g in groups}
+        tri = gs[(6500, 6625, 6750)]
+        assert tri.cand.notes == 3 and tri.cand.kind != "long"
+        assert gs[(6000,)].cand.family in ("HLine", "VLine", "Diag", "DiagInv")
+        assert gs[(7250, 7750)].long and gs[(7250, 7750)].cand.kind == "long"
+        new = A.apply(c, groups)
+        assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
