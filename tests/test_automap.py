@@ -105,14 +105,107 @@ def test_fast_stream_becomes_hline_with_buildup_and_winddown():
     assert new.solo_count == 0 and sorted(new.all_times) == times
 
 
-def test_no_stream_option_and_min_inner_gap():
+def test_no_stream_option_and_clusters():
+    # 빠른 5개 → (ㅡ 연타 아님) 모인 5개 = 5노트 도형 하나
     times = [0, 90, 180, 270, 360, 1000, 1500, 2000]
     ch = _chart(times)
     groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(seed=1, streams=False))
     assert not any(g.stream for g in groups)
+    assert groups[0].times == times[:5] and groups[0].cand.family in ("Star5", "ZigZag5")
     opt = A.Options()
-    for g in groups:
+    for g in groups[1:]:
         assert all(b - a >= opt.min_inner for a, b in zip(g.times, g.times[1:]))
+
+
+def test_user_ds_pattern_4_1_1_3_1():
+    times = [2460, 2630, 2807, 3010, 3509, 3860, 4211, 4298, 4386, 4561]
+    ch = _chart(times)
+    ch.meta = [["bpm", "171"], ["beat0", "0"]]
+    for seed in range(12):
+        groups = A.auto_map(ch, A.candidates(), 171, 0, A.Options(seed=seed))
+        sizes = [len(g.times) for g in groups]
+        assert sizes in ([4, 1, 1, 3, 1], [2, 2, 1, 1, 3, 1])
+        tri = [g for g in groups if len(g.times) == 3][0]
+        assert tri.cand.family in ("Triangle", "TriInv", "ZigZag", "U", "UInv")
+
+
+def test_stream_section_toggle_keeps_others():
+    times = [0, 500, 1000, 1250, 1500, 1750] + [2000 + 110 * k for k in range(8)] + [3020 + 250 * k for k in range(6)]
+    times += [6000 + 500 * k for k in range(8)]
+    ch = _chart(times)
+    cands = A.candidates()
+    opt = A.Options(seed=3)
+    groups = A.auto_map(ch, cands, 120, 0, opt)
+    gi = next(i for i, g in enumerate(groups) if g.stream == A.TAG_STREAM)
+    before = {tuple(g.times): g.cand.key for g in groups if not g.stream}
+    off = A.toggle_stream(ch, groups, gi, cands, 120, 0, opt)
+    assert not any(g.stream for g in off)
+    # 묶음이 그대로인 곳은 도형도 그대로
+    same = [g for g in off if tuple(g.times) in before and g.was_sid is None]
+    assert same and all(g.cand.key == before[tuple(g.times)] for g in same)
+    gi2 = next(i for i, g in enumerate(off) if g.was_sid is not None)
+    on = A.toggle_stream(ch, off, gi2, cands, 120, 0, opt)
+    assert sum(1 for g in on if g.stream == A.TAG_STREAM) == 8
+    assert sorted(t for g in on for t in g.times) == times
+
+
+def test_long_notes_from_standard_sliders():
+    from enso_tool.osu import parse_osu
+    from enso_tool.level import Level
+    text = """osu file format v14
+
+[General]
+AudioFilename: a.mp3
+Mode: 0
+
+[Metadata]
+Title:T
+Artist:A
+Version:Hard
+
+[Difficulty]
+SliderMultiplier:1
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+100,100,2000,2,0,L|200:100,1,200
+100,100,4000,2,0,L|200:100,2,100
+"""
+    m = parse_osu(text)
+    circles, sliders, _ = m.std_objects()
+    assert circles == [1000]
+    assert sliders == [[2000, 2500, 3000], [4000, 4500, 5000]]
+    lv = Level.from_osu([(m, "hard")], {"a.mp3": b"x"}, mapper="me", long_notes=True)
+    c = lv.diffs["hard"]
+    longs = [s for s in c.shapes if s.spam]
+    assert [s.spam for s in longs] == [3, 3]
+    assert [(p.x, p.y) for p in longs[0].points] == [(0, 0.5), (1, 0.5), (0, 0.5), (1, 0.5)]
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=2, relong=True))
+    new = A.apply(c, groups)
+    assert new.solo_count == 0 and sorted(new.all_times) == sorted(c.all_times)
+    assert all(s.spam == 3 and s.name.split("_")[0] in ("hline", "vline", "diag", "diaginv")
+               for s in new.shapes if len(s.times) == 3)
+    again = EnsoChart.parse(new.to_text())
+    assert sorted(again.all_times) == sorted(c.all_times)
+
+
+def test_intro_text():
+    from enso_tool.level import Level
+    from enso_tool.intro import make_intro
+    lv = Level(name="Yoidore Shirazu", source="Kanaria", mapper="SangJun")
+    lv.bpm = 115
+    c = _chart(list(range(0, 10000, 250)))
+    lv.diffs["insane"] = c
+    lv.diffs["easy_one"] = _chart(list(range(0, 10000, 1000)))
+    txt = make_intro(lv, "@me", length_ms=135000)
+    lines = txt.splitlines()
+    assert lines[0] == "**Map Name**: Yoidore Shirazu - Kanaria"
+    assert lines[1] == "**Mapped By**: @me" and lines[2] == "**BPM**: 115" and lines[3] == "**Length**: 02:15"
+    assert lines[5].startswith("- **easy one**: **") and lines[6].startswith("- **insane**")
 
 
 def test_style_learn_and_default_profile():

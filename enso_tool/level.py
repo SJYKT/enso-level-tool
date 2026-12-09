@@ -120,8 +120,9 @@ class Level:
     @classmethod
     def from_osu(cls, selected: list[tuple[OsuMap, str]], files: dict[str, bytes], *, mapper: str,
                  all_maps: list[OsuMap] | None = None, default_values: dict | None = None,
-                 audio_duration_ms: int | None = None) -> "Level":
-        """selected: [(osu 맵, ENSO 난이도 이름)] — 비어 있으면 빈 난이도 하나."""
+                 audio_duration_ms: int | None = None, long_notes: bool = False) -> "Level":
+        """selected: [(osu 맵, ENSO 난이도 이름)] — 비어 있으면 빈 난이도 하나.
+        long_notes: 스탠다드 맵의 슬라이더를 ENSO 롱노트(선 왕복, spam)로 (시작·틱·왕복점·끝이 노트)."""
         ref = selected[0][0] if selected else (all_maps or [None])[0]
         if ref is None:
             raise ValueError("osu! 맵이 없어요")
@@ -153,7 +154,13 @@ class Level:
             c = EnsoChart()
             for k in DIFF_KEYS:
                 c.set(k, fmt_number(values.get(k, DEFAULT_DIFF_VALUE)))
-            c.shapes = solo_shapes(m.timing_times())
+            if long_notes and m.mode != 3:
+                from .automap import cand_shape, long_cand
+                circles, sliders, _ = m.std_objects()
+                c.shapes = solo_shapes(circles) + [cand_shape(long_cand("HLine", len(ts)), ts) for ts in sliders]
+                c.shapes.sort(key=lambda sh: sh.first_time())
+            else:
+                c.shapes = solo_shapes(m.timing_times())
             lv.diffs[name] = c
             lv.osu_templates[name] = m
         if not selected:

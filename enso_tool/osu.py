@@ -158,30 +158,98 @@ class OsuMap:
                 sv = max(0.1, min(10.0, -100.0 / v))
         return bl, sv
 
+    def _slider_mult(self) -> float:
+        try:
+            return float(self.difficulty.get("SliderMultiplier", "1.4"))
+        except ValueError:
+            return 1.4
+
+    def slider_times(self, h: HitObject) -> list[float]:
+        """슬라이더 하나의 노트 시간: 시작, 틱(SliderTickRate), 왕복점, 끝.
+        osu! lazer 와 같이 틱 간격 = beatLength / tickRate (SV 와 무관), 끝에서 10ms 안의 틱은 뺀다."""
+        p = h.rest.split(",")
+        try:
+            slides, length = max(1, int(p[2])), float(p[3])
+        except (ValueError, IndexError):
+            return [h.time]
+        bl, sv = self._timing_at(h.time)
+        span = length / (self._slider_mult() * 100.0 * sv) * bl
+        if span <= 0:
+            return [h.time]
+        try:
+            rate = float(self.difficulty.get("SliderTickRate", "1"))
+        except ValueError:
+            rate = 1.0
+        tick_dt = bl / rate if rate > 0 else 10 ** 9
+        ticks = []
+        k = 1
+        while k * tick_dt < span - 10 and len(ticks) < 64:
+            ticks.append(k * tick_dt)
+            k += 1
+        out = [h.time]
+        for r in range(slides):
+            base = h.time + r * span
+            offs = ticks if r % 2 == 0 else [span - x for x in reversed(ticks)]
+            out += [base + o for o in offs]
+            out.append(base + span)
+        return out
+
+    def std_objects(self, merge_ms: int = MERGE_MS) -> tuple[list[int], list[list[int]], int]:
+        """스탠다드/태고/캐치: (서클 시간, 슬라이더별 노트 시간 목록, 겹쳐서 뺀 수). 스피너 제외.
+        슬라이더 노트와 10ms 안으로 겹치는 서클은 뺀다."""
+        circles, sliders = [], []
+        for h in self.hit_objects:
+            if h.type & 8 or h.type & 128:
+                continue
+            if h.type & 2:
+                ts = []
+                for t in self.slider_times(h):
+                    t = int(round(t))
+                    if t >= 0 and (not ts or t - ts[-1] > merge_ms):
+                        ts.append(t)
+                if len(ts) >= 2:
+                    sliders.append(ts)
+                elif ts:
+                    circles.append(ts[0])
+            elif h.time >= 0:
+                circles.append(int(round(h.time)))
+        sliders.sort()
+        used = sorted(t for s in sliders for t in s)
+        import bisect
+        out, dropped = [], 0
+        for t in sorted(circles):
+            i = bisect.bisect_left(used, t - merge_ms)
+            if (i < len(used) and abs(used[i] - t) <= merge_ms) or (out and t - out[-1] <= merge_ms):
+                dropped += 1
+                continue
+            out.append(t)
+        # 슬라이더끼리 겹치면 뒤의 것을 줄인다
+        clean, last = [], -10 ** 9
+        for s in sliders:
+            s2 = [t for t in s if t - last > merge_ms]
+            dropped += len(s) - len(s2)
+            if len(s2) >= 2:
+                clean.append(s2)
+                last = s2[-1]
+            elif s2:
+                out.append(s2[0])
+                last = s2[0]
+        return sorted(out), clean, dropped
+
     def timing_info(self, slider_ends: bool = False, merge_ms: int = MERGE_MS) -> tuple[list[int], int]:
         """ENSO 타이밍으로 쓸 시간 목록과, 겹쳐서 합친 노트 수.
-        mania = 1번 칸, 스탠다드/태고/캐치 = 서클·슬라이더 시작 (선택: 슬라이더 왕복점·끝), 스피너 제외."""
+        mania = 1번 칸, 스탠다드/태고/캐치 = 서클·슬라이더 시작 (선택: 슬라이더 틱·왕복점·끝), 스피너 제외."""
         if self.mode == 3:
             raw = [h.time for h in self.hit_objects if h.column(self.keys) == TIMING_COLUMN]
         else:
             raw = []
-            try:
-                mult = float(self.difficulty.get("SliderMultiplier", "1.4"))
-            except ValueError:
-                mult = 1.4
             for h in self.hit_objects:
                 if h.type & 8 or h.type & 128:      # 스피너, mania 롱노트 형식
                     continue
-                raw.append(h.time)
                 if slider_ends and h.type & 2:
-                    p = h.rest.split(",")
-                    try:
-                        slides, length = int(p[2]), float(p[3])
-                    except (ValueError, IndexError):
-                        continue
-                    bl, sv = self._timing_at(h.time)
-                    span = length / (mult * 100.0 * sv) * bl
-                    raw += [h.time + span * k for k in range(1, slides + 1)]
+                    raw += self.slider_times(h)
+                else:
+                    raw.append(h.time)
         ts = sorted(int(round(t)) for t in raw if t >= 0)
         out: list[int] = []
         merged = 0

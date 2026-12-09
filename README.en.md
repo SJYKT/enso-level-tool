@@ -19,11 +19,12 @@ On first launch, set your save folder and mapper name in the **설정 (Settings)
 | --- | --- | --- |
 | 1. 새 레벨 (New level) | An osu! beatmap (.olz/.osz), an mp4, or an audio file | Imports title, image and audio. Fields osu! doesn't have (colors, difficulty values, etc.) are highlighted yellow so you can review them before creating the level |
 | 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values and names; add or remove the video (sync is checked automatically) |
-| 3. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
-| 4. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
-| 5. 배속 (Rate) | Existing .ensz | Adds rate difficulties such as 1.2x or 0.8x inside the same level (audio, video and chart; choose pitch per rate) |
-| 6. 자동 도형 (Auto shapes) | Existing .ensz | Places shapes on notes that have none, following statistics from well-made maps (fast streams become ㅡ, style learning, preview, reroll, lock) |
-| 7. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
+| 3. 한 번에 만들기 (All in one) | An osu! standard beatmap (.olz/.osz) | Review level info → auto shapes per difficulty → export, all in one tab. Sliders become long notes |
+| 4. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
+| 5. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
+| 6. 배속 (Rate) | Existing .ensz | Adds rate difficulties such as 1.2x or 0.8x inside the same level (audio, video and chart; choose pitch per rate) |
+| 7. 자동 도형 (Auto shapes) | Existing .ensz | Places shapes on notes that have none, following statistics from well-made maps (fast streams become ㅡ, style learning, preview, reroll, lock) |
+| 8. 설정 (Settings) | | Save folder, mapper name, default values, maximum video size |
 
 Every export goes to `save folder/Title_YYYY-MM-DD_HHmm/` and contains the `.ensz` (for the game), the `.olz` (for editing in osu!)
 and the audio (for video editing). All three use the exact same audio file, so timings and video stay in sync.
@@ -57,14 +58,21 @@ and the audio (for video editing). All three use the exact same audio file, so t
 
 ## Auto shapes
 
+- **All in one (tab 3)**: circles become notes and sliders become ENSO long notes. A long note has a note at the slider start, each tick (SliderTickRate), each repeat and the end,
+  and goes back and forth on one line (ㅡ ㅣ ↘ ↙) with `spam = note count`, the same format the editor writes when a line shape repeats.
+- **Grouped notes**: notes packed tighter than their neighbours become one shape with the same note count.
+  2 → L family, 3 → △ ▽ Z (U/∩ rarely), 4 → □, M or a long note (or two Ls when not very short), 5 → star or zigzag5,
+  6 → six-point star or hexagon (or 3+3), 7+ → ㅡ stream or chunks of 4 and 3. ▽, M, star, zigzag5, six-point star and hexagon are also added to your shapes in tab 5.
+- **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
+- **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape
   (1 about 46%, 2 23%, 3 18%, 4 12%), shape frequency per note count, and how often the same shape repeats back to back (about 16%).
 - Notes inside one shape are at least about 100ms apart. The **편하게↔빡세게** (easy↔hard) slider changes the mouse speed limit (1.6 to 3.0 px/ms),
   that minimum gap and the share of sharp corners. Spots that are too fast or dense are marked with ⚠.
-- **Very fast streams** (4 notes or more) become 1-note ㅡ shapes, drawn by sliding the mouse one way while tapping Z.
+- **Very fast streams** (7 notes or more) become 1-note ㅡ shapes, drawn by sliding the mouse one way while tapping Z.
   2 to 3 notes before a stream get ㅡ as a build-up and 2 notes after it get ㅡ as a wind-down, so you can see the stream coming and ending. Untick the option to use normal shapes.
 - Fast triplets prefer flowing shapes such as triangles and Z; repeated rhythms reuse the same shape.
-- Only built-in shapes are used by default. Tick the boxes to also use flipped/rotated variants and your shapes from tab 4.
+- Only built-in shapes are used by default. Tick the boxes to also use flipped/rotated variants and your shapes from tab 5.
 - **스타일 배우기** (learn style): pick your own maps (.ensz, several allowed) and the next placement follows their statistics.
   Small samples are blended with the default style. **기본 스타일로** goes back to the default.
 - **Several difficulties**: pick a difficulty, auto-place, press **이 난이도 저장** (save this difficulty), pick another difficulty (the table clears), place and save again,
@@ -72,7 +80,7 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - **Note**: when the ENSO level editor opens an .ensz, it turns custom shapes with 1 to 4 notes into built-in shapes
   (4 notes → □, 3 → U unless another matches, 2 → L, 1 → ㅡ/ㅣ). The game reads the file's points as written,
   so import the exported .ensz with the game's **Import** directly.
-- **도형 복구** (restore shapes, tab 4): if the editor already changed them, pick the .ensz from before the editor and the one exported from the editor.
+- **도형 복구** (restore shapes, tab 5): if the editor already changed them, pick the .ensz from before the editor and the one exported from the editor.
   Only shapes the editor changed on its own go back to your custom shapes, in a new folder. Shapes you changed yourself in the editor, or whose timing moved, stay as they are.
 
 ## Good to know

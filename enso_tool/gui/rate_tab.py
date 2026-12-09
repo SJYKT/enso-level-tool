@@ -1,4 +1,4 @@
-"""5번 탭: 배속 버전 (1.2x, 0.8x 등) 난이도를 레벨 안에 추가."""
+"""6번 탭: 배속 버전 (1.2x, 0.8x 등) 난이도를 레벨 안에 추가."""
 from __future__ import annotations
 
 import os

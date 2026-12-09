@@ -42,6 +42,19 @@ class ShapesTab(ttk.Frame):
         super().__init__(nb)
         self.app = app
         self.lib = ShapeLibrary.load(shapes_path())
+        if not app.settings.presets_added:      # v0.6: 추천 도형(▽, M, 별, 지그재그5, 육각별, 육각형)을 내 도형에
+            from ..automap import preset_shapes
+            have = {(s.closed, tuple(map(tuple, s.points))) for s in self.lib.shapes}
+            for s in preset_shapes():
+                if (s.closed, tuple(map(tuple, s.points))) not in have:
+                    s.name = self.lib.unique_name(s.name)
+                    self.lib.shapes.append(s)
+            try:
+                self.lib.save()
+                app.settings.presets_added = True
+                app.settings.save()
+            except OSError:
+                pass
         self.overlay: Overlay | None = None
         self.editing: int | None = None          # 목록에서 고친 도형 번호 (None = 새 도형)
         self.points: list[list[float]] = []

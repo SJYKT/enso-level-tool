@@ -26,7 +26,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"ENSO 레벨 도구 {__version__}")
-        self.geometry("980x760")
+        self.geometry("1060x880")
         self.minsize(860, 620)
         setup_style(self)
         self.settings = Settings.load()
@@ -36,18 +36,20 @@ class App(tk.Tk):
         self.nb = nb
         self.tab_new = NewLevelTab(nb, self)
         self.tab_edit = EditLevelTab(nb, self)
+        self.tab_oneshot = OneShotTab(nb, self)
         self.tab_insert = InsertTab(nb, self)
         self.tab_shapes = ShapesTab(nb, self)
         self.tab_rate = RateTab(nb, self)
         self.tab_auto = AutoTab(nb, self)
         self.tab_settings = SettingsTab(nb, self)
-        nb.add(self.tab_new, text="  1. 새 레벨  ")
-        nb.add(self.tab_edit, text="  2. 레벨 수정  ")
-        nb.add(self.tab_insert, text="  3. 채보 넣기  ")
-        nb.add(self.tab_shapes, text="  4. 도형  ")
-        nb.add(self.tab_rate, text="  5. 배속  ")
-        nb.add(self.tab_auto, text="  6. 자동 도형  ")
-        nb.add(self.tab_settings, text="  7. 설정  ")
+        nb.add(self.tab_new, text=" 1. 새 레벨 ")
+        nb.add(self.tab_edit, text=" 2. 레벨 수정 ")
+        nb.add(self.tab_oneshot, text=" 3. 한 번에 만들기 ")
+        nb.add(self.tab_insert, text=" 4. 채보 넣기 ")
+        nb.add(self.tab_shapes, text=" 5. 도형 ")
+        nb.add(self.tab_rate, text=" 6. 배속 ")
+        nb.add(self.tab_auto, text=" 7. 자동 도형 ")
+        nb.add(self.tab_settings, text=" 8. 설정 ")
         if self.settings.first_run:
             nb.select(self.tab_settings)
             self.after(300, lambda: messagebox.showinfo(
@@ -216,7 +218,7 @@ def sanitize_audio_name(s: str) -> str:
 class DiffPicker(tk.Toplevel):
     """osu! 비트맵에서 ENSO로 가져올 난이도 고르기 + 이름 정하기."""
 
-    def __init__(self, parent, maps):
+    def __init__(self, parent, maps, long_mode: bool = False):
         super().__init__(parent)
         self.title("가져올 난이도 고르기")
         self.transient(parent.winfo_toplevel())
@@ -235,8 +237,13 @@ class DiffPicker(tk.Toplevel):
             ttk.Checkbutton(f, variable=v).grid(row=3 + i, column=0)
             mode = "" if m.mode == 3 else f"  ({m.mode_name})"
             ttk.Label(f, text=f"{m.version}{mode}  [{m.metadata.get('Creator', '')}]").grid(row=3 + i, column=1, sticky="w", padx=4)
-            times, merged = m.timing_info(OSU_OPTIONS["slider_ends"])
-            ttk.Label(f, text=str(len(times)) + (f" (겹친 {merged}개 합침)" if merged else "")).grid(
+            if long_mode and m.mode != 3:
+                circ, sl, merged = m.std_objects()
+                txt = f"{len(circ) + sum(len(x) for x in sl)} (롱노트 {len(sl)}개)"
+            else:
+                times, merged = m.timing_info(OSU_OPTIONS["slider_ends"])
+                txt = str(len(times))
+            ttk.Label(f, text=txt + (f" (겹친 {merged}개 합침)" if merged else "")).grid(
                 row=3 + i, column=2, padx=4)
             ttk.Entry(f, textvariable=n, width=22).grid(row=3 + i, column=3, padx=4, pady=2)
             self.rows.append((m, v, n))
@@ -254,6 +261,95 @@ class DiffPicker(tk.Toplevel):
             return
         self.result = sel
         self.destroy()
+
+
+# ====================================================================== 탭 3 한 번에 만들기
+class OneShotTab(ttk.Frame):
+    """osu! 스탠다드 비트맵 → 레벨 정보 확인 → 난이도별 자동 도형 → 출력까지 한 탭에서."""
+
+    def __init__(self, nb, app: App):
+        super().__init__(nb)
+        self.app = app
+        top = ttk.Frame(self, padding=PAD)
+        top.pack(fill="x")
+        ttk.Label(top, text="osu! 비트맵으로 도형까지 한 번에", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(top, text="서클은 노트, 슬라이더는 롱노트(시작·틱·왕복점·끝이 노트, 선을 왔다 갔다)가 돼요. "
+                            "① 레벨 정보를 확인하고 ② 도형에서 난이도마다 자동 배치 → 저장 → 출력하세요.",
+                  style="Hint.TLabel", wraplength=900).pack(anchor="w")
+        r = ttk.Frame(top)
+        r.pack(anchor="w", pady=4)
+        ttk.Button(r, text="osu! 비트맵 (.olz / .osz)", command=self.open).pack(side="left")
+        self.src = ttk.Label(r, text="", style="Hint.TLabel")
+        self.src.pack(side="left", padx=8)
+        self.sub = ttk.Notebook(self)
+        self.sub.pack(fill="both", expand=True, padx=PAD, pady=(0, PAD))
+        info = ttk.Frame(self.sub)
+        self.form = LevelForm(_scrollable(info), app, allow_audio_change=True)
+        self.form.pack(fill="both", expand=True)
+        self.auto = AutoTab(self.sub, app, embedded=True, before_output=self.before_output)
+        self.sub.add(info, text=" ① 레벨 정보 ")
+        self.sub.add(self.auto, text=" ② 도형 ")
+        self.sub.bind("<<NotebookTabChanged>>", lambda e: self.auto.sync_from_level())
+        self.level: Level | None = None
+
+    def before_output(self) -> bool:
+        if not self.form.collect():
+            self.sub.select(0)
+            return False
+        left = [n for n, c in self.level.diffs.items() if c.solo_count and n not in self.auto.saved]
+        if left and not messagebox.askokcancel(
+                "출력", "도형을 안 넣은 난이도가 있어요: " + ", ".join(left)
+                + "\n그 난이도는 게임에서 가져오기가 안 돼요. 그래도 출력할까요?", parent=self):
+            return False
+        return True
+
+    def open(self):
+        if self.level is not None and (self.auto.saved or self.auto.groups) and not messagebox.askyesno(
+                "새 비트맵", "지금 만들던 레벨을 버리고 새로 열까요?", parent=self):
+            return
+        p = ask_open(self, "osu! 비트맵 선택", OSU_TYPES)
+        if not p:
+            return
+        try:
+            maps, files = load_osu_source(p)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("읽기 실패", str(e), parent=self)
+            return
+        if not files:
+            messagebox.showerror("읽기 실패", "음원과 사진이 필요해서 .olz/.osz 파일을 골라 주세요.", parent=self)
+            return
+        dlg = DiffPicker(self, maps, long_mode=True)
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        selected = dlg.result
+
+        def work(task):
+            ref = selected[0][0]
+            ak = find_file(files, ref.audio_filename)
+            dur = media.audio_duration_ms_bytes(MediaFile(ref.audio_filename, files[ak])) if ak else 0
+            return Level.from_osu(selected, files, mapper=self.app.settings.mapper, all_maps=maps,
+                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur,
+                                  long_notes=True)
+
+        def done(level: Level):
+            if level.bg and "colors" in level.needs_check:
+                from ..colors import suggest_colors
+                level.colors = suggest_colors(level.bg.data)
+            self.level = level
+            self.form.load(level)
+            self.auto.load_level(level, os.path.basename(p))
+            self.src.configure(text=f"시작 파일: {os.path.basename(p)}")
+            self.sub.select(0)
+            vid = selected[0][0].video
+            if vid:
+                vk = find_file(files, vid[0])
+                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. ogv로 바꿔서 넣을까요?", parent=self):
+                    tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(vk))
+                    with open(tmp, "wb") as f:
+                        f.write(files[vk])
+                    add_video(self, level, tmp, self.app.settings, on_done=self.form._video_added, osu_offset_ms=vid[1])
+        Task(self, "비트맵 읽는 중", work, done)
 
 
 # ====================================================================== 탭 2
@@ -280,6 +376,14 @@ class EditLevelTab(ttk.Frame):
         bottom.pack(fill="x")
         self.out_btn = ttk.Button(bottom, text="출력", style="Accent.TButton", command=self.output, state="disabled")
         self.out_btn.pack(side="right")
+        self.intro_btn = ttk.Button(bottom, text="소개 글", command=self.show_intro, state="disabled")
+        self.intro_btn.pack(side="right", padx=6)
+
+    def show_intro(self):
+        if getattr(self.form, "level", None) is None or not self.form.collect():
+            return
+        from .intro_dialog import IntroDialog
+        IntroDialog(self, self.app, self.form.level)
 
     def open_ensz(self):
         p = ask_open(self, ".ensz 선택", ENSZ_TYPES)
@@ -294,6 +398,7 @@ class EditLevelTab(ttk.Frame):
         self.src_label.configure(text=f"연 파일: {os.path.basename(p)}")
         self.out_btn.configure(state="normal")
         self.olz_btn.configure(state="normal")
+        self.intro_btn.configure(state="normal")
 
     def open_olz(self):
         p = ask_open(self, ".olz 선택", OSU_TYPES)
@@ -508,7 +613,7 @@ class SettingsTab(ttk.Frame):
         ttk.Checkbutton(f, text="출력 후 폴더 열기", variable=self.open_folder).grid(row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
         self.slider_ends = tk.BooleanVar(value=s.osu_slider_ends)
-        ttk.Checkbutton(f, text="osu! 스탠다드 맵: 슬라이더 왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
+        ttk.Checkbutton(f, text="osu! 스탠다드 맵 (1·4번 탭): 슬라이더 틱·왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
             row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
         ttk.Button(f, text="설정 저장", style="Accent.TButton", command=self.save).grid(row=r, column=1, sticky="w", padx=6, pady=12)

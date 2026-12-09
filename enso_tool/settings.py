@@ -45,6 +45,8 @@ class Settings:
     click_delay_ms: int = 45
     osu_slider_ends: bool = False
     style_profile: dict = field(default_factory=dict)    # 자동 도형 '스타일 배우기' 결과 (비면 기본값)
+    intro_handle: str = ""         # 소개 글 Mapped By (@아이디)
+    presets_added: bool = False    # 추천 도형을 내 도형에 넣었는지
 
     @classmethod
     def load(cls) -> "Settings":

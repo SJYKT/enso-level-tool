@@ -57,20 +57,31 @@ class Cand:
     kind: str                # builtin / variant / mine
     enabled: bool = True
     family: str = ""         # 원래 기본 도형 이름 (변형 포함)
+    spam: int = 0            # 롱노트(선 왕복): 노트 수
 
     @property
     def notes(self) -> int:
+        if self.spam:
+            return self.spam
         return len(self.points) if self.closed else len(self.points) - 1
 
     def segments(self) -> list[tuple[float, float]]:
-        pts = self.points + ([self.points[0]] if self.closed else [])
+        pts = self.all_points() + ([self.points[0]] if self.closed else [])
         return [(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
+
+    def all_points(self) -> list[tuple[float, float]]:
+        """노트마다의 점 + 끝점. 롱노트는 두 끝을 왔다 갔다 한다 (ENSO 에디터의 반복과 같은 모양)."""
+        if not self.spam:
+            return self.points
+        a, b = self.points[0], self.points[1]
+        return [a if i % 2 == 0 else b for i in range(self.spam + 1)]
 
     @property
     def displacement(self) -> tuple[float, float]:
         if self.closed:
             return (0.0, 0.0)
-        return (self.points[-1][0] - self.points[0][0], self.points[-1][1] - self.points[0][1])
+        pts = self.all_points()
+        return (pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
 
     def shape_points(self) -> CustomShape:
         return CustomShape(self.label, [list(p) for p in self.points], self.closed)
@@ -87,6 +98,56 @@ def _builtin_cand(name, pts) -> Cand:
         pts = pts[:-1]
     lab = name if KOR.get(name, name) == name else f"{KOR[name]} {name}"
     return Cand(f"b:{name}", lab, name.lower(), pts, closed, "builtin", family=name)
+
+
+def _star(n_out: int, step: int, start_deg: float = -90.0) -> list[tuple[float, float]]:
+    pts = []
+    for i in range(n_out):
+        a = math.radians(start_deg + 360.0 * ((i * step) % n_out) / n_out)
+        pts.append((math.cos(a), math.sin(a)))
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    return [((x - min(xs)) / w, (y - min(ys)) / h) for x, y in pts]
+
+
+def _hexagon() -> list[tuple[float, float]]:
+    return _star(6, 1)
+
+
+def _star6() -> list[tuple[float, float]]:
+    """한 붓 육각별: 위 → 오른쪽 아래 → 왼쪽 위 → 오른쪽 위 → 왼쪽 아래 → 아래 → (위로 닫힘)."""
+    h = _hexagon()      # 0 위, 1 오른쪽 위, 2 오른쪽 아래, 3 아래, 4 왼쪽 아래, 5 왼쪽 위
+    return [h[0], h[2], h[5], h[1], h[4], h[3]]
+
+
+# 추천 커스텀 도형 (사용자 요청 v0.6): (이름, 표시, 점, 닫힘)
+PRESETS = [
+    ("TriInv", "▽ 역삼각형", [(0, 0), (1, 0), (0.5, 1)], True),
+    ("M", "M", [(0, 1), (0, 0), (0.5, 0.6), (1, 0), (1, 1)], False),
+    ("Star5", "☆ 별", _star(5, 2), True),
+    ("ZigZag5", "Z 지그재그5", [(0, 0), (1, 0), (0, 0.5), (1, 0.5), (0, 1), (1, 1)], False),
+    ("Star6", "✡ 육각별", _star6(), True),
+    ("Hexagon", "⬡ 육각형", _hexagon(), True),
+]
+LINES = ("HLine", "VLine", "Diag", "DiagInv")
+
+
+def preset_shapes() -> list[CustomShape]:
+    """4번 탭 '내 도형'에 넣을 추천 도형."""
+    return [CustomShape(lab.split()[-1] if " " in lab else lab, [list(p) for p in _norm_pts(pts)], closed)
+            for _, lab, pts, closed in PRESETS]
+
+
+def _preset_cands() -> list[Cand]:
+    return [Cand(f"p:{fam}", lab, "custom", _norm_pts(pts), closed, "preset", family=fam)
+            for fam, lab, pts, closed in PRESETS]
+
+
+def long_cand(family: str, n: int) -> Cand:
+    """롱노트: 선(ㅡ ㅣ ↘ ↙)을 n 노트 동안 왔다 갔다 (spam = n)."""
+    pts = _norm_pts(BUILTIN[family])
+    return Cand(f"long:{family}:{n}", f"{KOR[family]} 롱노트×{n}", family.lower(), pts, False, "long",
+                family=family, spam=n)
 
 
 def _variants(c: Cand) -> list[Cand]:
@@ -124,6 +185,8 @@ def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = Fals
     base = [_builtin_cand(n, p) for n, p in BUILTIN.items()]
     for c in base:
         add(c)
+    for c in _preset_cands():
+        add(c)
     for i, s in enumerate(my_shapes or []):
         if s.notes >= 1:
             add(Cand(f"m:{i}:{s.name}", f"★ {s.name}", "custom", _norm_pts(s.points), s.closed, "mine"))
@@ -135,7 +198,10 @@ def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = Fals
 
 
 # --------------------------------------------------------------------- 설정
-STREAM_MIN = 4      # 이만큼 이상 빠르게 이어지면 ㅡ 연타
+STREAM_MIN = 7      # 이만큼 이상 빠르게 이어지면 ㅡ 연타 (6개 이하는 모인 노트 = 한 도형)
+CLUSTER_RATIO = 1.6  # 앞뒤 간격이 안쪽 간격의 이 배 이상이면 '모인 노트'
+CLUSTER_EVEN = 1.35  # 모인 노트 안 간격의 최대/최소
+SPLIT_L_MS = 150     # 모인 4개를 ㄴ 두 개로 나눠도 되는 최소 간격
 BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
 WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
 NOISE_T = 1.0      # 도형 고르기 무작위 세기
@@ -151,6 +217,11 @@ class Options:
     seed: int = 0
     profile: dict | None = None  # style.py 프로필 (None = 기본)
     streams: bool = True        # 빠른 연타를 ㅡ 로
+    build: bool = True          # 연타 앞 ㅡ 빌드업
+    wind: bool = True           # 연타 뒤 ㅡ 마무리
+    stream_off: set = field(default_factory=set)   # 끈 연타 구간 (시작 시간)
+    clusters: bool = True       # 모인 노트 = 노트 수와 같은 도형
+    relong: bool = False        # 롱노트(선 spam) 모양도 다시 고르기 (한 번에 만들기 탭)
 
     @property
     def prof(self) -> dict:
@@ -189,6 +260,11 @@ class Group:
     reason: str = ""
     stream: str = ""             # ㅡ 연타 / ㅡ 빌드업 / ㅡ 마무리
     warn: str = ""
+    sid: int | None = None       # 연타 구간 번호 (시작 시간)
+    was_sid: int | None = None   # 꺼 둔 연타 구간에 속한 묶음
+    pool: dict | None = None     # 고를 수 있는 도형 키 → 가중치 (모인 노트, 롱노트)
+    long: bool = False           # 슬라이더 롱노트
+    why0: str = ""               # 묶을 때 정해진 이유 (모인 노트 등)
 
     @property
     def start(self) -> int:
@@ -200,35 +276,148 @@ def _beat(bpm: float) -> float:
 
 
 # --------------------------------------------------------------------- 0. ㅡ 연타 구간
-def mark_streams(times: list[int], bpm: float, opt: Options) -> list[str]:
-    """노트마다 '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리 중 하나."""
-    n = len(times)
-    tag = [""] * n
-    if not opt.streams or n < STREAM_MIN:
-        return tag
-    beat = _beat(bpm)
-    runs = []
-    i = 0
+def fast_runs(times: list[int], opt: Options) -> list[tuple[int, int]]:
+    """간격이 stream_ms 이하로 이어지는 구간 (노트 2개 이상)."""
+    out, i, n = [], 0, len(times)
     while i < n:
         j = i
         while j + 1 < n and times[j + 1] - times[j] <= opt.stream_ms:
             j += 1
-        if j - i + 1 >= STREAM_MIN:
-            runs.append((i, j))
-            for k in range(i, j + 1):
-                tag[k] = TAG_STREAM
+        if j > i:
+            out.append((i, j))
         i = j + 1
+    return out
+
+
+def mark_streams(times: list[int], bpm: float, opt: Options) -> tuple[list[str], list, list]:
+    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호). 태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리."""
+    n = len(times)
+    tag: list[str] = [""] * n
+    sid: list = [None] * n
+    off: list = [None] * n
+    beat = _beat(bpm)
     near = beat * 1.1
-    for i, j in runs:
+    for i, j in fast_runs(times, opt):
+        if j - i + 1 < STREAM_MIN:
+            continue
+        key = times[i]
+        span = [i, j]
         k, c = i - 1, 0
         while k >= 0 and c < BUILD_N and not tag[k] and times[k + 1] - times[k] <= near:
-            tag[k] = TAG_BUILD
-            k, c = k - 1, c + 1
+            span[0], k, c = k, k - 1, c + 1
         k, c = j + 1, 0
         while k < n and c < WIND_N and not tag[k] and times[k] - times[k - 1] <= near:
-            tag[k] = TAG_WIND
-            k, c = k + 1, c + 1
-    return tag
+            span[1], k, c = k, k + 1, c + 1
+        if not opt.streams or key in opt.stream_off:
+            for k in range(span[0], span[1] + 1):
+                off[k] = key
+            continue
+        for k in range(i, j + 1):
+            tag[k], sid[k] = TAG_STREAM, key
+        if opt.build:
+            for k in range(span[0], i):
+                tag[k], sid[k] = TAG_BUILD, key
+        if opt.wind:
+            for k in range(j + 1, span[1] + 1):
+                tag[k], sid[k] = TAG_WIND, key
+    return tag, sid, off
+
+
+# --------------------------------------------------------------------- 0-2. 모인 노트
+def _even(gaps) -> bool:
+    return bool(gaps) and max(gaps) <= min(gaps) * CLUSTER_EVEN
+
+
+def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float = 500.0) -> list[tuple[int, int]]:
+    """다른 노트보다 촘촘하게 모인 노트 묶음 [(i, j)] (j 포함).
+    1) 빠르게 이어지는 2~6개 (또는 ㅡ 연타를 끈 7개 이상)
+    2) 간격이 고른 2~6개이고 앞뒤 간격이 안쪽보다 CLUSTER_RATIO 배 이상 넓은 것"""
+    n = len(times)
+    out: list[tuple[int, int]] = []
+    used = list(taken)
+    for i, j in fast_runs(times, opt):
+        if any(used[k] for k in range(i, j + 1)):
+            continue
+        out.append((i, j))
+        for k in range(i, j + 1):
+            used[k] = True
+    i = 0
+    while i < n - 1:
+        if used[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and not used[j + 1] and _even([times[k + 1] - times[k] for k in range(i, j + 1)]):
+            j += 1
+        size = j - i + 1
+        if 2 <= size <= MAX_NOTES:
+            inner = max(times[k + 1] - times[k] for k in range(i, j))
+            before = times[i] - times[i - 1] if i > 0 else 10 ** 9
+            after = times[j + 1] - times[j] if j + 1 < n else 10 ** 9
+            if inner <= beat * 1.05 and before >= inner * CLUSTER_RATIO and after >= inner * CLUSTER_RATIO:
+                out.append((i, j))
+                for k in range(i, j + 1):
+                    used[k] = True
+                i = j + 1
+                continue
+        i += 1
+    return sorted(out)
+
+
+def _chunks(n: int) -> list[int]:
+    """7개 이상을 4·3개 덩어리로 (7 → 4+3, 8 → 4+4, 9 → 3+3+3 …)."""
+    out = []
+    while n > 0:
+        if n <= 4:
+            out.append(n)
+            break
+        if n % 3 == 0:
+            out.append(3)
+            n -= 3
+        else:
+            out.append(4)
+            n -= 4
+    return out
+
+
+def cluster_pool(n: int) -> dict:
+    """모인 노트 n개에 쓸 도형과 가중치 (사용자 지정 규칙)."""
+    if n == 1:
+        return {"b:HLine": 1, "b:VLine": 1, "b:Diag": 0.3, "b:DiagInv": 0.3, "mine": 0.5}
+    if n == 2:
+        return {"b:L": 1, "b:L90": 1, "b:L180": 1, "b:LFlip": 1, "mine": 0.8}
+    if n == 3:     # U/∩ 는 빠르면 그리기 힘들어서 조금만
+        return {"b:Triangle": 1, "p:TriInv": 1, "b:ZigZag": 1, "b:U": 0.1, "b:UInv": 0.1, "mine": 0.8}
+    if n == 4:
+        return {"b:Square": 1, "p:M": 1, "long:HLine:4": 0.2, "long:VLine:4": 0.2, "long:Diag:4": 0.1,
+                "long:DiagInv:4": 0.1, "mine": 0.8}
+    if n == 5:
+        return {"p:Star5": 1, "p:ZigZag5": 1, "mine": 0.8}
+    return {"p:Star6": 1, "p:Hexagon": 1, "mine": 0.8}
+
+
+LONG_POOL = {"HLine": 1.0, "VLine": 1.0, "Diag": 0.5, "DiagInv": 0.5}
+
+
+def cluster_groups(ts: list[int], rng: random.Random, why: str) -> list[Group]:
+    """모인 노트 → 노트 수와 같은 도형 하나 (가끔 나누기)."""
+    n = len(ts)
+    gaps = [b - a for a, b in zip(ts, ts[1:])]
+    if n == 4 and min(gaps) >= SPLIT_L_MS and rng.random() < 0.3:
+        sizes = [2, 2]
+    elif n == 6 and rng.random() < 0.35:
+        sizes = [3, 3]
+    elif n > MAX_NOTES:
+        sizes = _chunks(n)
+    else:
+        sizes = [n]
+    out, k = [], 0
+    for sz in sizes:
+        part = ts[k:k + sz]
+        k += sz
+        label = why if len(sizes) == 1 else f"모인 {n}개 → {'+'.join(map(str, sizes))}로 나눔"
+        out.append(Group(part, pool=cluster_pool(sz), reason=label, why0=label))
+    return out
 
 
 # --------------------------------------------------------------------- 1. 노트 묶기
@@ -315,31 +504,80 @@ def hline_cand(cands: list[Cand]) -> Cand:
     return _builtin_cand("HLine", BUILTIN["HLine"])
 
 
+def _seg_rng(opt: Options, t: int) -> random.Random:
+    """구간마다 따로 정해지는 난수 (한 구간을 바꿔도 다른 구간 묶음은 그대로)."""
+    return random.Random(opt.seed * 1000003 + t)
+
+
+def is_long_shape(s: Shape) -> bool:
+    """우리가 만든 슬라이더 롱노트 (선 도형 + spam)."""
+    if s.spam <= 0 or not s.times:
+        return False
+    base = s.name.split("_")[0].lower()
+    return base in {x.lower() for x in LINES}
+
+
 def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: Options,
-                rng: random.Random, hline: Cand | None = None) -> list[Group]:
-    """기존 도형은 fixed 그룹으로, 그 사이 solo 노트는 ㅡ 연타를 먼저 떼고 나머지를 묶는다."""
+                rng: random.Random | None = None, hline: Cand | None = None) -> list[Group]:
+    """기존 도형은 fixed 그룹으로. 그 사이 solo 노트는 ㅡ 연타 → 모인 노트 → 나머지 묶기 순서로."""
     hline = hline or _builtin_cand("HLine", BUILTIN["HLine"])
-    fixed = [s for s in chart.shapes if not s.is_solo and s.times]
+    dp_sizes = {k for k in sizes if k <= 4} or sizes
+    events: list[Group] = []
+    for s in chart.shapes:
+        if s.is_solo or not s.times:
+            continue
+        if opt.relong and is_long_shape(s):
+            n = len(s.times)
+            events.append(Group(sorted(s.times), fixed_shape=s, long=True, why0=f"슬라이더 → 롱노트×{n}",
+                                pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
+        else:
+            events.append(Group(sorted(s.times), fixed=True, fixed_shape=s))
     solo = sorted(set(t for s in chart.shapes if s.is_solo for t in s.times))
-    events: list[Group] = [Group(sorted(s.times), fixed=True, fixed_shape=s) for s in fixed]
     events.sort(key=lambda g: g.start)
     out: list[Group] = []
     run: list[int] = []
     fi = 0
 
+    off_of: dict = {}
+
+    def free_part(ts, _was=None):
+        for g in segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0])) if ts else []:
+            g2 = Group(g)
+            g2.was_sid = next((off_of[t] for t in g if off_of.get(t) is not None), None)
+            out.append(g2)
+
     def flush():
-        tags = mark_streams(run, bpm, opt)
+        if not run:
+            return
+        tags, sids, offs = mark_streams(run, bpm, opt)
+        off_of.update({t: o for t, o in zip(run, offs) if o is not None})
+        taken = [bool(t) for t in tags]
+        clusters = find_clusters(run, taken, opt, _beat(bpm)) if opt.clusters else []
+        cl_at = {i: j for i, j in clusters}
         free: list[int] = []
-        for t, tg in zip(run, tags):
-            if tg:
-                for g in segment_run(free, sizes, bpm, beat0, opt, rng):
-                    out.append(Group(g))
-                free = []
-                out.append(Group([t], cand=hline, stream=tg, reason=tg))
-            else:
-                free.append(t)
-        for g in segment_run(free, sizes, bpm, beat0, opt, rng):
-            out.append(Group(g))
+        free_was = None
+        i = 0
+        while i < len(run):
+            if tags[i] or i in cl_at:
+                free_part(free, free_was)
+                free, free_was = [], None
+            if tags[i]:
+                out.append(Group([run[i]], cand=hline, stream=tags[i], reason=tags[i], sid=sids[i]))
+                i += 1
+                continue
+            if i in cl_at:
+                j = cl_at[i]
+                ts = run[i:j + 1]
+                why = f"모인 {len(ts)}개 → 한 도형"
+                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why):
+                    g.was_sid = next((o for o in offs[i:j + 1] if o is not None), None)
+                    out.append(g)
+                i = j + 1
+                continue
+            free.append(run[i])
+            free_was = free_was or offs[i]
+            i += 1
+        free_part(free, free_was)
         run.clear()
 
     for t in solo:
@@ -360,6 +598,8 @@ def _angle(a, b) -> float:
 
 
 def _corners(c: Cand) -> tuple[int, int]:
+    if c.kind == "long":
+        return 0, 0
     segs = c.segments()
     turns = [_angle(u, v) for u, v in zip(segs, segs[1:])]
     return sum(1 for t in turns if t >= style.SHARP_DEG), len(turns)
@@ -396,27 +636,32 @@ def _speeds(c: Cand, times: list[int], ga: float) -> list[float]:
     return out
 
 
-def cand_cost(c: Cand, times: list[int], gb: float, ga: float, opt: Options) -> tuple[float, str]:
-    """도형 자체의 점수 (낮을수록 좋음): 참고 맵 빈도 + 그리기 어려움. 이유 문자열도 돌려준다."""
+def cand_cost(c: Cand, times: list[int], gb: float, ga: float, opt: Options,
+              prior: float | None = None) -> tuple[float, str]:
+    """도형 자체의 점수 (낮을수록 좋음): 참고 맵 빈도(또는 prior) + 그리기 어려움. 이유 문자열도 돌려준다."""
     n = len(times)
     fam = opt.prof["fam"].get(str(n), {})
-    if c.kind == "mine":
+    if prior is not None:
+        f = prior
+    elif c.kind in ("mine", "preset"):
         f = max(fam.get("custom", 0.0), 0.12)
     else:
         f = max(fam.get(c.family, 0.0), 0.02)
-    cost, reason = -math.log(f), ""
+    cost, reason = -math.log(max(f, 1e-4)), ""
     if c.kind == "variant":
         cost += 0.8
     vmax = opt.vmax
     sp = _speeds(c, times, ga)
+    # 모인 노트(prior 있음)는 한 번에 날리듯 그리므로 속도 벌점을 아주 약하게
+    soft = 0.15 if prior is not None else 1.0
     for i, v in enumerate(sp):
-        w = 3.0 if i == len(sp) - 1 else 6.0
+        w = (3.0 if i == len(sp) - 1 else 6.0) * soft
         if v > vmax:
             cost += w * (v / vmax - 1) ** 2
-            if v > vmax * 1.7 and i < len(sp) - 1:
+            if v > vmax * 1.7 and i < len(sp) - 1 and prior is None:
                 cost += 40
     segs = c.segments()
-    for i in range(1, n):
+    for i in range(1, n if (c.kind != "long" and prior is None) else 0):
         if i >= len(segs):
             break
         th = _angle(segs[i - 1], segs[i])
@@ -427,7 +672,9 @@ def cand_cost(c: Cand, times: list[int], gb: float, ga: float, opt: Options) -> 
             cost += (th - 125) / 55 * (220 - dt) / 110 * 2.2
     fastest = min((b - a for a, b in zip(times, times[1:])), default=10 ** 6)
     fast = min(200.0, opt.stream_ms + 25)
-    if fastest < fast and n == 3:
+    if prior is not None or c.kind == "long":
+        pass
+    elif fastest < fast and n == 3:
         # 빠른 3연타: 한 번에 날리듯 그리는 도형(삼각형, Z 등)이 좋다
         if c.family in ("Triangle", "ZigZag") or c.kind == "mine":
             cost -= 0.8
@@ -457,6 +704,25 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         if key in last_seen:
             counterpart[i] = last_seen[key]
         last_seen[key] = i
+    by_key = {c.key: c for c in cands if c.enabled}
+    long_cache: dict = {}
+
+    def pool_options(pool: dict, n: int) -> list[tuple[Cand, float]]:
+        res = []
+        for k, w in pool.items():
+            if k == "mine":
+                mine = [c for c in cands if c.enabled and c.kind == "mine" and c.notes == n]
+                res += [(c, w / len(mine)) for c in mine]
+            elif k.startswith("long:"):
+                _, fam, cnt = k.split(":")
+                if k not in long_cache:
+                    long_cache[k] = long_cand(fam, int(cnt))
+                res.append((long_cache[k], w))
+            elif k in by_key and by_key[k].notes == n:
+                res.append((by_key[k], w))
+        tot = sum(w for _, w in res) or 1.0
+        return [(c, w / tot) for c, w in res]
+
     cache: dict = {}
     corner_cache: dict = {}
     noise: dict = {}
@@ -483,7 +749,17 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
                 s.picks = s.picks + [None]
                 s.last = s.last2 = None
             continue
-        options = [g.cand] if (g.locked and g.cand) else by_n.get(len(g.times), [])
+        priors: dict = {}
+        if g.locked and g.cand:
+            options = [g.cand]
+        elif g.pool:
+            po = pool_options(g.pool, len(g.times))
+            options = [c for c, _ in po]
+            priors = {c.key: w for c, w in po}
+            if not options:
+                options = by_n.get(len(g.times), [])
+        else:
+            options = by_n.get(len(g.times), [])
         if not options:
             for s in states:
                 s.picks = s.picks + [None]
@@ -492,13 +768,13 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         nxt: list[_State] = []
         for s in states:
             for c in options:
-                k = (c.key, tuple(g.times), gb, ga)
+                k = (c.key, tuple(g.times), gb, ga, priors.get(c.key))
                 if k not in cache:
-                    cache[k] = cand_cost(c, g.times, gb, ga, opt)
+                    cache[k] = cand_cost(c, g.times, gb, ga, opt, priors.get(c.key))
                 if c.key not in corner_cache:
                     corner_cache[c.key] = _corners(c)
                 base, _ = cache[k]
-                nsh, nc = corner_cache[c.key]
+                nsh, nc = corner_cache[c.key] if not g.pool else (0, 0)
                 cost = s.cost + base
                 # 날카로운 꺾임 비율을 목표에 맞춘다 (슬라이더)
                 sh2, co2 = s.sharp + nsh, s.corners + nc
@@ -561,13 +837,13 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         g.cand = c
         gb = g.times[0] - groups[gi - 1].times[-1] if gi > 0 else 10 ** 6
         ga = groups[gi + 1].times[0] - g.times[-1] if gi + 1 < len(groups) else 10 ** 6
-        _, why = cand_cost(c, g.times, gb, ga, opt)
+        _, why = cand_cost(c, g.times, gb, ga, opt, 1.0 if g.pool else None)
         if g.locked:
             g.reason = g.reason or "고정"
             continue
         elif gi in counterpart and best.picks[counterpart[gi]] is c:
             why = "반복 구간 → 같은 도형" + (f" · {why}" if why else "")
-        g.reason = why
+        g.reason = " · ".join(x for x in (g.why0, why) if x)
     mark_warnings(groups, opt)
 
 
@@ -581,7 +857,7 @@ def mark_warnings(groups: list[Group], opt: Options) -> int:
         g.warn = ""
         if g.fixed or g.cand is None:
             continue
-        if not g.stream:
+        if not g.stream and not g.pool:
             ga = groups[gi + 1].times[0] - g.times[-1] if gi + 1 < len(groups) else 10 ** 6
             sp = _speeds(g.cand, g.times, ga)[:-1]
             if sp and max(sp) > opt.vmax * 1.25:
@@ -599,7 +875,7 @@ def mark_warnings(groups: list[Group], opt: Options) -> int:
 def auto_map(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[Group]:
     rng = random.Random(opt.seed)
     sizes = {c.notes for c in cands if c.enabled}
-    groups = make_groups(chart, sizes, bpm, beat0, opt, rng, hline_cand(cands))
+    groups = make_groups(chart, sizes, bpm, beat0, opt, None, hline_cand(cands))
     choose(groups, cands, bpm, opt, rng)
     return groups
 
@@ -616,10 +892,22 @@ def reroll(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, onl
         g.locked = lk
 
 
+def cand_shape(c: Cand, times: list[int]) -> Shape:
+    """도형 후보 + 노트 시간 → .enso 도형. 롱노트는 spam 과 왕복 점으로."""
+    allp = c.all_points()
+    pts = [Point(x, y, t) for (x, y), t in zip(allp, times)]
+    if not c.closed and len(allp) > len(times):
+        x, y = allp[len(times)]
+        pts.append(Point(x, y, None))
+    return Shape(name=c.file_name, closed=c.closed, spam=c.spam, points=pts)
+
+
 def apply(chart: EnsoChart, groups: list[Group]) -> EnsoChart:
-    """그룹 결과를 채보에 넣은 새 채보 (solo 중 도형이 정해진 것만 바뀜)."""
+    """그룹 결과를 채보에 넣은 새 채보 (solo 와 다시 고른 롱노트만 바뀜)."""
     out = chart.copy()
     used = {t for g in groups if not g.fixed and g.cand for t in g.times}
+    replaced = {tuple(sorted(g.fixed_shape.times)) for g in groups
+                if g.long and g.cand and g.fixed_shape is not None}
     keep = []
     for s in out.shapes:
         if s.is_solo:
@@ -627,15 +915,37 @@ def apply(chart: EnsoChart, groups: list[Group]) -> EnsoChart:
             if not rest:
                 continue
             s.points = [p for p in s.points if p.time is None or p.time in rest]
+        elif s.spam and tuple(sorted(s.times)) in replaced:
+            continue
         keep.append(s)
     for g in groups:
         if g.fixed or not g.cand:
             continue
-        c = g.cand
-        pts = [Point(x, y, t) for (x, y), t in zip(c.points, g.times)]
-        if not c.closed:
-            x, y = c.points[len(g.times)]
-            pts.append(Point(x, y, None))
-        keep.append(Shape(name=c.file_name, closed=c.closed, points=pts))
+        keep.append(cand_shape(g.cand, g.times))
     out.shapes = sorted(keep, key=lambda s: s.first_time())
     return out
+
+
+def toggle_stream(chart: EnsoChart, groups: list[Group], gi: int, cands: list[Cand], bpm: float, beat0: int,
+                  opt: Options) -> list[Group]:
+    """gi 번 묶음이 속한 ㅡ 연타 구간을 끄거나 켠다. 다른 구간의 도형은 그대로 둔다."""
+    g = groups[gi]
+    sid = g.sid if g.stream else g.was_sid
+    if sid is None:
+        return groups
+    if g.stream:
+        opt.stream_off.add(sid)
+    else:
+        opt.stream_off.discard(sid)
+    sizes = {c.notes for c in cands if c.enabled}
+    new = make_groups(chart, sizes, bpm, beat0, opt, None, hline_cand(cands))
+    old = {(tuple(x.times), x.stream): x for x in groups}
+    changed = set()
+    for i, ng in enumerate(new):
+        og = old.get((tuple(ng.times), ng.stream))
+        if og is not None and og.cand and sid not in (og.sid, og.was_sid) and not ng.fixed:
+            ng.cand, ng.locked, ng.reason = og.cand, og.locked, og.reason
+        elif not ng.fixed:
+            changed.add(i)
+    reroll(new, cands, bpm, opt, only=changed)
+    return new

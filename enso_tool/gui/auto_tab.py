@@ -1,4 +1,4 @@
-"""6번 탭: 도형 자동 배치."""
+"""7번 탭: 도형 자동 배치 (3번 탭 안에서도 씀)."""
 from __future__ import annotations
 
 import os
@@ -17,9 +17,12 @@ def _fmt(ms: int) -> str:
 
 
 class AutoTab(ttk.Frame):
-    def __init__(self, nb, app):
+    def __init__(self, nb, app, embedded: bool = False, before_output=None):
         super().__init__(nb)
         self.app = app
+        self.embedded = embedded            # 한 번에 만들기 탭 안에서 쓰는 경우 (레벨은 밖에서 받음)
+        self.before_output = before_output
+        self.stream_off: set = set()
         self.level: Level | None = None
         self.groups: list[A.Group] = []
         self.cands: list[A.Cand] = []
@@ -33,13 +36,15 @@ class AutoTab(ttk.Frame):
 
         top = ttk.Frame(self, padding=PAD)
         top.pack(fill="x")
-        ttk.Label(top, text="도형 자동 배치", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(top, text="도형이 없는 노트(solo)만 채워요. 이미 그린 도형은 그대로 둬요. "
-                            "잘 만든 맵들의 통계(묶는 위치, 도형 빈도, 마우스 속도)를 따라 배치해요.",
-                  style="Hint.TLabel").pack(anchor="w")
+        if not embedded:
+            ttk.Label(top, text="도형 자동 배치", style="Title.TLabel").pack(anchor="w")
+            ttk.Label(top, text="도형이 없는 노트(solo)만 채워요. 이미 그린 도형은 그대로 둬요. "
+                                "잘 만든 맵들의 통계(묶는 위치, 도형 빈도, 마우스 속도)를 따라 배치해요.",
+                      style="Hint.TLabel").pack(anchor="w")
         r1 = ttk.Frame(top)
         r1.pack(anchor="w", pady=4)
-        ttk.Button(r1, text="레벨 열기 (.ensz)", command=self.open).pack(side="left")
+        if not embedded:
+            ttk.Button(r1, text="레벨 열기 (.ensz)", command=self.open).pack(side="left")
         ttk.Label(r1, text="  난이도").pack(side="left")
         self.diff = tk.StringVar()
         self.diff_cb = ttk.Combobox(r1, textvariable=self.diff, state="readonly", width=24)
@@ -64,19 +69,27 @@ class AutoTab(ttk.Frame):
         self.use_mine = tk.BooleanVar(value=False)
         ttk.Checkbutton(r3, text="기본 도형의 뒤집기/회전/역방향도 쓰기", variable=self.use_var,
                         command=self.rebuild_cands).pack(side="left")
-        ttk.Checkbutton(r3, text="4번 탭의 내 도형도 쓰기", variable=self.use_mine,
+        ttk.Checkbutton(r3, text="5번 탭의 내 도형도 쓰기", variable=self.use_mine,
                         command=self.rebuild_cands).pack(side="left", padx=10)
         ttk.Button(r3, text="쓸 도형 고르기…", command=self.pick_cands).pack(side="left")
         r4 = ttk.Frame(top)
         r4.pack(anchor="w", pady=2)
         self.streams = tk.BooleanVar(value=True)
-        ttk.Checkbutton(r4, text="아주 빠른 연타는 ㅡ 로 (앞에 ㅡ 빌드업, 뒤에 ㅡ 마무리)",
-                        variable=self.streams).pack(side="left")
-        ttk.Label(r4, text="     스타일:").pack(side="left")
-        self.style_lbl = ttk.Label(r4, text="", style="Hint.TLabel")
+        self.build = tk.BooleanVar(value=True)
+        self.wind = tk.BooleanVar(value=True)
+        self.clusters = tk.BooleanVar(value=True)
+        ttk.Label(r4, text="빠른 연타(7개 이상):").pack(side="left")
+        ttk.Checkbutton(r4, text="ㅡ 연타", variable=self.streams).pack(side="left", padx=(4, 0))
+        ttk.Checkbutton(r4, text="ㅡ 빌드업", variable=self.build).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(r4, text="   모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
+        r5 = ttk.Frame(top)
+        r5.pack(anchor="w", pady=2)
+        ttk.Label(r5, text="스타일:").pack(side="left")
+        self.style_lbl = ttk.Label(r5, text="", style="Hint.TLabel")
         self.style_lbl.pack(side="left", padx=4)
-        ttk.Button(r4, text="스타일 배우기…", command=self.learn_style).pack(side="left", padx=2)
-        ttk.Button(r4, text="기본 스타일로", command=self.reset_style).pack(side="left", padx=2)
+        ttk.Button(r5, text="스타일 배우기…", command=self.learn_style).pack(side="left", padx=2)
+        ttk.Button(r5, text="기본 스타일로", command=self.reset_style).pack(side="left", padx=2)
         self.run_btn = ttk.Button(r3, text="자동 배치", style="Accent.TButton", command=self.run, state="disabled")
         self.run_btn.pack(side="left", padx=14)
 
@@ -105,7 +118,8 @@ class AutoTab(ttk.Frame):
         self.pv_lbl = ttk.Label(side, text="", wraplength=200, style="Hint.TLabel")
         self.pv_lbl.pack(anchor="w", pady=4)
         for t, fn in (("전체 다시 뽑기", self.reroll_all), ("고른 줄만 다시 뽑기", self.reroll_sel),
-                      ("고정 / 해제", self.toggle_lock), ("도형 직접 바꾸기", self.change_shape)):
+                      ("고정 / 해제", self.toggle_lock), ("도형 직접 바꾸기", self.change_shape),
+                      ("이 연타 구간 ㅡ 끄기/켜기", self.toggle_section)):
             ttk.Button(side, text=t, command=fn).pack(fill="x", pady=1)
         self.stats = ttk.Label(side, text="", wraplength=200, style="Hint.TLabel", justify="left")
         self.stats.pack(anchor="w", pady=8)
@@ -121,25 +135,83 @@ class AutoTab(ttk.Frame):
         self.undo_btn.pack(side="right", padx=4)
         self.save_btn = ttk.Button(btns, text="이 난이도 저장", command=self.save_diff, state="disabled")
         self.save_btn.pack(side="right", padx=4)
+        self.intro_btn = ttk.Button(btns, text="소개 글", command=self.show_intro, state="disabled")
+        self.intro_btn.pack(side="left")
         self.state_lbl = ttk.Label(btns, text="", style="Hint.TLabel")
         self.state_lbl.pack(side="right", padx=8)
         info = ttk.Frame(bottom)
         info.pack(fill="x", pady=(4, 0))
-        ttk.Label(info, text="고정한 줄은 다시 뽑아도 안 바뀌어요. 줄을 더블클릭하면 도형을 직접 고를 수 있어요. "
-                             "편하게↔빡세게는 마우스 속도 한계(1.6~3.0px/ms), 한 도형 안 최소 간격, 날카로운 꺾임 비율을 바꿔요. "
-                             "⚠ 표시는 손이 많이 빨라야 하거나 빽빽한 곳이에요.",
-                  style="Hint.TLabel", wraplength=760).pack(anchor="w")
+        if not embedded:
+            ttk.Label(info, text="고정한 줄은 다시 뽑아도 안 바뀌어요. 줄을 더블클릭하면 도형을 직접 고를 수 있어요. "
+                                 "편하게↔빡세게는 마우스 속도 한계(1.6~3.0px/ms), 한 도형 안 최소 간격, 날카로운 꺾임 비율을 바꿔요. "
+                                 "⚠ 표시는 손이 많이 빨라야 하거나 빽빽한 곳이에요.",
+                      style="Hint.TLabel", wraplength=940).pack(anchor="w")
         ttk.Label(info, text="⚠ ENSO 에디터는 ensz를 불러올 때 노트 1~4개짜리 커스텀/변형 도형을 비슷한 기본 도형으로 바꿔 버려요. "
                              "게임 플레이에는 그대로 나오니, 출력한 ensz는 게임 '가져오기'로 바로 넣어 주세요. "
-                             "에디터에서 열었다면 4번 탭의 '도형 복구'로 되돌릴 수 있어요.",
-                  style="Warn.TLabel", wraplength=760).pack(anchor="w")
+                             "에디터에서 열었다면 5번 탭의 '도형 복구'로 되돌릴 수 있어요.",
+                  style="Warn.TLabel", wraplength=940).pack(anchor="w")
         self.rebuild_cands()
         self.show_style()
 
     # ------------------------------------------------------------------
     def opt(self) -> A.Options:
         return A.Options(level=float(self.level_v.get()), repetition=float(self.rep_v.get()), seed=self.seed,
-                         profile=self.app.settings.style_profile or None, streams=bool(self.streams.get()))
+                         profile=self.app.settings.style_profile or None, streams=bool(self.streams.get()),
+                         build=bool(self.build.get()), wind=bool(self.wind.get()),
+                         clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded)
+
+    def toggle_section(self):
+        s = self.sel()
+        if not s or self.level is None:
+            messagebox.showinfo("연타 구간", "목록에서 ㅡ 연타(파란 줄)나, 꺼 둔 연타 구간의 줄을 골라 주세요.", parent=self)
+            return
+        g = self.groups[s[0]]
+        if g.sid is None and g.was_sid is None:
+            messagebox.showinfo("연타 구간", "고른 줄은 ㅡ 연타 구간이 아니에요.", parent=self)
+            return
+        bpm, beat0 = self.bpm_beat0(self.cur_name)
+        self.rebuild_cands()
+        start = g.start
+        self.groups = A.toggle_stream(self.orig[self.cur_name], self.groups, s[0], self.cands, bpm, beat0, self.opt())
+        self.fill()
+        near = min(range(len(self.groups)), key=lambda i: abs(self.groups[i].start - start))
+        self.tree.selection_set([str(near)])
+        self.tree.see(str(near))
+        self.preview()
+        self.refresh_diffs()
+
+    def sync_from_level(self):
+        """레벨 정보 화면에서 난이도를 지우거나 이름을 바꿨으면 맞춘다."""
+        if self.level is None:
+            return
+        names = list(self.level.diffs)
+        if names == self.names:
+            return
+        for n in names:
+            if n not in self.orig:
+                self.orig[n] = self.level.diffs[n].copy()
+        self.orig = {n: self.orig[n] for n in names}
+        self.saved &= set(names)
+        self.names = names
+        if self.cur_name not in names:
+            self.cur_name = names[0] if names else ""
+            self.groups = []
+            self.fill()
+        self.refresh_diffs()
+
+    def load_level(self, level: Level, label: str):
+        """밖(한 번에 만들기 탭)에서 만든 레벨을 받는다."""
+        self.level = level
+        self.path = label
+        self.names = list(level.diffs)
+        self.orig = {n: c.copy() for n, c in level.diffs.items()}
+        self.saved = set()
+        self.stream_off = set()
+        self.cur_name = self.names[0] if self.names else ""
+        self.run_btn.configure(state="normal" if self.names else "disabled")
+        self.groups = []
+        self.refresh_diffs()
+        self.fill()
 
     def show_style(self):
         p = style.get(self.app.settings.style_profile or None)
@@ -204,6 +276,7 @@ class AutoTab(ttk.Frame):
         self.names = list(lv.diffs)
         self.orig = {n: c.copy() for n, c in lv.diffs.items()}
         self.saved = set()
+        self.stream_off = set()
         best = max(self.names, key=lambda n: lv.diffs[n].solo_count)
         self.cur_name = best
         self.run_btn.configure(state="normal")
@@ -227,6 +300,7 @@ class AutoTab(ttk.Frame):
             else:
                 parts.append(f"{n}: solo {self.orig[n].solo_count}개")
         self.src.configure(text=f"{os.path.basename(self.path)} · " + ", ".join(parts))
+        self.intro_btn.configure(state="normal")
         cur_saved = self.cur_name in self.saved
         self.save_btn.configure(state="normal" if self.groups else "disabled")
         self.undo_btn.configure(state="normal" if cur_saved else "disabled")
@@ -265,6 +339,7 @@ class AutoTab(ttk.Frame):
             self.refresh_diffs()        # 콤보를 원래 난이도로 되돌림
             return
         self.cur_name = new
+        self.stream_off = set()
         self.groups = []
         self.fill()
         self.cv.delete("all")
@@ -279,7 +354,9 @@ class AutoTab(ttk.Frame):
                 "저장", f"도형을 못 정한 묶음이 {missing}개 있어요. 그 노트는 solo로 남아요. 저장할까요?", parent=self):
             return
         name = self.cur_name
-        self.level.diffs[name] = A.apply(self.orig[name], self.groups)
+        new = A.apply(self.orig[name], self.groups)
+        new.meta = [list(x) for x in self.level.diffs[name].meta]     # 수치는 지금 레벨 값 유지
+        self.level.diffs[name] = new
         self.saved.add(name)
         self.groups = []
         self.fill()
@@ -291,7 +368,9 @@ class AutoTab(ttk.Frame):
         name = self.cur_name
         if self.level is None or name not in self.saved:
             return
-        self.level.diffs[name] = self.orig[name].copy()
+        back = self.orig[name].copy()
+        back.meta = [list(x) for x in self.level.diffs[name].meta]
+        self.level.diffs[name] = back
         self.saved.discard(name)
         self.refresh_diffs()
 
@@ -428,8 +507,16 @@ class AutoTab(ttk.Frame):
             self.disabled = {c.key for c in self.cands if c.key not in on}
             self.rebuild_cands()
 
+    def show_intro(self):
+        if self.level is None:
+            return
+        from .intro_dialog import IntroDialog
+        IntroDialog(self, self.app, self.level)
+
     def output(self):
         if self.level is None:
+            return
+        if self.before_output is not None and not self.before_output():
             return
         if self.groups:
             r = messagebox.askyesnocancel(

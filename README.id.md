@@ -19,11 +19,12 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | --- | --- | --- |
 | 1. 새 레벨 (Level baru) | Beatmap osu! (.olz/.osz), mp4, atau file audio | Mengambil judul, gambar, dan audio. Kolom yang tidak ada di osu! (warna, nilai kesulitan, dll.) ditandai kuning supaya bisa dicek sebelum level dibuat |
 | 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai dan nama kesulitan; menambah atau menghapus video (sinkronisasi dicek otomatis) |
-| 3. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
-| 4. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
-| 5. 배속 (Kecepatan) | .ensz yang ada | Menambah tingkat kesulitan kecepatan seperti 1.2x atau 0.8x di level yang sama (audio, video, dan chart; pilih pitch untuk tiap kecepatan) |
-| 6. 자동 도형 (Bentuk otomatis) | .ensz yang ada | Menempatkan bentuk pada not yang belum punya bentuk mengikuti statistik map yang bagus (stream cepat jadi ㅡ, belajar gaya, pratinjau, acak ulang, kunci) |
-| 7. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
+| 3. 한 번에 만들기 (Sekaligus) | Beatmap osu! standard (.olz/.osz) | Cek info level → bentuk otomatis per kesulitan → ekspor, semua di satu tab. Slider jadi long note |
+| 4. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
+| 5. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
+| 6. 배속 (Kecepatan) | .ensz yang ada | Menambah tingkat kesulitan kecepatan seperti 1.2x atau 0.8x di level yang sama (audio, video, dan chart; pilih pitch untuk tiap kecepatan) |
+| 7. 자동 도형 (Bentuk otomatis) | .ensz yang ada | Menempatkan bentuk pada not yang belum punya bentuk mengikuti statistik map yang bagus (stream cepat jadi ㅡ, belajar gaya, pratinjau, acak ulang, kunci) |
+| 8. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
 
 Setiap hasil ekspor disimpan di `folder simpan/Judul_YYYY-MM-DD_HHmm/` berisi `.ensz` (untuk game), `.olz` (untuk diedit di osu!),
 dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis, jadi timing dan video tidak bergeser.
@@ -57,14 +58,21 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 
 ## Bentuk otomatis
 
+- **Sekaligus (tab 3)**: circle menjadi not dan slider menjadi long note ENSO. Long note punya not di awal slider, tiap tick (SliderTickRate), tiap pantulan, dan ujung,
+  lalu bolak-balik di satu garis (ㅡ ㅣ ↘ ↙) dengan `spam = jumlah not`, format yang sama dengan editor saat bentuk garis diulang.
+- **Not berkelompok**: not yang lebih rapat dari sekitarnya menjadi satu bentuk dengan jumlah not yang sama.
+  2 → keluarga L, 3 → △ ▽ Z (U/∩ jarang), 4 → □, M, atau long note (atau dua L kalau tidak terlalu cepat), 5 → bintang atau zigzag5,
+  6 → bintang enam atau segi enam (atau 3+3), 7+ → stream ㅡ atau potongan 4 dan 3. ▽, M, bintang, zigzag5, bintang enam, dan segi enam juga ditambahkan ke bentukmu di tab 5.
+- **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
+- **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk
   (1 sekitar 46%, 2 23%, 3 18%, 4 12%), frekuensi bentuk per jumlah not, dan seberapa sering bentuk yang sama muncul berturut-turut (sekitar 16%).
 - Jarak not di dalam satu bentuk minimal sekitar 100ms. Slider **편하게↔빡세게** (mudah↔sulit) mengubah batas kecepatan mouse (1,6 sampai 3,0 px/ms),
   jarak minimal itu, dan porsi belokan tajam. Bagian yang terlalu cepat atau padat ditandai ⚠.
-- **Stream yang sangat cepat** (4 not atau lebih) menjadi bentuk ㅡ 1 not, digambar dengan menggeser mouse ke satu arah sambil menekan Z berulang.
+- **Stream yang sangat cepat** (7 not atau lebih) menjadi bentuk ㅡ 1 not, digambar dengan menggeser mouse ke satu arah sambil menekan Z berulang.
   2 sampai 3 not sebelum stream diberi ㅡ sebagai build-up dan 2 not sesudahnya ㅡ sebagai penutup, jadi awal dan akhir stream terlihat. Matikan opsinya untuk memakai bentuk biasa.
 - Triplet cepat memakai bentuk yang mengalir seperti segitiga dan Z; ritme yang berulang memakai bentuk yang sama.
-- Secara bawaan hanya bentuk bawaan yang dipakai. Centang kotaknya untuk juga memakai varian balik/putar dan bentukmu dari tab 4.
+- Secara bawaan hanya bentuk bawaan yang dipakai. Centang kotaknya untuk juga memakai varian balik/putar dan bentukmu dari tab 5.
 - **스타일 배우기** (belajar gaya): pilih map milikmu (.ensz, boleh beberapa) dan penempatan berikutnya mengikuti statistiknya.
   Sampel kecil dicampur dengan gaya bawaan. **기본 스타일로** mengembalikan ke gaya bawaan.
 - **Beberapa tingkat kesulitan**: pilih kesulitan, tempatkan otomatis, tekan **이 난이도 저장** (simpan kesulitan ini), pilih kesulitan lain (tabel dikosongkan), tempatkan dan simpan lagi,
@@ -72,7 +80,7 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 - **Catatan**: saat editor level ENSO membuka .ensz, bentuk kustom dengan 1 sampai 4 not diubah menjadi bentuk bawaan
   (4 not → □, 3 → U kecuali ada yang cocok, 2 → L, 1 → ㅡ/ㅣ). Game membaca titik di file apa adanya,
   jadi masukkan .ensz hasil ekspor langsung lewat **Impor** di game.
-- **도형 복구** (pulihkan bentuk, tab 4): kalau editor sudah mengubahnya, pilih .ensz sebelum masuk editor dan .ensz hasil ekspor editor.
+- **도형 복구** (pulihkan bentuk, tab 5): kalau editor sudah mengubahnya, pilih .ensz sebelum masuk editor dan .ensz hasil ekspor editor.
   Hanya bentuk yang diubah editor secara otomatis yang dikembalikan ke bentuk kustom, di folder baru. Bentuk yang kamu ubah sendiri di editor atau yang timingnya bergeser tetap apa adanya.
 
 ## Perlu diketahui
