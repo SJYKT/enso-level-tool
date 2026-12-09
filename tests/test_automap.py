@@ -321,3 +321,27 @@ def test_cluster_not_taken_by_buildup_or_winddown():
             g = gs[tuple(tri)]
             assert not g.stream and g.cand.notes == 3
         assert sum(1 for g in groups if g.stream == A.TAG_STREAM) == 8
+
+
+def test_slider_shape_share_only_where_crowded():
+    # 3칸 슬라이더 10개가 몰린 구간 + 멀리 떨어진 슬라이더 1개
+    objs = "".join(f"100,100,{1000 + 1500 * k},2,0,L|200:100,1,200\n" for k in range(10))
+    objs += "256,192,20000,1,0,0:0:0:0:\n256,192,21000,1,0,0:0:0:0:\n100,100,22000,2,0,L|200:100,1,200\n"
+    objs += "".join(f"256,192,{24000 + 1000 * k},1,0,0:0:0:0:\n" for k in range(4))
+    c = _std(objs)
+    lone = (22000, 22500, 23000)
+    g0 = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, slider_shape=0))
+    assert all(g.cand.kind == "long" for g in g0 if g.long)
+    shaped = 0
+    for seed in range(8):
+        gs = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=seed, relong=True, slider_shape=1.0))
+        lg = [g for g in gs if g.long]
+        assert len(lg) == 11
+        conv = [g for g in lg if g.cand.kind != "long"]
+        shaped += len(conv)
+        assert all(g.cand.notes == 3 and "슬라이더 많음" in g.reason for g in conv)
+        assert next(g for g in lg if tuple(g.times) == lone).cand.kind == "long"
+        new = A.apply(c, gs)
+        assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
+        assert sum(1 for s in new.shapes if s.spam) == 11 - len(conv)
+    assert 8 <= shaped <= 70

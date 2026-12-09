@@ -225,6 +225,7 @@ class Options:
     clusters: bool = True       # 모인 노트 = 노트 수와 같은 도형
     relong: bool = False        # 롱노트(선 spam) 모양도 다시 고르기 (한 번에 만들기 탭)
     cluster_first: bool = True  # 모인 노트를 슬라이더보다 먼저 (난이도별 모인 간격, 슬라이더 앞뒤 끊기)
+    slider_shape: float = 0.3   # 슬라이더가 몰린 곳에서 롱노트 대신 같은 노트 수 도형으로 바꾸는 정도 (0~1)
 
     @property
     def prof(self) -> dict:
@@ -503,6 +504,38 @@ def cluster_pool(n: int) -> dict:
 
 
 LONG_POOL = {"HLine": 1.0, "VLine": 1.0, "Diag": 0.5, "DiagInv": 0.5}
+CROWD_WIN = 3        # 앞뒤 이만큼의 묶음 (총 6개)을 보고
+CROWD_MIN = 3        # 그중 롱노트가 이만큼 이상이면 '슬라이더가 몰린 곳'
+SLIDER_SHAPE_MAX = 0.9
+
+
+def slider_shape_share(groups: list[Group], gi: int, opt: Options) -> float:
+    """gi 번 롱노트를 같은 노트 수 도형으로 바꿀 비율 (몰린 곳만, 연달아 이어질수록 높게)."""
+    g = groups[gi]
+    if not g.long or opt.slider_shape <= 0 or not 2 <= len(g.times) <= MAX_NOTES:
+        return 0.0
+    near = [groups[k] for k in range(max(0, gi - CROWD_WIN), min(len(groups), gi + CROWD_WIN + 1)) if k != gi]
+    k = sum(1 for x in near if x.long)
+    if k < CROWD_MIN:
+        return 0.0
+    f = min(1.0, 0.5 + 0.17 * (k - CROWD_MIN))
+    if 0 < gi < len(groups) - 1 and groups[gi - 1].long and groups[gi + 1].long:
+        f = min(1.0, f + 0.3)
+    return min(SLIDER_SHAPE_MAX, opt.slider_shape * f)
+
+
+def long_pool(groups: list[Group], gi: int, opt: Options) -> dict:
+    """롱노트 그룹이 고를 수 있는 것: 롱노트 (1-p) + 같은 노트 수 도형 (p)."""
+    g = groups[gi]
+    p = slider_shape_share(groups, gi, opt)
+    if p <= 0:
+        return g.pool
+    lt = sum(g.pool.values()) or 1.0
+    shapes = {k: w for k, w in cluster_pool(len(g.times)).items() if not k.startswith("long:")}
+    st = sum(shapes.values()) or 1.0
+    out = {k: w / lt * (1 - p) for k, w in g.pool.items()}
+    out.update({k: w / st * p for k, w in shapes.items()})
+    return out
 
 
 def cluster_groups(ts: list[int], rng: random.Random, why: str) -> list[Group]:
@@ -873,7 +906,7 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         if g.locked and g.cand:
             options = [g.cand]
         elif g.pool:
-            po = pool_options(g.pool, len(g.times))
+            po = pool_options(long_pool(groups, gi, opt) if g.long else g.pool, len(g.times))
             options = [c for c, _ in po]
             priors = {c.key: w for c, w in po}
             if not options:
@@ -963,7 +996,10 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
             continue
         elif gi in counterpart and best.picks[counterpart[gi]] is c:
             why = "반복 구간 → 같은 도형" + (f" · {why}" if why else "")
-        g.reason = " · ".join(x for x in (g.why0, why) if x)
+        why0 = g.why0
+        if g.long and c.kind != "long":
+            why0 = f"슬라이더 많음 → 도형 ({len(g.times)}칸)"
+        g.reason = " · ".join(x for x in (why0, why) if x)
     mark_warnings(groups, opt)
 
 

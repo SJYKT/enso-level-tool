@@ -67,6 +67,8 @@ and the audio (for video editing). All three use the exact same audio file, so t
   A slider whose points are all that close becomes a shape with the same note count (together with the notes around it) instead of a long note.
   When a slider start (end) is that close to the note before (after) it, that point is cut off into the grouped shape; 2+ points left stay a long note, and a single point left becomes a 1-note ㅡ, ㅣ or diagonal.
   Grouped notes (2 to 6) are never taken by ㅡ build-up or wind-down, so 3 grouped notes always become one 3-note shape.
+- **슬라이더를 도형으로** (sliders to shapes, tab 3 slider, 0 to 100%, default 30%): where sliders crowd (3+ long notes among the 6 nearby groups),
+  some long notes become a shape with the same note count (3 points △ ▽ Z, 4 points □ M …). Long runs of sliders change more often; 7+ points stay long notes.
 - **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
 - **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape

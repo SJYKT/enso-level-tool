@@ -63,6 +63,14 @@ class AutoTab(ttk.Frame):
         self.rep_v = tk.DoubleVar(value=0.3)
         ttk.Scale(r2, from_=0, to=1, variable=self.rep_v, length=120).pack(side="left", padx=4)
         ttk.Label(r2, text="반복 괜찮음").pack(side="left")
+        self.slider_v = tk.DoubleVar(value=0.3)
+        if self.embedded:
+            ttk.Label(r2, text="     슬라이더를 도형으로").pack(side="left")
+            self.slider_lbl = ttk.Label(r2, text="30%", width=5)
+            ttk.Scale(r2, from_=0, to=1, variable=self.slider_v, length=110,
+                      command=lambda v: self.slider_lbl.config(text=f"{round(float(v) * 100)}%")).pack(
+                side="left", padx=4)
+            self.slider_lbl.pack(side="left")
         r3 = ttk.Frame(top)
         r3.pack(anchor="w", pady=2)
         self.use_var = tk.BooleanVar(value=False)
@@ -163,7 +171,7 @@ class AutoTab(ttk.Frame):
                          profile=self.app.settings.style_profile or None, streams=bool(self.streams.get()),
                          build=bool(self.build.get()), wind=bool(self.wind.get()),
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
-                         cluster_first=bool(self.cluster_first.get()))
+                         cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()))
 
     def toggle_section(self):
         s = self.sel()
