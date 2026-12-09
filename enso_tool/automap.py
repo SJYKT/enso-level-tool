@@ -292,24 +292,43 @@ def fast_runs(times: list[int], opt: Options) -> list[tuple[int, int]]:
     return out
 
 
-def mark_streams(times: list[int], bpm: float, opt: Options) -> tuple[list[str], list, list]:
-    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호). 태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리."""
+def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
+    """lim(난이도 모인 간격) 이하로 이어지는 2~6개 묶음 [(i, j)]."""
+    out: list[tuple[int, int]] = []
+    if not lim:
+        return out
+    i, n = 0, len(times)
+    while i < n:
+        j = i
+        while j + 1 < n and times[j + 1] - times[j] <= lim:
+            j += 1
+        if 2 <= j - i + 1 <= MAX_NOTES:
+            out.append((i, j))
+        i = j + 1
+    return out
+
+
+def mark_streams(times: list[int], bpm: float, opt: Options,
+                 lim: float | None = None) -> tuple[list[str], list, list]:
+    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호). 태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리.
+    lim 이 있으면 모인 노트(2~6개)는 빌드업·마무리로 가져가지 않는다 (모인 노트가 먼저)."""
     n = len(times)
     tag: list[str] = [""] * n
     sid: list = [None] * n
     off: list = [None] * n
     beat = _beat(bpm)
     near = beat * 1.1
+    keep = {k for i, j in lim_runs(times, lim) for k in range(i, j + 1)}
     for i, j in fast_runs(times, opt):
         if j - i + 1 < STREAM_MIN:
             continue
         key = times[i]
         span = [i, j]
         k, c = i - 1, 0
-        while k >= 0 and c < BUILD_N and not tag[k] and times[k + 1] - times[k] <= near:
+        while k >= 0 and c < BUILD_N and not tag[k] and k not in keep and times[k + 1] - times[k] <= near:
             span[0], k, c = k, k - 1, c + 1
         k, c = j + 1, 0
-        while k < n and c < WIND_N and not tag[k] and times[k] - times[k - 1] <= near:
+        while k < n and c < WIND_N and not tag[k] and k not in keep and times[k] - times[k - 1] <= near:
             span[1], k, c = k, k + 1, c + 1
         if not opt.streams or key in opt.stream_off:
             for k in range(span[0], span[1] + 1):
@@ -650,7 +669,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     def flush():
         if not run:
             return
-        tags, sids, offs = mark_streams(run, bpm, opt)
+        tags, sids, offs = mark_streams(run, bpm, opt, lim)
         off_of.update({t: o for t, o in zip(run, offs) if o is not None})
         taken = [bool(t) for t in tags]
         clusters = find_clusters(run, taken, opt, _beat(bpm), lim) if opt.clusters else []

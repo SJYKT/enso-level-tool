@@ -66,6 +66,7 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - **Grouped notes before sliders** (tab 3, on by default): each difficulty gets a "group gap", the most common gap inside its grouped notes.
   A slider whose points are all that close becomes a shape with the same note count (together with the notes around it) instead of a long note.
   When a slider start (end) is that close to the note before (after) it, that point is cut off into the grouped shape; 2+ points left stay a long note, and a single point left becomes a 1-note ㅡ, ㅣ or diagonal.
+  Grouped notes (2 to 6) are never taken by ㅡ build-up or wind-down, so 3 grouped notes always become one 3-note shape.
 - **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
 - **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape

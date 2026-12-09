@@ -304,3 +304,20 @@ def test_slider_at_cluster_gap_becomes_shape():
     assert g.times == [6000, 6125, 6250] and not g.long
     off = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, cluster_first=False))
     assert any(g.long and g.times == [6000, 6125] for g in off)
+
+
+def test_cluster_not_taken_by_buildup_or_winddown():
+    # 연타(81ms × 8) 바로 앞뒤의 모인 3개(81ms)는 ㅡ 빌드업·마무리가 아니라 3노트 도형 하나
+    base = [t0 + d for t0 in (0, 1000, 2000) for d in (0, 81, 162)]
+    pre = [4000, 4081, 4162]
+    stream = [4324 + 81 * k for k in range(8)]
+    post = [stream[-1] + 162 + d for d in (0, 81, 162)]
+    times = base + pre + stream + post + [7000, 7500, 8000]
+    ch = _chart(times)
+    for seed in range(4):
+        groups = A.auto_map(ch, A.candidates(), 185, 0, A.Options(seed=seed))
+        gs = {tuple(g.times): g for g in groups}
+        for tri in (pre, post):
+            g = gs[tuple(tri)]
+            assert not g.stream and g.cand.notes == 3
+        assert sum(1 for g in groups if g.stream == A.TAG_STREAM) == 8
