@@ -5,10 +5,14 @@
 - 첫 노트에 누르고, 다음 노트마다 방향을 꺾는다. 열린 도형은 끝점까지 그리고 뗀다.
 - 노트 N개 도형 = 점 N+1개 (닫힌 도형은 점 N개, 마지막에 첫 점으로 돌아감).
 
-알고리즘:
-1. 노트 묶기: 간격·강박·도형 크기 선호로 동적 계획법 (solo 노트만, 기존 도형 사이 구간별).
-2. 도형 고르기: 마우스 속도·꺾임·앞 도형과의 흐름·커서 위치·반복을 점수로 매겨 빔 탐색.
-판정 기준(속도/각도)은 게임 내부 값을 알 수 없어 추정치이며 난이도 슬라이더로 조절한다.
+알고리즘 (v2, 잘 만든 맵 통계 = style.py 프로필 기반):
+0. 아주 빠른 연타 구간은 ㅡ 1노트 도형으로 (마우스를 한쪽으로 밀며 Z 연타).
+   그 앞 몇 노트는 ㅡ 빌드업, 뒤 몇 노트는 ㅡ 마무리.
+1. 노트 묶기: 간격별 '끊김 확률'과 도형 크기 비율로 가장 그럴듯한 묶음을 동적 계획법으로.
+   한 도형 안 노트 간격은 최소 간격(약 100ms) 이상.
+2. 도형 고르기: 노트 수별 도형 빈도, 마우스 속도 한계, 날카로운 꺾임 비율,
+   같은 도형 연속 비율, 비슷한 구간 같은 패턴을 점수로 빔 탐색.
+판정 기준은 게임 내부 값을 알 수 없어 추정치이며 슬라이더로 조절한다.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ import random
 from dataclasses import dataclass, field
 
 from .chart import EnsoChart, Point, Shape
+from . import style
 from .shapes import CustomShape
 
 BOX_PX = 260.0          # 플레이어가 도형을 그리는 대략적인 크기 (px)
@@ -103,7 +108,7 @@ def _variants(c: Cand) -> list[Cand]:
     return out
 
 
-def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = True) -> list[Cand]:
+def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = False) -> list[Cand]:
     out: list[Cand] = []
     seen = set()
 
@@ -130,19 +135,48 @@ def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = True
 
 
 # --------------------------------------------------------------------- 설정
+STREAM_MIN = 4      # 이만큼 이상 빠르게 이어지면 ㅡ 연타
+BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
+WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
+NOISE_T = 1.0      # 도형 고르기 무작위 세기
+# 참고 맵 6개를 solo 로 바꿔 다시 배치했을 때 크기 비율이 원래 맵과 같아지도록 맞춘 값
+SIZE_ADJ: dict[int, float] = {1: -0.16, 2: -0.03, 3: 0.08, 4: 0.29, 5: 1.5, 6: 2.5}
+TAG_STREAM, TAG_BUILD, TAG_WIND = "ㅡ 연타", "ㅡ 빌드업", "ㅡ 마무리"
+
+
 @dataclass
 class Options:
     level: float = 0.5          # 0 편하게 ~ 1 빡세게
     repetition: float = 0.3     # 0 반복 싫음 ~ 1 반복 괜찮음
     seed: int = 0
+    profile: dict | None = None  # style.py 프로필 (None = 기본)
+    streams: bool = True        # 빠른 연타를 ㅡ 로
 
     @property
-    def vmax(self) -> float:    # 편하게 그릴 수 있는 마우스 속도 (px/ms)
-        return 1.1 + 2.6 * self.level
+    def prof(self) -> dict:
+        return style.get(self.profile)
 
     @property
-    def min_corner_ms(self) -> float:
-        return 150 - 85 * self.level
+    def vmax(self) -> float:    # 편하게 그릴 수 있는 마우스 속도 (px/ms): 1.6 ~ 3.0
+        return 1.6 + 1.4 * self.level
+
+    @property
+    def min_inner(self) -> float:
+        """한 도형 안 노트 사이 최소 간격 (ms). 참고 맵 기준 약 110ms, 편하게일수록 넉넉하게."""
+        return max(70.0, float(self.prof.get("min_inner", 110)) * (1.25 - 0.4 * self.level))
+
+    @property
+    def stream_ms(self) -> float:
+        """이 간격 이하로 STREAM_MIN 개 이상 이어지면 ㅡ 연타 구간."""
+        return max(self.min_inner + 15, 165 - 50 * self.level)
+
+    @property
+    def sharp_target(self) -> float:
+        return min(0.6, self.prof["sharp"] * (0.4 + 1.2 * self.level))
+
+    @property
+    def repeat_target(self) -> float:
+        return max(0.03, min(0.6, self.prof["repeat"] * (0.5 + 1.5 * self.repetition)))
 
 
 @dataclass
@@ -153,34 +187,91 @@ class Group:
     fixed: bool = False          # 원래 있던 도형 (건드리지 않음)
     fixed_shape: Shape | None = None
     reason: str = ""
+    stream: str = ""             # ㅡ 연타 / ㅡ 빌드업 / ㅡ 마무리
+    warn: str = ""
 
     @property
     def start(self) -> int:
         return self.times[0]
 
 
+def _beat(bpm: float) -> float:
+    return 60000.0 / bpm if bpm > 0 else 500.0
+
+
+# --------------------------------------------------------------------- 0. ㅡ 연타 구간
+def mark_streams(times: list[int], bpm: float, opt: Options) -> list[str]:
+    """노트마다 '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리 중 하나."""
+    n = len(times)
+    tag = [""] * n
+    if not opt.streams or n < STREAM_MIN:
+        return tag
+    beat = _beat(bpm)
+    runs = []
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and times[j + 1] - times[j] <= opt.stream_ms:
+            j += 1
+        if j - i + 1 >= STREAM_MIN:
+            runs.append((i, j))
+            for k in range(i, j + 1):
+                tag[k] = TAG_STREAM
+        i = j + 1
+    near = beat * 1.1
+    for i, j in runs:
+        k, c = i - 1, 0
+        while k >= 0 and c < BUILD_N and not tag[k] and times[k + 1] - times[k] <= near:
+            tag[k] = TAG_BUILD
+            k, c = k - 1, c + 1
+        k, c = j + 1, 0
+        while k < n and c < WIND_N and not tag[k] and times[k] - times[k - 1] <= near:
+            tag[k] = TAG_WIND
+            k, c = k + 1, c + 1
+    return tag
+
+
 # --------------------------------------------------------------------- 1. 노트 묶기
-def _phase_bonus(t: int, bpm: float, beat0: int) -> float:
+def _phase_cost(t: int, bpm: float, beat0: int) -> float:
+    """참고 맵 도형의 95%가 박 또는 반박에서 시작한다."""
     if bpm <= 0:
         return 0.0
     beat = 60000.0 / bpm
     pos = (t - beat0) / beat
+    tol = min(25.0, beat * 0.06)
     frac = pos - round(pos)
-    if abs(frac) * beat < 25:
-        return -0.45 - (0.45 if int(round(pos)) % 4 == 0 else 0.0)
-    if abs(abs(frac) - 0.5) * beat < 25:
+    if abs(frac) * beat < tol:
+        return -0.3 - (0.15 if int(round(pos)) % 4 == 0 else 0.0)
+    if abs(abs(frac) - 0.5) * beat < tol:
         return -0.1
-    return 0.25
+    return 1.2
 
 
 def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: Options,
                 rng: random.Random) -> list[list[int]]:
-    """연속된 solo 노트를 도형 단위로 묶는다."""
+    """연속된 solo 노트를 도형 단위로 묶는다 (가장 그럴듯한 끊김 위치)."""
     n = len(times)
     if n == 0:
         return []
-    beat = 60000.0 / bpm if bpm > 0 else 500.0
-    size_cost = {1: 0.9, 2: 0.25, 3: 0.0, 4: 0.35, 5: 1.0, 6: 1.6}
+    prof = opt.prof
+    beat = _beat(bpm)
+    # 묶음은 끊김 확률만으로 정하고, 크기 비율은 참고 맵 결과에 맞춘 보정값(SIZE_ADJ)으로 맞춘다.
+    # 배운 스타일이면 기본 프로필과의 크기 비율 차이만큼 더 밀어 준다.
+    base = style.DEFAULT["size"]
+    size_cost = {}
+    for k in sizes:
+        mine = max(0.002, float(prof["size"].get(str(k), 0.002)))
+        size_cost[k] = SIZE_ADJ.get(k, 3.0) + math.log(max(0.002, float(base.get(str(k), 0.002))) / mine)
+    brk = prof["brk"]
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    refs = style.local_refs(gaps, beat / 2)
+
+    def pb(m):      # times[m] 과 times[m+1] 사이에서 끊길 확률
+        g = gaps[m]
+        if g > beat * style.MAX_INNER_BEATS:
+            return 0.995
+        return min(0.995, max(0.005, brk[style.bucket(g, refs[m]) - 1]))
+
     inf = float("inf")
     best = [inf] * (n + 1)
     back = [0] * (n + 1)
@@ -188,29 +279,22 @@ def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: 
     for i in range(n):
         if best[i] == inf:
             continue
-        gb = times[i] - times[i - 1] if i > 0 else 10 ** 6
+        inner = 0.0
         for k in range(1, MAX_NOTES + 1):
             j = i + k
             if j > n:
                 break
-            if k not in sizes:
+            if k > 1:
+                if gaps[j - 2] < opt.min_inner:
+                    break                      # 이보다 길게 묶을 수 없다
+                inner += -math.log(1 - pb(j - 2))
+            if k not in size_cost:
                 continue
-            gaps = [times[m + 1] - times[m] for m in range(i, j - 1)]
-            ga = times[j] - times[j - 1] if j < n else 10 ** 6
-            c = size_cost.get(k, 2.0)
-            for g in gaps:
-                if g > beat * 1.05:
-                    c += 1.0 + 2.0 * (g / beat - 1)
-                if g < opt.min_corner_ms * 0.55:
-                    c += 4.0
-            if gaps and gb < max(gaps) * 0.9:
-                c += 1.4
-            if gaps and ga < max(gaps) * 0.9 and j < n:
-                c += 0.6
-            if k == 1 and min(gb, ga) < 170:
-                c += 1.6
-            c += _phase_bonus(times[i], bpm, beat0)
-            c += rng.uniform(0, 0.35)
+            c = size_cost[k] + inner
+            if j < n:
+                c += -math.log(pb(j - 1))
+            c += _phase_cost(times[i], bpm, beat0)
+            c += rng.uniform(0, 0.4)
             if best[i] + c < best[j]:
                 best[j] = best[i] + c
                 back[j] = i
@@ -224,11 +308,19 @@ def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: 
     return list(reversed(out))
 
 
+def hline_cand(cands: list[Cand]) -> Cand:
+    for c in cands:
+        if c.key == "b:HLine":
+            return c
+    return _builtin_cand("HLine", BUILTIN["HLine"])
+
+
 def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: Options,
-                rng: random.Random) -> list[Group]:
-    """기존 도형은 fixed 그룹으로, 그 사이 solo 노트는 묶어서 새 그룹으로."""
+                rng: random.Random, hline: Cand | None = None) -> list[Group]:
+    """기존 도형은 fixed 그룹으로, 그 사이 solo 노트는 ㅡ 연타를 먼저 떼고 나머지를 묶는다."""
+    hline = hline or _builtin_cand("HLine", BUILTIN["HLine"])
     fixed = [s for s in chart.shapes if not s.is_solo and s.times]
-    solo = sorted(t for s in chart.shapes if s.is_solo for t in s.times)
+    solo = sorted(set(t for s in chart.shapes if s.is_solo for t in s.times))
     events: list[Group] = [Group(sorted(s.times), fixed=True, fixed_shape=s) for s in fixed]
     events.sort(key=lambda g: g.start)
     out: list[Group] = []
@@ -236,7 +328,17 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     fi = 0
 
     def flush():
-        for g in segment_run(run, sizes, bpm, beat0, opt, rng):
+        tags = mark_streams(run, bpm, opt)
+        free: list[int] = []
+        for t, tg in zip(run, tags):
+            if tg:
+                for g in segment_run(free, sizes, bpm, beat0, opt, rng):
+                    out.append(Group(g))
+                free = []
+                out.append(Group([t], cand=hline, stream=tg, reason=tg))
+            else:
+                free.append(t)
+        for g in segment_run(free, sizes, bpm, beat0, opt, rng):
             out.append(Group(g))
         run.clear()
 
@@ -254,11 +356,13 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
 
 # --------------------------------------------------------------------- 2. 도형 고르기
 def _angle(a, b) -> float:
-    la, lb = math.hypot(*a), math.hypot(*b)
-    if la < 1e-9 or lb < 1e-9:
-        return 0.0
-    c = max(-1.0, min(1.0, (a[0] * b[0] + a[1] * b[1]) / (la * lb)))
-    return math.degrees(math.acos(c))
+    return style.turn(a, b)
+
+
+def _corners(c: Cand) -> tuple[int, int]:
+    segs = c.segments()
+    turns = [_angle(u, v) for u, v in zip(segs, segs[1:])]
+    return sum(1 for t in turns if t >= style.SHARP_DEG), len(turns)
 
 
 def _sig(groups: list[Group], i: int, beat: float):
@@ -274,60 +378,71 @@ class _State:
     pos: tuple[float, float]
     dir: tuple[float, float]
     picks: list = field(default_factory=list)
+    sharp: int = 0
+    corners: int = 0
+    last: Cand | None = None
+    last2: Cand | None = None
+    recent: tuple = ()
+
+
+def _speeds(c: Cand, times: list[int], ga: float) -> list[float]:
+    segs = c.segments()
+    out = []
+    for i in range(len(times) - 1):
+        dt = max(1, times[i + 1] - times[i])
+        out.append(math.hypot(*segs[i]) * BOX_PX / dt)
+    avail = max(60.0, min(ga, 900.0) * 0.85)    # 마지막 선(끝점/닫기)은 다음 도형 전까지
+    out.append(math.hypot(*segs[-1]) * BOX_PX / avail)
+    return out
 
 
 def cand_cost(c: Cand, times: list[int], gb: float, ga: float, opt: Options) -> tuple[float, str]:
-    """도형 자체의 그리기 어려움 (흐름 제외). 이유 문자열도 돌려준다."""
-    segs = c.segments()
-    cost, reason = 0.0, ""
+    """도형 자체의 점수 (낮을수록 좋음): 참고 맵 빈도 + 그리기 어려움. 이유 문자열도 돌려준다."""
+    n = len(times)
+    fam = opt.prof["fam"].get(str(n), {})
+    if c.kind == "mine":
+        f = max(fam.get("custom", 0.0), 0.12)
+    else:
+        f = max(fam.get(c.family, 0.0), 0.02)
+    cost, reason = -math.log(f), ""
+    if c.kind == "variant":
+        cost += 0.8
     vmax = opt.vmax
-    fastest = 10 ** 9
-    for i in range(len(times) - 1):
-        dt = max(1, times[i + 1] - times[i])
-        fastest = min(fastest, dt)
-        v = math.hypot(*segs[i]) * BOX_PX / dt
+    sp = _speeds(c, times, ga)
+    for i, v in enumerate(sp):
+        w = 3.0 if i == len(sp) - 1 else 6.0
         if v > vmax:
-            cost += 6.0 * (v / vmax - 1) ** 2
-            if v > vmax * 1.7:
+            cost += w * (v / vmax - 1) ** 2
+            if v > vmax * 1.7 and i < len(sp) - 1:
                 cost += 40
-    # 마지막 선(끝점/닫기)은 다음 도형 전까지
-    avail = max(60.0, min(ga, 900.0) * 0.85)
-    v = math.hypot(*segs[-1]) * BOX_PX / avail
-    if v > vmax:
-        cost += 3.0 * (v / vmax - 1) ** 2
-    # 꺾임: 너무 얕으면 게임이 못 알아보고, 빠를 때 급반전은 어렵다
-    for i in range(1, len(times)):
+    segs = c.segments()
+    for i in range(1, n):
         if i >= len(segs):
             break
         th = _angle(segs[i - 1], segs[i])
-        dt = min(times[i] - times[i - 1], (times[i + 1] - times[i]) if i + 1 < len(times) else 10 ** 6)
+        dt = min(times[i] - times[i - 1], (times[i + 1] - times[i]) if i + 1 < n else 10 ** 6)
         if th < 35:
-            cost += 3.0
+            cost += 3.0          # 너무 얕은 꺾임은 게임이 못 알아본다
         if th > 125 and dt < 220:
             cost += (th - 125) / 55 * (220 - dt) / 110 * 2.2
-        if dt < opt.min_corner_ms:
-            cost += 1.5 * (opt.min_corner_ms - dt) / opt.min_corner_ms * (len(times) - 1)
-    total_len = sum(math.hypot(*s) for s in segs)
-    if fastest < 200 and len(times) >= 3:
-        # 빠른 연타: 한 번에 날리듯 그리는 도형(삼각형, Z 등)이 좋다
-        if c.family in ("Triangle", "ZigZag") or (c.kind == "mine" and len(times) == 3):
-            cost -= 2.2
-            reason = f"빠른 {len(times)}연타({fastest}ms) → 날리듯 그리는 도형"
+    fastest = min((b - a for a, b in zip(times, times[1:])), default=10 ** 6)
+    fast = min(200.0, opt.stream_ms + 25)
+    if fastest < fast and n == 3:
+        # 빠른 3연타: 한 번에 날리듯 그리는 도형(삼각형, Z 등)이 좋다
+        if c.family in ("Triangle", "ZigZag") or c.kind == "mine":
+            cost -= 0.8
+            reason = f"빠른 3연타({fastest}ms) → 날리듯 그리는 도형"
         else:
-            cost += 1.2 + (0.8 if total_len > 3.2 else 0.0)
-    elif fastest < opt.min_corner_ms and not reason:
-        reason = f"빠름({fastest}ms) → 쉬운 도형"
-    if c.kind == "variant":
-        cost += 0.25
-    elif c.kind == "mine":
-        cost -= 0.3
+            cost += 0.5
+    elif fastest < fast and n >= 4:
+        cost += 0.8
     return cost, reason
 
 
 def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng: random.Random,
-           beam: int = 10) -> None:
-    """groups 의 cand 를 채운다 (fixed/locked 는 그대로)."""
-    beat = 60000.0 / bpm if bpm > 0 else 500.0
+           beam: int = 12) -> None:
+    """groups 의 cand 를 채운다 (fixed/locked/ㅡ 연타 는 그대로)."""
+    beat = _beat(bpm)
     by_n: dict[int, list[Cand]] = {}
     for c in cands:
         if c.enabled:
@@ -336,27 +451,37 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
     counterpart: dict[int, int] = {}
     last_seen: dict = {}
     for i in range(1, len(groups)):
+        if groups[i].stream or groups[i].fixed:
+            continue
         key = (sigs[i - 1], sigs[i])
         if key in last_seen:
             counterpart[i] = last_seen[key]
         last_seen[key] = i
     cache: dict = {}
+    corner_cache: dict = {}
+    noise: dict = {}
     states = [_State(0.0, (0.0, 0.0), (1.0, 0.0), [])]
-    rep_pen = 2.6 * (1 - opt.repetition) + 0.4
+    T = opt.sharp_target
+    R = opt.repeat_target
+    same_cost = math.log((1 - R) / R)
     for gi, g in enumerate(groups):
         gb = g.times[0] - groups[gi - 1].times[-1] if gi > 0 else 10 ** 6
         ga = groups[gi + 1].times[0] - g.times[-1] if gi + 1 < len(groups) else 10 ** 6
-        if g.fixed:
-            fs = g.fixed_shape
-            pts = [(p.x, p.y) for p in fs.points if p.has_coords]
-            disp = (0.0, 0.0) if fs.closed or len(pts) < 2 else (pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
-            last_dir = (pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]) if len(pts) >= 2 else (1.0, 0.0)
-            if fs.closed and len(pts) >= 2:
-                last_dir = (pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+        if g.fixed or (g.stream and not g.locked and g.cand):
+            if g.fixed:
+                fs = g.fixed_shape
+                pts = [(p.x, p.y) for p in fs.points if p.has_coords]
+                disp = (0.0, 0.0) if fs.closed or len(pts) < 2 else (pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
+                last_dir = (pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]) if len(pts) >= 2 else (1.0, 0.0)
+                if fs.closed and len(pts) >= 2:
+                    last_dir = (pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+            else:       # ㅡ 연타: 마우스를 한쪽으로 밀며 연타하므로 위치는 따지지 않는다
+                disp, last_dir = (0.0, 0.0), (1.0, 0.0)
             for s in states:
-                s.pos = (s.pos[0] + disp[0], s.pos[1] + disp[1])
+                s.pos = (max(-1.5, min(1.5, s.pos[0] + disp[0])), max(-1.5, min(1.5, s.pos[1] + disp[1])))
                 s.dir = last_dir
                 s.picks = s.picks + [None]
+                s.last = s.last2 = None
             continue
         options = [g.cand] if (g.locked and g.cand) else by_n.get(len(g.times), [])
         if not options:
@@ -370,35 +495,44 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
                 k = (c.key, tuple(g.times), gb, ga)
                 if k not in cache:
                     cache[k] = cand_cost(c, g.times, gb, ga, opt)
+                if c.key not in corner_cache:
+                    corner_cache[c.key] = _corners(c)
                 base, _ = cache[k]
+                nsh, nc = corner_cache[c.key]
                 cost = s.cost + base
+                # 날카로운 꺾임 비율을 목표에 맞춘다 (슬라이더)
+                sh2, co2 = s.sharp + nsh, s.corners + nc
+                cost += 1.5 * (abs(sh2 - T * co2) - abs(s.sharp - T * s.corners))
                 segs = c.segments()
-                # 흐름: 앞 도형이 끝난 방향에서 이어지는가
+                # 흐름 (참고 맵에서 약하게만 보임)
                 phi = _angle(s.dir, segs[0])
-                cost += flow_w * ((phi / 180) ** 2) * 2.4
-                # 커서 위치가 화면 밖으로 밀려나지 않게
+                cost += flow_w * ((phi / 180) ** 2) * 0.6
+                # 커서가 한쪽으로 너무 밀리지 않게 (약하게)
                 d = c.displacement
-                np_ = (s.pos[0] + d[0], s.pos[1] + d[1])
-                over = max(0.0, max(abs(np_[0]), abs(np_[1])) - 1.0)
-                cost += over * over * 3.0
-                # 반복
-                prev = [p for p in s.picks[-6:] if p is not None]
-                if prev and prev[-1] is c:
-                    cost += rep_pen
-                    if len(prev) >= 2 and prev[-2] is c:
-                        cost += rep_pen * 1.5
-                cost += 0.35 * max(0, sum(1 for p in prev if p is c) - 1) * (1 - opt.repetition)
-                if prev and prev[-1] is not c and prev[-1].family and prev[-1].family == c.family:
-                    cost += rep_pen * 0.45          # 방향만 바꾼 같은 도형이 연달아 나오는 것도 조금 감점
-                fam = sum(1 for p in prev if p.family and p.family == c.family)
-                cost += 0.25 * max(0, fam - 2) * (1 - opt.repetition)
+                keep = math.exp(-min(gb, 5000) / 400.0)   # 쉬는 동안 손이 제자리로 돌아온다
+                np_ = (s.pos[0] * keep + d[0], s.pos[1] * keep + d[1])
+                over = max(0.0, max(abs(np_[0]), abs(np_[1])) - 1.5)
+                cost += over * over
+                # 같은 도형 연속: 참고 맵 비율(약 16%)에 맞춘다
+                if s.last is not None:
+                    same = (s.last.family and s.last.family == c.family) or s.last is c
+                    if same:
+                        cost += same_cost
+                        if s.last2 is not None and s.last is c and s.last2 is c:
+                            cost += 3.0
+                cost += 0.4 * max(0, sum(1 for p in s.recent if p is c) - 2) * (1 - opt.repetition)
                 # 비슷한 구간은 비슷한 패턴
                 if gi in counterpart:
                     h = counterpart[gi]
                     if h < len(s.picks) and s.picks[h] is c:
                         cost -= 1.2 + 1.0 * opt.repetition
-                cost += rng.uniform(0, 0.55)
-                nxt.append(_State(cost, np_, segs[-1], s.picks + [c]))
+                # 무작위: 묶음·도형마다 한 번 뽑는 굼벨 잡음 → 참고 맵 빈도대로 고르게 된다
+                nk = (gi, c.key)
+                if nk not in noise:
+                    noise[nk] = -math.log(-math.log(min(1 - 1e-9, max(1e-9, rng.random())))) * NOISE_T
+                cost -= noise[nk]
+                nxt.append(_State(cost, np_, segs[-1], s.picks + [c], sh2, co2, c, s.last,
+                                  (s.recent + (c,))[-6:]))
         nxt.sort(key=lambda st: st.cost)
         # 같은 마지막 선택만 남지 않게 조금 섞어서 자른다
         kept, seen_last = [], {}
@@ -413,8 +547,12 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         states = kept or nxt[:beam]
     best = min(states, key=lambda st: st.cost)
     for gi, g in enumerate(groups):
+        g.warn = ""
         if g.fixed:
             g.reason = "원래 있던 도형"
+            continue
+        if g.stream and not g.locked:
+            g.reason = g.stream
             continue
         c = best.picks[gi]
         if c is None:
@@ -424,15 +562,44 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         gb = g.times[0] - groups[gi - 1].times[-1] if gi > 0 else 10 ** 6
         ga = groups[gi + 1].times[0] - g.times[-1] if gi + 1 < len(groups) else 10 ** 6
         _, why = cand_cost(c, g.times, gb, ga, opt)
-        if gi in counterpart and best.picks[counterpart[gi]] is c:
+        if g.locked:
+            g.reason = g.reason or "고정"
+            continue
+        elif gi in counterpart and best.picks[counterpart[gi]] is c:
             why = "반복 구간 → 같은 도형" + (f" · {why}" if why else "")
-        g.reason = why or ("흐름 이어짐" if gb < 600 else "")
+        g.reason = why
+    mark_warnings(groups, opt)
+
+
+def mark_warnings(groups: list[Group], opt: Options) -> int:
+    """마우스가 너무 빨라야 하는 도형, 너무 빽빽한 구간에 ⚠ 표시. 표시한 수를 돌려준다."""
+    times = sorted(t for g in groups for t in g.times)
+    import bisect
+    dens_lim = 7.0 + 5.0 * opt.level            # 초당 노트
+    count = 0
+    for gi, g in enumerate(groups):
+        g.warn = ""
+        if g.fixed or g.cand is None:
+            continue
+        if not g.stream:
+            ga = groups[gi + 1].times[0] - g.times[-1] if gi + 1 < len(groups) else 10 ** 6
+            sp = _speeds(g.cand, g.times, ga)[:-1]
+            if sp and max(sp) > opt.vmax * 1.25:
+                g.warn = f"⚠ 마우스가 빨라야 함 ({max(sp):.1f}px/ms)"
+        lo = bisect.bisect_left(times, g.start - 1000)
+        hi = bisect.bisect_right(times, g.start + 1000)
+        dens = (hi - lo) / 2.0
+        if not g.warn and not g.stream and dens > dens_lim:
+            g.warn = f"⚠ 빽빽한 구간 (초당 {dens:.0f}노트)"
+        if g.warn:
+            count += 1
+    return count
 
 
 def auto_map(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[Group]:
     rng = random.Random(opt.seed)
     sizes = {c.notes for c in cands if c.enabled}
-    groups = make_groups(chart, sizes, bpm, beat0, opt, rng)
+    groups = make_groups(chart, sizes, bpm, beat0, opt, rng, hline_cand(cands))
     choose(groups, cands, bpm, opt, rng)
     return groups
 
@@ -442,7 +609,7 @@ def reroll(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, onl
     saved = [g.locked for g in groups]
     if only is not None:
         for i, g in enumerate(groups):
-            if i not in only and g.cand:
+            if i not in only and g.cand and not g.stream:
                 g.locked = True
     choose(groups, cands, bpm, opt, random.Random(opt.seed))
     for g, lk in zip(groups, saved):

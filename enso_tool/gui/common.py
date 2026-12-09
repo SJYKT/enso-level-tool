@@ -89,6 +89,10 @@ def ask_open(parent, title, types) -> str:
     return filedialog.askopenfilename(parent=parent, title=title, filetypes=types) or ""
 
 
+def ask_open_many(parent, title, types) -> list[str]:
+    return list(filedialog.askopenfilenames(parent=parent, title=title, filetypes=types) or [])
+
+
 def open_folder(path: str) -> None:
     try:
         if sys.platform == "win32":

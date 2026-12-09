@@ -43,6 +43,8 @@ class Settings:
     overlay_geometry: str = ""
     calibration: dict = field(default_factory=dict)   # ENSO 커스텀 도형 창 위치 (창 안 비율)
     click_delay_ms: int = 45
+    osu_slider_ends: bool = False
+    style_profile: dict = field(default_factory=dict)    # 자동 도형 '스타일 배우기' 결과 (비면 기본값)
 
     @classmethod
     def load(cls) -> "Settings":

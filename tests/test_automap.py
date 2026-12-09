@@ -78,3 +78,61 @@ beat0 = 0
     new = A.apply(ch, groups)
     assert [s.name for s in new.shapes if s.times == [1000, 1500]] == ["l"]
     assert new.solo_count == 0
+
+
+def test_fast_stream_becomes_hline_with_buildup_and_winddown():
+    # 120bpm: 박 500ms. 반박 노트 몇 개 → 1/4박(125ms) 8연타 → 반박 노트 몇 개
+    times = [0, 500, 1000, 1250, 1500, 1750]
+    t = 2000
+    for _ in range(8):
+        times.append(t)
+        t += 110
+    t = times[-1] + 250
+    for _ in range(6):
+        times.append(t)
+        t += 250
+    ch = _chart(times)
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2))
+    by_t = {g.times[0]: g for g in groups if len(g.times) == 1}
+    stream = times[6:14]
+    assert all(by_t[x].stream == A.TAG_STREAM and by_t[x].cand.family == "HLine" for x in stream)
+    assert [by_t[x].stream for x in times[3:6]] == [A.TAG_BUILD] * 3
+    assert [by_t[x].stream for x in times[14:16]] == [A.TAG_WIND] * 2
+    # 다시 뽑아도 ㅡ 연타는 그대로
+    A.reroll(groups, A.candidates(), 120, A.Options(seed=9))
+    assert all(by_t[x].cand.family == "HLine" for x in times[3:16])
+    new = A.apply(ch, groups)
+    assert new.solo_count == 0 and sorted(new.all_times) == times
+
+
+def test_no_stream_option_and_min_inner_gap():
+    times = [0, 90, 180, 270, 360, 1000, 1500, 2000]
+    ch = _chart(times)
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(seed=1, streams=False))
+    assert not any(g.stream for g in groups)
+    opt = A.Options()
+    for g in groups:
+        assert all(b - a >= opt.min_inner for a, b in zip(g.times, g.times[1:]))
+
+
+def test_style_learn_and_default_profile():
+    from enso_tool import style
+    assert style.get(None) is style.DEFAULT and style.get({"x": 1}) is style.DEFAULT
+    times = list(range(0, 16000, 250))
+    ch = _chart(times)
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(seed=4))
+    made = A.apply(ch, groups)
+    prof = style.learn([made], name="t")
+    assert prof["name"] == "t" and prof["shapes"] == len(groups)
+    assert abs(sum(prof["size"].values()) - 1) < 0.05
+    assert len(prof["brk"]) == style.BUCKETS
+    # 배운 프로필로도 돌아간다
+    A.auto_map(ch, A.candidates(), 120, 0, A.Options(seed=4, profile=prof))
+
+
+def test_family_mix_follows_reference():
+    # 반박 간격 긴 구간: 1노트 도형이 ㅡ 하나로만 나오지 않는다
+    times = list(range(0, 60000, 500))
+    groups = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=5, streams=False))
+    fams = {g.cand.family for g in groups}
+    assert len(fams) >= 4

@@ -7,6 +7,8 @@ import zipfile
 from dataclasses import dataclass, field
 
 TIMING_COLUMN = 0  # 1번 칸 (맨 왼쪽)
+MERGE_MS = 10      # 이 안으로 붙은 노트는 하나로 합침 (겹쳐 찍힌 노트 -> solo 하나 남는 문제 방지)
+OPTIONS = {"slider_ends": False}   # 설정 탭에서 바꿈
 
 
 @dataclass
@@ -135,6 +137,67 @@ class OsuMap:
         k = self.keys
         ts = {int(round(h.time + offset)) for h in self.hit_objects if h.column(k) == column}
         return sorted(t for t in ts if t >= 0)
+
+    def _timing_at(self, t: float) -> tuple[float, float]:
+        """(beatLength, SV 배수) at time t"""
+        bl, sv = 500.0, 1.0
+        pts = []
+        for line in self.sections.get("TimingPoints", []):
+            p = line.split(",")
+            try:
+                pts.append((float(p[0]), float(p[1]), len(p) < 7 or p[6].strip() == "1"))
+            except (ValueError, IndexError):
+                continue
+        pts.sort(key=lambda x: x[0])
+        for pt, v, red in pts:
+            if pt > t + 1e-6:
+                break
+            if red and v > 0:
+                bl, sv = v, 1.0
+            elif not red and v < 0:
+                sv = max(0.1, min(10.0, -100.0 / v))
+        return bl, sv
+
+    def timing_info(self, slider_ends: bool = False, merge_ms: int = MERGE_MS) -> tuple[list[int], int]:
+        """ENSO 타이밍으로 쓸 시간 목록과, 겹쳐서 합친 노트 수.
+        mania = 1번 칸, 스탠다드/태고/캐치 = 서클·슬라이더 시작 (선택: 슬라이더 왕복점·끝), 스피너 제외."""
+        if self.mode == 3:
+            raw = [h.time for h in self.hit_objects if h.column(self.keys) == TIMING_COLUMN]
+        else:
+            raw = []
+            try:
+                mult = float(self.difficulty.get("SliderMultiplier", "1.4"))
+            except ValueError:
+                mult = 1.4
+            for h in self.hit_objects:
+                if h.type & 8 or h.type & 128:      # 스피너, mania 롱노트 형식
+                    continue
+                raw.append(h.time)
+                if slider_ends and h.type & 2:
+                    p = h.rest.split(",")
+                    try:
+                        slides, length = int(p[2]), float(p[3])
+                    except (ValueError, IndexError):
+                        continue
+                    bl, sv = self._timing_at(h.time)
+                    span = length / (mult * 100.0 * sv) * bl
+                    raw += [h.time + span * k for k in range(1, slides + 1)]
+        ts = sorted(int(round(t)) for t in raw if t >= 0)
+        out: list[int] = []
+        merged = 0
+        for t in ts:
+            if out and t - out[-1] <= merge_ms:
+                merged += 1
+                continue
+            out.append(t)
+        return out, merged
+
+    def timing_times(self, slider_ends: bool | None = None) -> list[int]:
+        return self.timing_info(OPTIONS["slider_ends"] if slider_ends is None else slider_ends)[0]
+
+    @property
+    def mode_name(self) -> str:
+        return {0: "스탠다드", 1: "태고", 2: "캐치", 3: "mania"}.get(self.mode, "?")
 
     # ----- 쓰기 -----
     def with_changes(self, *, version=None, audio=None, background=None,

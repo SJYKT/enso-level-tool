@@ -124,3 +124,29 @@ def test_mapper_with_enso_rejected():
     lv = make_level()
     lv.mapper = "ENSO Team"
     assert any("enso" in p for p in lv.problems())
+
+
+def test_osu_standard_timing_merge_and_slider_ends():
+    from enso_tool.osu import parse_osu
+    text = """osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+SliderMultiplier:1
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1005,1,0,0:0:0:0:
+100,100,2000,2,0,L|200:100,2,100
+256,192,4000,12,0,5000,0:0:0:0:
+"""
+    m = parse_osu(text)
+    times, merged = m.timing_info()
+    assert times == [1000, 2000] and merged == 1
+    times2, _ = m.timing_info(slider_ends=True)
+    assert times2 == [1000, 2000, 2500, 3000]

@@ -4,6 +4,7 @@
 
 Aplikasi Windows untuk membuat level (.ensz) game ritme **ENSO** sambil mengatur timing di editor osu!.
 Not di **kolom 1 (paling kiri)** pada map osu!mania dipakai sebagai timing ENSO, lalu bentuknya kamu atur di editor level ENSO.
+Map osu! standard, taiko, dan catch juga bisa: circle dan awal slider menjadi timing (pantulan dan ujung slider bisa ikut lewat Pengaturan), spinner dilewati.
 
 Tampilan aplikasinya berbahasa Korea.
 
@@ -21,7 +22,7 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | 3. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
 | 4. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
 | 5. 배속 (Kecepatan) | .ensz yang ada | Menambah tingkat kesulitan kecepatan seperti 1.2x atau 0.8x di level yang sama (audio, video, dan chart; pilih pitch untuk tiap kecepatan) |
-| 6. 자동 도형 (Bentuk otomatis) | .ensz yang ada | Menempatkan bentuk pada not yang belum punya bentuk (memperhatikan kecepatan, sudut, alur, dan pengulangan; pratinjau, acak ulang, kunci) |
+| 6. 자동 도형 (Bentuk otomatis) | .ensz yang ada | Menempatkan bentuk pada not yang belum punya bentuk mengikuti statistik map yang bagus (stream cepat jadi ㅡ, belajar gaya, pratinjau, acak ulang, kunci) |
 | 7. 설정 (Pengaturan) | | Folder simpan, nama mapper, nilai bawaan, ukuran video maksimum |
 
 Setiap hasil ekspor disimpan di `folder simpan/Judul_YYYY-MM-DD_HHmm/` berisi `.ensz` (untuk game), `.olz` (untuk diedit di osu!),
@@ -56,8 +57,16 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 
 ## Bentuk otomatis
 
-- Not dikelompokkan berdasarkan jarak dan ketukan kuat (1 sampai 6 per bentuk), lalu bentuk dinilai dari kecepatan mouse, sudut belokan, alur dari bentuk sebelumnya, pergeseran kursor, dan pengulangan.
+- Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk
+  (1 sekitar 46%, 2 23%, 3 18%, 4 12%), frekuensi bentuk per jumlah not, dan seberapa sering bentuk yang sama muncul berturut-turut (sekitar 16%).
+- Jarak not di dalam satu bentuk minimal sekitar 100ms. Slider **편하게↔빡세게** (mudah↔sulit) mengubah batas kecepatan mouse (1,6 sampai 3,0 px/ms),
+  jarak minimal itu, dan porsi belokan tajam. Bagian yang terlalu cepat atau padat ditandai ⚠.
+- **Stream yang sangat cepat** (4 not atau lebih) menjadi bentuk ㅡ 1 not, digambar dengan menggeser mouse ke satu arah sambil menekan Z berulang.
+  2 sampai 3 not sebelum stream diberi ㅡ sebagai build-up dan 2 not sesudahnya ㅡ sebagai penutup, jadi awal dan akhir stream terlihat. Matikan opsinya untuk memakai bentuk biasa.
 - Triplet cepat memakai bentuk yang mengalir seperti segitiga dan Z; ritme yang berulang memakai bentuk yang sama.
+- Secara bawaan hanya bentuk bawaan yang dipakai. Centang kotaknya untuk juga memakai varian balik/putar dan bentukmu dari tab 4.
+- **스타일 배우기** (belajar gaya): pilih map milikmu (.ensz, boleh beberapa) dan penempatan berikutnya mengikuti statistiknya.
+  Sampel kecil dicampur dengan gaya bawaan. **기본 스타일로** mengembalikan ke gaya bawaan.
 - **Catatan**: saat editor level ENSO membuka .ensz, bentuk kustom dengan 1 sampai 4 not diubah menjadi bentuk bawaan terdekat. Gameplay memakainya apa adanya,
   jadi masukkan .ensz hasil ekspor lewat **Impor** di game, jangan dibuka lagi di editor.
 

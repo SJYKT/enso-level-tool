@@ -153,7 +153,7 @@ class Level:
             c = EnsoChart()
             for k in DIFF_KEYS:
                 c.set(k, fmt_number(values.get(k, DEFAULT_DIFF_VALUE)))
-            c.shapes = solo_shapes(m.column_times())
+            c.shapes = solo_shapes(m.timing_times())
             lv.diffs[name] = c
             lv.osu_templates[name] = m
         if not selected:
@@ -289,6 +289,8 @@ class Level:
         for name, chart in self.diffs.items():
             times = chart.all_times
             tpl = self.osu_templates.get(name)
+            if tpl is not None and tpl.mode != 3:
+                tpl = None      # 스탠다드/태고 원본은 편집용 4K mania 로 새로 만든다
             dm = self.diff_media.get(name)
             if dm:
                 meta = dm.get("meta") or {}

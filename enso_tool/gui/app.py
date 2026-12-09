@@ -10,7 +10,7 @@ from .. import __version__, media
 from ..chart import DIFF_KEYS, sanitize_difficulty_filename
 from ..insert import NEW, SKIP, Row, apply as insert_apply, audio_matches, default_rows, preview as insert_preview
 from ..level import Level, MediaFile
-from ..osu import TIMING_COLUMN, find_file, load_osu_source
+from ..osu import OPTIONS as OSU_OPTIONS, find_file, load_osu_source
 from ..settings import Settings
 from .common import PAD, Task, ask_open, open_folder, setup_style
 from .level_form import DIFF_LABELS, LevelForm, add_video
@@ -30,6 +30,7 @@ class App(tk.Tk):
         self.minsize(860, 620)
         setup_style(self)
         self.settings = Settings.load()
+        OSU_OPTIONS["slider_ends"] = bool(self.settings.osu_slider_ends)
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=PAD, pady=PAD)
         self.nb = nb
@@ -223,18 +224,20 @@ class DiffPicker(tk.Toplevel):
         f = ttk.Frame(self, padding=12)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="ENSO로 가져올 난이도만 체크하고 이름을 정해 주세요.", style="Title.TLabel").grid(row=0, column=0, columnspan=4, sticky="w")
-        ttk.Label(f, text="체크한 난이도의 1번 칸 노트가 도형 없는 타이밍으로 들어가요. 하나도 안 고르면 빈 난이도가 하나 생겨요.",
+        ttk.Label(f, text="체크한 난이도의 노트(mania는 1번 칸, 스탠다드/태고는 서클·슬라이더 시작)가 도형 없는 타이밍으로 들어가요. 하나도 안 고르면 빈 난이도가 하나 생겨요.",
                   style="Hint.TLabel").grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 8))
-        for c, t in enumerate(("가져오기", "osu! 난이도", "1번 칸 노트", "ENSO 난이도 이름")):
+        for c, t in enumerate(("가져오기", "osu! 난이도", "타이밍 노트", "ENSO 난이도 이름")):
             ttk.Label(f, text=t).grid(row=2, column=c, sticky="w", padx=4)
         self.rows = []
         for i, m in enumerate(maps):
             v = tk.BooleanVar(value=False)
             n = tk.StringVar(value=sanitize_difficulty_filename(m.version))
             ttk.Checkbutton(f, variable=v).grid(row=3 + i, column=0)
-            warn = "" if m.mode == 3 else "  (mania 아님)"
-            ttk.Label(f, text=f"{m.version}{warn}  [{m.metadata.get('Creator', '')}]").grid(row=3 + i, column=1, sticky="w", padx=4)
-            ttk.Label(f, text=str(len(m.column_times(TIMING_COLUMN)))).grid(row=3 + i, column=2, padx=4)
+            mode = "" if m.mode == 3 else f"  ({m.mode_name})"
+            ttk.Label(f, text=f"{m.version}{mode}  [{m.metadata.get('Creator', '')}]").grid(row=3 + i, column=1, sticky="w", padx=4)
+            times, merged = m.timing_info(OSU_OPTIONS["slider_ends"])
+            ttk.Label(f, text=str(len(times)) + (f" (겹친 {merged}개 합침)" if merged else "")).grid(
+                row=3 + i, column=2, padx=4)
             ttk.Entry(f, textvariable=n, width=22).grid(row=3 + i, column=3, padx=4, pady=2)
             self.rows.append((m, v, n))
         bf = ttk.Frame(f)
@@ -399,7 +402,7 @@ class InsertTab(ttk.Frame):
             target = tk.StringVar(value=f"기존: {r.target}" if r.target != NEW else "새 난이도")
             fresh = tk.BooleanVar(value=False)
             ttk.Label(self.grid_frame, text=r.osu.version).grid(row=i + 1, column=0, sticky="w", padx=4)
-            ttk.Label(self.grid_frame, text=str(len(r.osu.column_times()))).grid(row=i + 1, column=1, padx=4)
+            ttk.Label(self.grid_frame, text=str(len(r.osu.timing_times()))).grid(row=i + 1, column=1, padx=4)
             ttk.Entry(self.grid_frame, textvariable=name, width=20).grid(row=i + 1, column=2, padx=4, pady=2)
             ttk.Combobox(self.grid_frame, textvariable=target, values=options, state="readonly", width=22).grid(row=i + 1, column=3, padx=4)
             ttk.Checkbutton(self.grid_frame, variable=fresh).grid(row=i + 1, column=4)
@@ -504,6 +507,10 @@ class SettingsTab(ttk.Frame):
         self.open_folder = tk.BooleanVar(value=s.open_folder)
         ttk.Checkbutton(f, text="출력 후 폴더 열기", variable=self.open_folder).grid(row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
+        self.slider_ends = tk.BooleanVar(value=s.osu_slider_ends)
+        ttk.Checkbutton(f, text="osu! 스탠다드 맵: 슬라이더 왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
+            row=r, column=1, sticky="w", padx=6, pady=4)
+        r += 1
         ttk.Button(f, text="설정 저장", style="Accent.TButton", command=self.save).grid(row=r, column=1, sticky="w", padx=6, pady=12)
 
     def browse(self):
@@ -529,6 +536,8 @@ class SettingsTab(ttk.Frame):
         s.max_height = int(self.maxh.get())
         s.max_fps = int(self.maxfps.get())
         s.open_folder = self.open_folder.get()
+        s.osu_slider_ends = self.slider_ends.get()
+        OSU_OPTIONS["slider_ends"] = s.osu_slider_ends
         s.first_run = False
         try:
             s.save()

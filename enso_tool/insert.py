@@ -48,7 +48,7 @@ def preview(level: Level, rows: list[Row], tolerance: int) -> dict[str, MergeRep
         if base is None:
             from .chart import EnsoChart
             base = EnsoChart()
-        _, rep = merge_timings(base, r.osu.column_times(), tolerance=tolerance, fresh=r.fresh)
+        _, rep = merge_timings(base, r.osu.timing_times(), tolerance=tolerance, fresh=r.fresh)
         out[r.name] = rep
     return out
 
@@ -72,7 +72,7 @@ def apply(level: Level, rows: list[Row], tolerance: int, default_values: dict | 
             src = r.target
             if r.name != r.target:
                 src = level.rename_diff(r.target, r.name)
-        merged, rep = merge_timings(level.diffs[src], r.osu.column_times(), tolerance=tolerance, fresh=r.fresh)
+        merged, rep = merge_timings(level.diffs[src], r.osu.timing_times(), tolerance=tolerance, fresh=r.fresh)
         level.diffs[src] = merged
         level.osu_templates[src] = r.osu
         reports[src] = rep
