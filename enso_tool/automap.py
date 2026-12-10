@@ -208,7 +208,7 @@ GAP_VS_MEDIAN = 0.8  # 모인 간격이 난이도 보통 간격보다 이만큼�
 BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
 WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
 NOISE_T = 1.0      # 도형 고르기 무작위 세기
-SAME_GAP = 1.15    # 간격이 이 배 넘게 바뀌면 '다른 박자' (연타·빌드업을 끊는 기준)
+SAME_GAP = 1.25    # 간격이 이 배 넘게 바뀌면 '다른 박자' (1/4↔1/3박 = 1.33배는 나뉘고, 손으로 찍은 오차는 같게)
 # 참고 맵 6개를 solo 로 바꿔 다시 배치했을 때 크기 비율이 원래 맵과 같아지도록 맞춘 값
 SIZE_ADJ: dict[int, float] = {1: -0.16, 2: -0.03, 3: 0.08, 4: 0.29, 5: 1.5, 6: 2.5}
 TAG_STREAM, TAG_BUILD, TAG_WIND = "ㅡ 연타", "ㅡ 빌드업", "ㅡ 마무리"
@@ -230,6 +230,7 @@ class Options:
     slider_shape: float = 0.3   # 슬라이더가 몰린 곳에서 롱노트 대신 같은 노트 수 도형으로 바꾸는 정도 (0~1)
     stream_long: set = field(default_factory=set)  # 롱노트로 바꾼 연타 구간 (시작 시간, 빌드업·마무리 포함)
     tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
+    group_seed: int | None = None  # 묶음 나누기 난수 (None = seed). 전체 다시 뽑기는 seed 만 바꿔 묶음은 유지
     slow_build_shapes: bool = True  # 연타보다 느린 빌드업·마무리는 ㅡ 대신 같은 노트 수 도형
 
     @property
@@ -339,49 +340,116 @@ def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
     return out
 
 
-def mark_streams(times: list[int], bpm: float, opt: Options,
-                 lim: float | None = None) -> tuple[list[str], list, list, list]:
-    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호) + 도형으로 묶을 느린 빌드업·마무리 [(i, j, 이름)].
-    태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리.
-    - 연타는 같은 간격끼리만 (간격이 바뀌면 다른 구간).
-    - 빌드업·마무리는 연타에 들어가는 간격과 같은 간격으로 이어진 노트만. 연타보다 느리면
-      (slow_build_shapes) ㅡ 대신 같은 노트 수 도형 하나로.
-    - lim 이 있으면 모인 노트(2~6개)는 빌드업·마무리로 가져가지 않는다 (모인 노트가 먼저)."""
+def gap_pieces(times: list[int]) -> list[tuple[int, int]]:
+    """모든 노트를 같은 간격끼리 조각낸다 [(i, j)] (j 포함).
+    간격이 SAME_GAP 배 넘게 바뀌면 끊고, 두 간격 사이의 경계 노트는 간격이 좁은 쪽에 붙는다
+    (예: 218 218 109 109 → [0, 1] + [2, 3, 4] = ㄴ + 세모)."""
+    n = len(times)
+    if n <= 1:
+        return [(0, n - 1)] if n else []
+    gaps = [times[k + 1] - times[k] for k in range(n - 1)]
+    run_of, r, lo, hi = [0] * (n - 1), 0, gaps[0], gaps[0]
+    for k, g in enumerate(gaps):
+        if k and not (max(hi, g) <= min(lo, g) * SAME_GAP):
+            r, lo, hi = r + 1, g, g
+        lo, hi = min(lo, g), max(hi, g)
+        run_of[k] = r
+    owner = []
+    for k in range(n):
+        if k == 0:
+            owner.append(run_of[0])
+        elif k == n - 1:
+            owner.append(run_of[-1])
+        elif run_of[k - 1] == run_of[k]:
+            owner.append(run_of[k])
+        else:
+            owner.append(run_of[k - 1] if gaps[k - 1] < gaps[k] else run_of[k])
+    out, a = [], 0
+    for k in range(1, n + 1):
+        if k == n or owner[k] != owner[a]:
+            out.append((a, k - 1))
+            a = k
+    return out
+
+
+def _piece_gap(times, i, j) -> float:
+    g = sorted(times[k + 1] - times[k] for k in range(i, j))
+    return float(g[len(g) // 2]) if g else float("inf")
+
+
+def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = None):
+    """연속된 solo 노트를 같은 간격 조각으로 나누고 조각마다 역할을 정한다.
+    중요한 순서: ① ㅡ 연타(같은 간격 빠른 7개 이상) ② 모인 노트(양옆보다 좁은 2~6개) ③ 빌드업·마무리 ④ 나머지.
+    돌려주는 것: 노트별 (태그, 연타 번호, 꺼 둔 연타 번호, 조각 번호), 도형으로 묶을 빌드업·마무리 [(i, j, 이름)],
+    모인 노트 [(i, j)]."""
     n = len(times)
     tag: list[str] = [""] * n
     sid: list = [None] * n
     off: list = [None] * n
-    shapes: list = []
+    pid: list = [0] * n
+    bw: list = []
+    clusters: list = []
+    if n == 0:
+        return tag, sid, off, pid, bw, clusters
     beat = _beat(bpm)
     near = beat * 1.1
-    keep = {k for i, j in lim_runs(times, lim) for k in range(i, j + 1)}
-    pieces = stream_pieces(times, opt)
-    core = {k for i, j in pieces for k in range(i, j + 1)}
-    taken: set = set()
+    pieces = gap_pieces(times)
+    for p, (i, j) in enumerate(pieces):
+        for k in range(i, j + 1):
+            pid[k] = p
+    role = [""] * len(pieces)
+    # ① 연타
+    for p, (i, j) in enumerate(pieces):
+        if j - i + 1 >= STREAM_MIN and _piece_gap(times, i, j) <= opt.stream_ms:
+            role[p] = "stream"
+    # ② 모인 노트
+    if opt.clusters:
+        for p, (i, j) in enumerate(pieces):
+            size = j - i + 1
+            if role[p] or not 2 <= size <= MAX_NOTES:
+                continue
+            g = _piece_gap(times, i, j)
+            before = times[i] - times[i - 1] if i > 0 else 10 ** 9
+            after = times[j + 1] - times[j] if j + 1 < n else 10 ** 9
+            if g > beat * 1.05:
+                continue
+            if g <= opt.stream_ms or (lim and g <= lim) or \
+                    (before >= g * CLUSTER_RATIO and after >= g * CLUSTER_RATIO):
+                role[p] = "cluster"
+                clusters.append((i, j))
+    taken = [role[pid[k]] != "" for k in range(n)]
 
-    def side(start, step, cap):
-        """연타 시작(끝) 노트에서 step 방향으로 같은 간격 노트들."""
-        k = start + step
-        if not 0 <= k < n:
+    def side(p, step, cap):
+        """연타 조각 p 옆 조각에서 같은 간격으로 이어지는 노트 (빌드업·마무리)."""
+        q = p + step
+        if not 0 <= q < len(pieces) or role[q]:
             return [], 0
-        ref = abs(times[start] - times[k])
+        i, j = pieces[p]
+        qi, qj = pieces[q]
+        edge = i if step < 0 else j
+        k = qj if step < 0 else qi
+        ref = abs(times[edge] - times[k])
         if ref > near:
             return [], 0
         got = []
-        while 0 <= k < n and len(got) < cap and k not in core and k not in taken and k not in keep \
-                and _same(abs(times[k - step] - times[k]), ref):
+        while qi <= k <= qj and len(got) < cap and not taken[k] and \
+                _same(abs(times[k - step] - times[k]), ref):
             got.append(k)
             k += step
         return sorted(got), ref
 
-    for i, j in pieces:
+    # ③ 빌드업·마무리 (연타가 켜진 구간만 ㅡ, 꺼 둔 구간은 표시만)
+    for p, (i, j) in enumerate(pieces):
+        if role[p] != "stream":
+            continue
         key = times[i]
-        before, gb = side(i, -1, BUILD_N)
-        after, ga = side(j, +1, WIND_N)
-        taken.update(before + after)
+        before, gb = side(p, -1, BUILD_N)
+        after, ga = side(p, +1, WIND_N)
         if not opt.streams or key in opt.stream_off:
             for k in before + list(range(i, j + 1)) + after:
                 off[k] = key
+            role[p] = "off"
+            clusters.append((i, j))     # 꺼 둔 연타 = 모인 노트처럼 나눠 넣기
             continue
         for k in range(i, j + 1):
             tag[k], sid[k] = TAG_STREAM, key
@@ -389,12 +457,14 @@ def mark_streams(times: list[int], bpm: float, opt: Options,
                                        (after, ga, opt.wind, TAG_WIND, "마무리")):
             if not part or not on:
                 continue
+            for k in part:
+                taken[k] = True
             if opt.slow_build_shapes and gap > opt.stream_ms:
-                shapes.append((part[0], part[-1], name))
+                bw.append((part[0], part[-1], name))
                 continue
             for k in part:
                 tag[k], sid[k] = t, key
-    return tag, sid, off, shapes
+    return tag, sid, off, pid, bw, sorted(clusters)
 
 
 # --------------------------------------------------------------------- 0-2. 모인 노트
@@ -710,7 +780,8 @@ def hline_cand(cands: list[Cand]) -> Cand:
 
 def _seg_rng(opt: Options, t: int) -> random.Random:
     """구간마다 따로 정해지는 난수 (한 구간을 바꿔도 다른 구간 묶음은 그대로)."""
-    return random.Random(opt.seed * 1000003 + t)
+    base = opt.seed if opt.group_seed is None else opt.group_seed
+    return random.Random(base * 1000003 + t)
 
 
 def is_long_shape(s: Shape) -> bool:
@@ -743,13 +814,18 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     parts, released = split_sliders(longs, solo, fixed_t, lim if opt.relong else None)
     rel_set = set(released)
     for s, rest, why in parts:
-        n = len(rest)
-        if n >= 2:
-            label = f"슬라이더 → 롱노트×{n}" + (f" ({why})" if why else "")
-            events.append(Group(rest, fixed_shape=s, long=True, why0=label,
-                                pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
-        elif n == 1:
-            events.append(Group(rest, pool=dict(LINE1_POOL), why0=f"슬라이더 {why} → 남은 1칸은 선 한 노트"))
+        # 남은 롱노트도 간격이 다르면 나눈다 (경계 점은 간격이 좁은 쪽)
+        cuts = gap_pieces(rest) if rest else []
+        for a, b in cuts:
+            ts = rest[a:b + 1]
+            n = len(ts)
+            how = ", ".join(x for x in (why, "간격 달라 나눔" if len(cuts) > 1 else "") if x)
+            if n >= 2:
+                label = f"슬라이더 → 롱노트×{n}" + (f" ({how})" if how else "")
+                events.append(Group(ts, fixed_shape=s, long=True, why0=label,
+                                    pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
+            else:
+                events.append(Group(ts, pool=dict(LINE1_POOL), why0=f"슬라이더 ({how}) → 1칸은 선 한 노트"))
     solo = sorted(set(solo) | rel_set)
     events.sort(key=lambda g: g.start)
     out: list[Group] = []
@@ -767,21 +843,16 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     def flush():
         if not run:
             return
-        tags, sids, offs, bw = mark_streams(run, bpm, opt, lim)
+        tags, sids, offs, pids, bw, clusters = analyze_run(run, bpm, opt, lim)
         off_of.update({t: o for t, o in zip(run, offs) if o is not None})
         bw_at = {i: (j, name) for i, j, name in bw}
-        taken = [bool(t) for t in tags]
-        for i, j, _ in bw:
-            for k in range(i, j + 1):
-                taken[k] = True
-        clusters = find_clusters(run, taken, opt, _beat(bpm), lim) if opt.clusters else []
         cl_at = {i: j for i, j in clusters}
         free: list[int] = []
         free_was = None
         i = 0
         while i < len(run):
-            if tags[i] or i in cl_at or i in bw_at:
-                free_part(free, free_was)
+            if tags[i] or i in cl_at or i in bw_at or (free and pids[i] != pids[i - 1]):
+                free_part(free, free_was)       # 도형은 같은 간격 조각을 넘지 않는다
                 free, free_was = [], None
             if i in bw_at:
                 j, name = bw_at[i]
@@ -830,6 +901,13 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     flush()
     out.extend(events[fi:])
     out.sort(key=lambda g: g.start)
+    # 슬라이더가 몰린 곳은 롱노트 일부를 같은 노트 수 도형으로 (묶을 때 정하고, 전체 다시 뽑기 때 다시 정함)
+    for gi, g in enumerate(out):
+        p = slider_shape_share(out, gi, opt)
+        if p > 0 and random.Random(opt.seed * 7919 + g.start).random() < p:
+            g.long = False
+            g.pool = {k: w for k, w in cluster_pool(len(g.times), opt.tri_only).items() if not k.startswith("long:")}
+            g.why0 = f"슬라이더 많음 → 도형 ({len(g.times)}칸)"
     return out
 
 
@@ -994,7 +1072,7 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         if g.locked and g.cand:
             options = [g.cand]
         elif g.pool:
-            po = pool_options(long_pool(groups, gi, opt) if g.long else g.pool, len(g.times))
+            po = pool_options(g.pool, len(g.times))
             options = [c for c, _ in po]
             priors = {c.key: w for c, w in po}
             if not options:
@@ -1084,10 +1162,7 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
             continue
         elif gi in counterpart and best.picks[counterpart[gi]] is c:
             why = "반복 구간 → 같은 도형" + (f" · {why}" if why else "")
-        why0 = g.why0
-        if g.long and c.kind != "long":
-            why0 = f"슬라이더 많음 → 도형 ({len(g.times)}칸)"
-        g.reason = " · ".join(x for x in (why0, why) if x)
+        g.reason = " · ".join(x for x in (g.why0, why) if x)
     mark_warnings(groups, opt)
 
 
@@ -1214,6 +1289,20 @@ def all_streams_long(chart: EnsoChart, groups: list[Group], cands: list[Cand], b
     else:
         opt.stream_long -= sids
     return _regroup(chart, groups, sids, cands, bpm, beat0, opt)
+
+
+def regroup_all(chart: EnsoChart, groups: list[Group], cands: list[Cand], bpm: float, beat0: int,
+                opt: Options) -> list[Group]:
+    """전체 다시 뽑기: 슬라이더→도형도 다시 정하고 도형도 다시 고른다. 고정한 줄은 그대로."""
+    sizes = {c.notes for c in cands if c.enabled}
+    new = make_groups(chart, sizes, bpm, beat0, opt, None, hline_cand(cands))
+    old = {tuple(x.times): x for x in groups if x.locked and x.cand}
+    for ng in new:
+        og = old.get(tuple(ng.times))
+        if og is not None and not ng.fixed:
+            ng.cand, ng.locked, ng.reason = og.cand, True, og.reason
+    choose(new, cands, bpm, opt, random.Random(opt.seed))
+    return new
 
 
 def _regroup(chart: EnsoChart, groups: list[Group], sids: set, cands: list[Cand], bpm: float, beat0: int,

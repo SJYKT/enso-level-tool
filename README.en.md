@@ -75,6 +75,9 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - **Streams keep one gap** (v0.6.6): a stream section is cut wherever the gap changes by more than 15%. 7+ notes at one gap are their own ㅡ section; 6 or fewer become a grouped-note shape.
   Build-up and wind-down only take notes at the same gap as the one into (out of) the stream, and when slower than the stream the **(느리면 도형)** box (on by default) turns them into one shape with the same note count.
   Stream to long note also covers only the same-gap stream part.
+- **Same gap only** (v0.6.7): all notes are first cut into pieces wherever the gap changes by more than 25%. A note between two gaps joins the narrower side
+  (218 218 109 109 → L + triangle). No shape crosses a piece, so every shape has one gap inside. Each piece is decided in this order: ① grouped notes ② ㅡ stream ③ build-up/wind-down ④ the rest.
+  Slider long notes are also split where the gap changes (a single point left becomes a 1-note line). **전체 다시 뽑기** (reroll all) also re-picks which sliders become shapes.
 - **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
 - **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape

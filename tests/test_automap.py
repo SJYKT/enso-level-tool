@@ -341,7 +341,7 @@ def test_slider_shape_share_only_where_crowded():
     shaped = 0
     for seed in range(8):
         gs = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=seed, relong=True, slider_shape=1.0))
-        lg = [g for g in gs if g.long]
+        lg = [g for g in gs if g.long or "슬라이더 많음" in g.why0]
         assert len(lg) == 11
         conv = [g for g in lg if g.cand.kind != "long"]
         shaped += len(conv)
@@ -427,3 +427,41 @@ def test_stream_split_where_gap_changes():
     assert max(gaps) <= min(gaps) * A.SAME_GAP
     new = A.apply(ch, lg)
     assert sorted(new.all_times) == times and new.solo_count == 0
+
+
+def test_gap_pieces_boundary_joins_narrow_side():
+    # 218 218 109 109 → 경계 노트는 좁은 쪽: ㄴ(2) + 세모(3)
+    assert A.gap_pieces([0, 218, 436, 545, 654]) == [(0, 1), (2, 4)]
+    assert A.gap_pieces([0, 218, 327, 545]) == [(0, 0), (1, 2), (3, 3)]
+    times = [0, 1000, 1218, 1436, 1545, 1654, 3000, 4000]
+    groups = A.auto_map(_chart(times), A.candidates(), 138, 0, A.Options(seed=1))
+    gs = {tuple(g.times) for g in groups}
+    assert (1436, 1545, 1654) in gs and (1000, 1218) in gs
+    for g in groups:
+        gp = [b - a for a, b in zip(g.times, g.times[1:])]
+        assert not gp or max(gp) <= min(gp) * A.SAME_GAP
+
+
+def test_long_note_split_by_gap():
+    # 슬라이더 [6000, 6500, 7000, 7250]: 간격 500 500 250 → 롱노트 ×2 두 개 (7000 은 좁은 쪽)
+    c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,250\n256,192,9000,1,0,0:0:0:0:\n")
+    assert [s.times for s in c.shapes if s.spam] == [[6000, 6500, 7000, 7250]]
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, slider_shape=0))
+    longs = sorted(g.times for g in groups if g.long)
+    assert longs == [[6000, 6500], [7000, 7250]]
+    new = A.apply(c, groups)
+    assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
+    assert sorted(s.spam for s in new.shapes if s.spam) == [2, 2]
+
+
+def test_regroup_all_keeps_locked():
+    times = [0, 500, 1000, 1500, 2000, 2250, 2500, 3500, 4000, 4500, 5000]
+    ch = _chart(times)
+    cands = A.candidates()
+    opt = A.Options(seed=1, group_seed=1)
+    groups = A.auto_map(ch, cands, 120, 0, opt)
+    groups[0].locked = True
+    key = (tuple(groups[0].times), groups[0].cand.key)
+    new = A.regroup_all(ch, groups, cands, 120, 0, A.Options(seed=2, group_seed=1))
+    assert [tuple(g.times) for g in new] == [tuple(g.times) for g in groups]
+    assert (tuple(new[0].times), new[0].cand.key) == key and new[0].locked

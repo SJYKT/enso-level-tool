@@ -24,6 +24,7 @@ class AutoTab(ttk.Frame):
         self.before_output = before_output
         self.stream_off: set = set()
         self.stream_long: set = set()
+        self.group_seed = None
         self.level: Level | None = None
         self.groups: list[A.Group] = []
         self.cands: list[A.Cand] = []
@@ -182,7 +183,7 @@ class AutoTab(ttk.Frame):
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
                          cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
                          stream_long=self.stream_long, tri_only=bool(self.tri_only.get()),
-                         slow_build_shapes=bool(self.slow_bw.get()))
+                         slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed)
 
     def toggle_section(self):
         s = self.sel()
@@ -459,6 +460,7 @@ class AutoTab(ttk.Frame):
             messagebox.showerror("자동 배치", "쓸 도형이 하나도 없어요.", parent=self)
             return
         bpm, beat0 = self.bpm_beat0(name)
+        self.group_seed = self.seed
         self.groups = A.auto_map(chart, self.cands, bpm, beat0, self.opt())
         self.fill()
         self.refresh_diffs()
@@ -525,7 +527,8 @@ class AutoTab(ttk.Frame):
             return
         self.seed += 1
         self.rebuild_cands()
-        A.reroll(self.groups, self.cands, self.bpm_beat0(self.cur_name)[0], self.opt())
+        bpm, beat0 = self.bpm_beat0(self.cur_name)
+        self.groups = A.regroup_all(self.orig[self.cur_name], self.groups, self.cands, bpm, beat0, self.opt())
         self.fill(self.tree.selection())
         self.preview()
 

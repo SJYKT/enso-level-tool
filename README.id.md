@@ -75,6 +75,9 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 - **Stream hanya satu jarak** (v0.6.6): bagian stream dipotong di tempat jaraknya berubah lebih dari 15%. 7+ not dengan jarak sama menjadi bagian ㅡ sendiri; 6 atau kurang menjadi bentuk not berkelompok.
   Build-up dan penutup hanya mengambil not dengan jarak yang sama dengan jarak masuk (keluar) stream, dan kalau lebih lambat dari stream, kotak **(느리면 도형)** (aktif secara bawaan) menjadikannya satu bentuk dengan jumlah not yang sama.
   Stream jadi long note juga hanya bagian stream dengan jarak yang sama.
+- **Hanya jarak yang sama** (v0.6.7): semua not dipotong dulu di tempat jaraknya berubah lebih dari 25%. Not di antara dua jarak ikut sisi yang lebih rapat
+  (218 218 109 109 → L + segitiga). Tidak ada bentuk yang melewati potongan, jadi jarak di dalam satu bentuk selalu sama. Tiap potongan ditentukan dengan urutan: ① not berkelompok ② stream ㅡ ③ build-up/penutup ④ sisanya.
+  Long note slider juga dipotong di tempat jaraknya berubah (sisa 1 titik menjadi garis 1 not). **전체 다시 뽑기** (acak ulang semua) juga memilih ulang slider mana yang menjadi bentuk.
 - **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
 - **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk
