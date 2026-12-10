@@ -71,13 +71,19 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
   sebagian long note menjadi bentuk dengan jumlah not yang sama (3 titik △ ▽ Z, 4 titik □ M …). Slider yang beruntun lebih sering diubah; 7+ titik tetap long note.
 - **Stream jadi long note**: pilih baris stream lalu tekan **이 연타 구간 롱노트로 / ㅡ로** untuk menjadikan build-up, stream, dan penutup satu long note (garis bolak-balik, `spam = jumlah not`).
   **모든 연타 롱노트로 / ㅡ로** mengubah semua bagian sekaligus. Bagian lain tetap, dan acak ulang tetap mempertahankan long note.
-- **모인 3개는 △ ▽ Z S만** (aktif secara bawaan): 3 not berkelompok tidak memakai U, ∩, atau bentukmu sendiri. S adalah Z yang dicerminkan kiri-kanan dan juga ditambahkan ke bentukmu di tab 5.
+- **모인 3개는 △ ▽ Z S만** (aktif secara bawaan): 3 not berkelompok tidak memakai U, ∩, atau bentukmu sendiri. S adalah Z yang dicerminkan kiri-kanan dan juga ditambahkan ke bentukmu di tab 5. Jika aktif, bentuk 3 not di bagian cepat (setengah ketukan atau lebih cepat) juga tidak memakai U atau ∩ (v0.6.8).
 - **Stream hanya satu jarak** (v0.6.6): bagian stream dipotong di tempat jaraknya berubah lebih dari 15%. 7+ not dengan jarak sama menjadi bagian ㅡ sendiri; 6 atau kurang menjadi bentuk not berkelompok.
   Build-up dan penutup hanya mengambil not dengan jarak yang sama dengan jarak masuk (keluar) stream, dan kalau lebih lambat dari stream, kotak **(느리면 도형)** (aktif secara bawaan) menjadikannya satu bentuk dengan jumlah not yang sama.
   Stream jadi long note juga hanya bagian stream dengan jarak yang sama.
 - **Hanya jarak yang sama** (v0.6.7): semua not dipotong dulu di tempat jaraknya berubah lebih dari 25%. Not di antara dua jarak ikut sisi yang lebih rapat
   (218 218 109 109 → L + segitiga). Tidak ada bentuk yang melewati potongan, jadi jarak di dalam satu bentuk selalu sama. Tiap potongan ditentukan dengan urutan: ① not berkelompok ② stream ㅡ ③ build-up/penutup ④ sisanya.
   Long note slider juga dipotong di tempat jaraknya berubah (sisa 1 titik menjadi garis 1 not). **전체 다시 뽑기** (acak ulang semua) juga memilih ulang slider mana yang menjadi bentuk.
+- **Slider ikut potongan jarak yang sama** (v0.6.8): potongan dibuat dengan titik slider ikut dihitung, jadi slider yang lebih lebar dari not di sekitarnya (mis. slider 1 ketukan di ritme 1/2 ketukan) tidak dijadikan long note.
+  Titiknya dikelompokkan dengan tetangga berjarak sama, dan potongan not berkelompok yang dilewati slider menjadi satu bentuk.
+- **Aturan jarak per tingkat kesulitan** (v0.6.8, selalu aktif): jarak yang paling sering muncul di tiap tingkat (isi stream tidak dihitung, toleransi 12%) menjadi jarak utama.
+  Jarak yang lebih dari 25% **lebih cepat** tidak pernah dipotong menjadi not tunggal ㅡ/ㅣ: not-not itu selalu masuk satu bentuk (2–6) atau long note (7+).
+  Jarak yang lebih dari 25% **lebih lambat** selalu dipotong: tidak ada bentuk atau long note yang melewatinya (slider lambat menjadi not tunggal).
+- **Stream menjadi long note secara bawaan** (v0.6.8): stream cepat 7+ not menjadi satu long note ㅡ/ㅣ/diagonal. **이 연타 구간 롱노트로 / ㅡ로** mengembalikan satu bagian ke not tunggal ㅡ.
 - **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
 - **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk

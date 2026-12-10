@@ -228,7 +228,10 @@ class Options:
     relong: bool = False        # 롱노트(선 spam) 모양도 다시 고르기 (한 번에 만들기 탭)
     cluster_first: bool = True  # 모인 노트를 슬라이더보다 먼저 (난이도별 모인 간격, 슬라이더 앞뒤 끊기)
     slider_shape: float = 0.3   # 슬라이더가 몰린 곳에서 롱노트 대신 같은 노트 수 도형으로 바꾸는 정도 (0~1)
-    stream_long: set = field(default_factory=set)  # 롱노트로 바꾼 연타 구간 (시작 시간, 빌드업·마무리 포함)
+    stream_long: set = field(default_factory=set)  # 롱노트로 바꾼 연타 구간 (시작 시간)
+    stream_short: set = field(default_factory=set)  # ㅡ 연타로 둔 구간 (기본이 롱노트일 때)
+    streams_long: bool = True   # 연타는 기본으로 롱노트 (ㅡ ㅣ 대각선 선 왕복)
+    gap_rules: bool = True      # 난이도 기본 간격 기준: 빠른 간격은 절대 안 나누고, 느린 간격은 항상 나눈다
     tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
     group_seed: int | None = None  # 묶음 나누기 난수 (None = seed). 전체 다시 뽑기는 seed 만 바꿔 묶음은 유지
     slow_build_shapes: bool = True  # 연타보다 느린 빌드업·마무리는 ㅡ 대신 같은 노트 수 도형
@@ -276,6 +279,7 @@ class Group:
     long: bool = False           # 슬라이더 롱노트
     why0: str = ""               # 묶을 때 정해진 이유 (모인 노트 등)
     long_sid: int | None = None  # 롱노트로 바꾼 연타 구간 번호
+    no_u: bool = False           # 빠른 구간 3노트: U·∩ 안 씀 (△ ▽ Z S 등만)
 
     @property
     def start(self) -> int:
@@ -340,10 +344,42 @@ def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
     return out
 
 
-def gap_pieces(times: list[int]) -> list[tuple[int, int]]:
+def gap_pieces(times: list[int], fast: float | None = None) -> list[tuple[int, int]]:
     """모든 노트를 같은 간격끼리 조각낸다 [(i, j)] (j 포함).
     간격이 SAME_GAP 배 넘게 바뀌면 끊고, 두 간격 사이의 경계 노트는 간격이 좁은 쪽에 붙는다
-    (예: 218 218 109 109 → [0, 1] + [2, 3, 4] = ㄴ + 세모)."""
+    (예: 218 218 109 109 → [0, 1] + [2, 3, 4] = ㄴ + 세모).
+    fast: 난이도의 빠른 간격 기준. 혼자 남은 노트가 이웃 조각과 빠른 간격이면 그 조각에 붙인다
+    (빠른 간격은 ㅡ/ㅣ 한 노트로 나누지 않는다)."""
+    out = _gap_pieces(times)
+    if fast:
+        out = _join_fast_singles(times, out, fast)
+    return out
+
+
+def _join_fast_singles(times, pieces, fast):
+    pieces = [list(p) for p in pieces]
+    k = 0
+    while k < len(pieces):
+        i, j = pieces[k]
+        if i != j or len(pieces) == 1:
+            k += 1
+            continue
+        left = times[i] - times[i - 1] if k > 0 else None
+        right = times[i + 1] - times[i] if k + 1 < len(pieces) else None
+        opts = [(g, d) for g, d in ((left, -1), (right, +1)) if g is not None and g < fast]
+        if not opts:
+            k += 1
+            continue
+        _, d = min(opts)
+        q = k + d
+        pieces[q] = [min(pieces[q][0], i), max(pieces[q][1], j)]
+        del pieces[k]
+        if d < 0:
+            continue
+    return [tuple(p) for p in pieces]
+
+
+def _gap_pieces(times: list[int]) -> list[tuple[int, int]]:
     n = len(times)
     if n <= 1:
         return [(0, n - 1)] if n else []
@@ -377,7 +413,36 @@ def _piece_gap(times, i, j) -> float:
     return float(g[len(g) // 2]) if g else float("inf")
 
 
-def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = None):
+def is_long_section(opt: Options, sid) -> bool:
+    return sid in opt.stream_long or (opt.streams_long and sid not in opt.stream_short)
+
+
+@dataclass
+class GapLevels:
+    main: float     # 난이도에서 가장 많이 나오는 간격 (연타 안 간격 제외)
+    fast: float     # 이보다 빠르면 '빠른 간격' (절대 안 나눈다)
+    slow: float     # 이보다 느리면 '느린 간격' (항상 나눈다)
+
+
+def gap_levels(times: list[int], opt: Options) -> GapLevels | None:
+    """난이도 기준 간격. 오차 12% 안은 같은 간격, 연타 구간 안 간격은 뺀다."""
+    ts = sorted(set(times))
+    inside = {k for a, b in stream_pieces(ts, opt) for k in range(a, b)}
+    gaps = sorted(ts[k + 1] - ts[k] for k in range(len(ts) - 1) if k not in inside and 0 < ts[k + 1] - ts[k] < 4000)
+    if len(gaps) < 8:
+        return None
+    import bisect
+    best, best_n = None, 0
+    for g in sorted(set(round(x / 5) * 5 for x in gaps)):
+        lo, hi = bisect.bisect_left(gaps, g / 1.12), bisect.bisect_right(gaps, g * 1.12)
+        if hi - lo > best_n:
+            best, best_n = gaps[lo:hi], hi - lo
+    main = float(best[len(best) // 2])
+    return GapLevels(main, main / SAME_GAP, main * SAME_GAP)
+
+
+def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = None,
+                lv: GapLevels | None = None):
     """연속된 solo 노트를 같은 간격 조각으로 나누고 조각마다 역할을 정한다.
     중요한 순서: ① ㅡ 연타(같은 간격 빠른 7개 이상) ② 모인 노트(양옆보다 좁은 2~6개) ③ 빌드업·마무리 ④ 나머지.
     돌려주는 것: 노트별 (태그, 연타 번호, 꺼 둔 연타 번호, 조각 번호), 도형으로 묶을 빌드업·마무리 [(i, j, 이름)],
@@ -393,28 +458,23 @@ def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = 
         return tag, sid, off, pid, bw, clusters
     beat = _beat(bpm)
     near = beat * 1.1
-    pieces = gap_pieces(times)
+    pieces = gap_pieces(times, lv.fast if lv else None)
     for p, (i, j) in enumerate(pieces):
         for k in range(i, j + 1):
             pid[k] = p
     role = [""] * len(pieces)
     # ① 연타
     for p, (i, j) in enumerate(pieces):
-        if j - i + 1 >= STREAM_MIN and _piece_gap(times, i, j) <= opt.stream_ms:
-            role[p] = "stream"
+        g = _piece_gap(times, i, j)
+        if j - i + 1 >= STREAM_MIN and (g <= opt.stream_ms or (lv and g < lv.fast)):
+            role[p] = "stream"      # 빠른 간격 7개 이상: 롱노트(기본) 또는 ㅡ 연타
     # ② 모인 노트
     if opt.clusters:
         for p, (i, j) in enumerate(pieces):
             size = j - i + 1
             if role[p] or not 2 <= size <= MAX_NOTES:
                 continue
-            g = _piece_gap(times, i, j)
-            before = times[i] - times[i - 1] if i > 0 else 10 ** 9
-            after = times[j + 1] - times[j] if j + 1 < n else 10 ** 9
-            if g > beat * 1.05:
-                continue
-            if g <= opt.stream_ms or (lim and g <= lim) or \
-                    (before >= g * CLUSTER_RATIO and after >= g * CLUSTER_RATIO):
+            if is_cluster_piece(times, i, j, bpm, opt, lim, lv):
                 role[p] = "cluster"
                 clusters.append((i, j))
     taken = [role[pid[k]] != "" for k in range(n)]
@@ -460,7 +520,8 @@ def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = 
             for k in part:
                 taken[k] = True
             if opt.slow_build_shapes and gap > opt.stream_ms:
-                bw.append((part[0], part[-1], name))
+                if not (lv and gap > lv.slow):      # 느린 간격이면 묶지 않고 한 노트씩
+                    bw.append((part[0], part[-1], name))
                 continue
             for k in part:
                 tag[k], sid[k] = t, key
@@ -551,7 +612,61 @@ def cluster_gap(times: list[int], opt: Options, bpm: float, owner: dict | None =
     return float(best)
 
 
+NO_U_FAMILIES = ("U", "UInv")
+
+
+def is_speed(times: list[int], bpm: float, lv: "GapLevels | None" = None) -> bool:
+    """스피드 구간인가: 안쪽 간격이 반 박 이하, 또는 난이도 기준으로 빠른 간격."""
+    if len(times) < 2:
+        return False
+    g = max(b - a for a, b in zip(times, times[1:]))
+    return g <= _beat(bpm) / 2 * 1.12 or bool(lv and g < lv.fast)
+
+
 LINE1_POOL = {"b:HLine": 1.0, "b:VLine": 1.0, "b:Diag": 0.5, "b:DiagInv": 0.5}
+
+
+def is_cluster_piece(times: list[int], i: int, j: int, bpm: float, opt: Options, lim: float | None,
+                     lv: GapLevels | None = None) -> bool:
+    """같은 간격 조각 times[i..j] 가 '모인 노트'인가: 2~6개이고
+    - 난이도 기준으로 빠른 간격이면 무조건 (빠른 간격은 나누지 않는다)
+    - 느린 간격이면 아님 (느린 간격은 항상 나눈다)
+    - 그 밖에는 한 박 이하 간격이면서 연타 기준 이하, 모인 간격 이하, 또는 양옆 간격이 1.6배 이상 넓을 때."""
+    size = j - i + 1
+    if not 2 <= size <= MAX_NOTES:
+        return False
+    g = _piece_gap(times, i, j)
+    if lv and g < lv.fast:
+        return True
+    if lv and g > lv.slow:
+        return False
+    if g > _beat(bpm) * 1.05:
+        return False
+    before = times[i] - times[i - 1] if i > 0 else 10 ** 9
+    after = times[j + 1] - times[j] if j + 1 < len(times) else 10 ** 9
+    return g <= opt.stream_ms or bool(lim and g <= lim) or \
+        (before >= g * CLUSTER_RATIO and after >= g * CLUSTER_RATIO)
+
+
+def cluster_release(longs: list[Shape], solo: list[int], fixed: list[int], bpm: float, opt: Options,
+                    lim: float | None, lv: GapLevels | None = None) -> set:
+    """슬라이더 점까지 모든 노트를 같은 간격 조각으로 나눠, 모인 노트 조각에 걸친 슬라이더 점을 풀어 준다.
+    (모인 노트가 슬라이더보다 먼저. 슬라이더 하나 안에서만 모인 조각은 그대로 둔다.)"""
+    owner = {t: k for k, sh in enumerate(longs) for t in sh.times}
+    fixed_set = set(fixed)
+    ts = sorted(set(solo) | set(owner) | fixed_set)
+    out: set = set()
+    for i, j in gap_pieces(ts, lv.fast if lv else None):
+        part = ts[i:j + 1]
+        if not any(t in owner for t in part) or any(t in fixed_set for t in part):
+            continue
+        if len({owner.get(t) for t in part}) == 1:      # 한 슬라이더 안에서만
+            continue
+        g = _piece_gap(ts, i, j)
+        fast_run = len(part) >= STREAM_MIN and (g <= opt.stream_ms or (lv and g < lv.fast))
+        if fast_run or is_cluster_piece(ts, i, j, bpm, opt, lim, lv):
+            out.update(t for t in part if t in owner)
+    return out
 
 
 def split_sliders(longs: list[Shape], free: list[int], fixed: list[int], lim: float | None):
@@ -811,21 +926,47 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
         owner = {t: k for k, s in enumerate(longs) for t in s.times}
         gap = cluster_gap(solo + fixed_t + list(owner), opt, bpm, owner)
         lim = gap * GAP_TOL if gap else None
+    lv = gap_levels(solo + fixed_t + [t for sh in longs for t in sh.times], opt) if opt.gap_rules else None
     parts, released = split_sliders(longs, solo, fixed_t, lim if opt.relong else None)
+    if opt.clusters and opt.cluster_first and longs:
+        extra = cluster_release(longs, solo, fixed_t, bpm, opt, lim, lv)
+        if extra:
+            parts2 = []
+            for s, rest, why in parts:
+                keep = [t for t in rest if t not in extra]
+                if len(keep) < len(rest):
+                    why = ", ".join(x for x in (why, "모인 노트에 양보") if x)
+                parts2.append((s, keep, why))
+            parts = parts2
+            released = sorted(set(released) | extra)
+    # 슬라이더 점까지 모든 노트를 같은 간격 조각으로: 롱노트는 한 조각 안에서만 (넓은 간격을 롱노트로 묶지 않는다)
+    full = sorted(set(solo) | set(fixed_t) | {t for sh in longs for t in sh.times})
+    pid = {}
+    for k, (a, b) in enumerate(gap_pieces(full, lv.fast if lv else None)):
+        for t in full[a:b + 1]:
+            pid[t] = k
     rel_set = set(released)
     for s, rest, why in parts:
-        # 남은 롱노트도 간격이 다르면 나눈다 (경계 점은 간격이 좁은 쪽)
-        cuts = gap_pieces(rest) if rest else []
-        for a, b in cuts:
-            ts = rest[a:b + 1]
+        cuts, a = [], 0
+        for k in range(1, len(rest) + 1):
+            if k == len(rest) or pid.get(rest[k]) != pid.get(rest[a]):
+                cuts.append(rest[a:k])
+                a = k
+        for ts in cuts:
             n = len(ts)
             how = ", ".join(x for x in (why, "간격 달라 나눔" if len(cuts) > 1 else "") if x)
+            if n >= 2 and lv and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow:
+                rel_set.update(ts)      # 느린 간격 슬라이더는 롱노트로 묶지 않는다 (한 노트씩)
+                continue
             if n >= 2:
                 label = f"슬라이더 → 롱노트×{n}" + (f" ({how})" if how else "")
                 events.append(Group(ts, fixed_shape=s, long=True, why0=label,
                                     pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
+            elif why and len(cuts) == 1:
+                # 모인 노트에 앞뒤를 내주고 1칸만 남은 슬라이더 = 선 한 노트 (사용자 규칙)
+                events.append(Group(ts, pool=dict(LINE1_POOL), why0=f"슬라이더 ({why}) → 1칸은 선 한 노트"))
             else:
-                events.append(Group(ts, pool=dict(LINE1_POOL), why0=f"슬라이더 ({how}) → 1칸은 선 한 노트"))
+                rel_set.update(ts)      # 간격이 달라 혼자 남은 점은 같은 간격 이웃과 같이 묶는다
     solo = sorted(set(solo) | rel_set)
     events.sort(key=lambda g: g.start)
     out: list[Group] = []
@@ -835,15 +976,19 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     off_of: dict = {}
 
     def free_part(ts, _was=None):
-        for g in segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0])) if ts else []:
+        slow = lv and len(ts) > 1 and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow
+        parts = [[t] for t in ts] if slow else (segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0]))
+                                                if ts else [])
+        for g in parts:
             g2 = Group(g)
             g2.was_sid = next((off_of[t] for t in g if off_of.get(t) is not None), None)
+            g2.no_u = opt.tri_only and len(g) == 3 and is_speed(g, bpm, lv)
             out.append(g2)
 
     def flush():
         if not run:
             return
-        tags, sids, offs, pids, bw, clusters = analyze_run(run, bpm, opt, lim)
+        tags, sids, offs, pids, bw, clusters = analyze_run(run, bpm, opt, lim, lv)
         off_of.update({t: o for t, o in zip(run, offs) if o is not None})
         bw_at = {i: (j, name) for i, j, name in bw}
         cl_at = {i: j for i, j in clusters}
@@ -863,13 +1008,13 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                     out.append(g)
                 i = j + 1
                 continue
-            if tags[i] == TAG_STREAM and sids[i] in opt.stream_long:
+            if tags[i] == TAG_STREAM and is_long_section(opt, sids[i]):
                 j = i
                 while j + 1 < len(run) and tags[j + 1] == TAG_STREAM and sids[j + 1] == sids[i]:
                     j += 1
                 ts = run[i:j + 1]
                 n = len(ts)
-                out.append(Group(ts, long=True, long_sid=sids[i], why0=f"ㅡ 연타 → 롱노트×{n}",
+                out.append(Group(ts, long=True, long_sid=sids[i], why0=f"빠른 연타 {n}개 → 롱노트",
                                  pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
                 i = j + 1
                 continue
@@ -1079,6 +1224,8 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
                 options = by_n.get(len(g.times), [])
         else:
             options = by_n.get(len(g.times), [])
+            if g.no_u:      # 빠른 구간 3노트는 U·∩ 대신 △ ▽ Z S 등
+                options = [c for c in options if c.family not in NO_U_FAMILIES] or options
         if not options:
             for s in states:
                 s.picks = s.picks + [None]
@@ -1260,6 +1407,7 @@ def toggle_stream(chart: EnsoChart, groups: list[Group], gi: int, cands: list[Ca
     if g.stream or g.long_sid is not None:
         opt.stream_off.add(sid)
         opt.stream_long.discard(sid)
+        opt.stream_short.discard(sid)
     else:
         opt.stream_off.discard(sid)
     return _regroup(chart, groups, {sid}, cands, bpm, beat0, opt)
@@ -1272,9 +1420,11 @@ def toggle_stream_long(chart: EnsoChart, groups: list[Group], gi: int, cands: li
     sid = g.long_sid if g.long_sid is not None else (g.sid if g.stream else None)
     if sid is None:
         return groups
-    if sid in opt.stream_long:
+    if is_long_section(opt, sid):
         opt.stream_long.discard(sid)
+        opt.stream_short.add(sid)
     else:
+        opt.stream_short.discard(sid)
         opt.stream_long.add(sid)
     return _regroup(chart, groups, {sid}, cands, bpm, beat0, opt)
 
@@ -1286,8 +1436,10 @@ def all_streams_long(chart: EnsoChart, groups: list[Group], cands: list[Cand], b
            {g.long_sid for g in groups if g.long_sid is not None}
     if on:
         opt.stream_long |= sids
+        opt.stream_short -= sids
     else:
         opt.stream_long -= sids
+        opt.stream_short |= sids
     return _regroup(chart, groups, sids, cands, bpm, beat0, opt)
 
 

@@ -71,13 +71,19 @@ and the audio (for video editing). All three use the exact same audio file, so t
   some long notes become a shape with the same note count (3 points △ ▽ Z, 4 points □ M …). Long runs of sliders change more often; 7+ points stay long notes.
 - **Stream to long note**: pick a stream row and press **이 연타 구간 롱노트로 / ㅡ로** to turn build-up, stream and wind-down into one long note (line back and forth, `spam = note count`).
   **모든 연타 롱노트로 / ㅡ로** switches every section at once. Other sections keep their shapes, and rerolling keeps the long note.
-- **모인 3개는 △ ▽ Z S만** (on by default): 3 grouped notes never use U, ∩ or your own shapes. S is Z mirrored left to right and is also added to your shapes in tab 5.
+- **모인 3개는 △ ▽ Z S만** (on by default): 3 grouped notes never use U, ∩ or your own shapes. S is Z mirrored left to right and is also added to your shapes in tab 5. When on, 3-note shapes in fast parts (half a beat or faster) also never use U or ∩ (v0.6.8).
 - **Streams keep one gap** (v0.6.6): a stream section is cut wherever the gap changes by more than 15%. 7+ notes at one gap are their own ㅡ section; 6 or fewer become a grouped-note shape.
   Build-up and wind-down only take notes at the same gap as the one into (out of) the stream, and when slower than the stream the **(느리면 도형)** box (on by default) turns them into one shape with the same note count.
   Stream to long note also covers only the same-gap stream part.
 - **Same gap only** (v0.6.7): all notes are first cut into pieces wherever the gap changes by more than 25%. A note between two gaps joins the narrower side
   (218 218 109 109 → L + triangle). No shape crosses a piece, so every shape has one gap inside. Each piece is decided in this order: ① grouped notes ② ㅡ stream ③ build-up/wind-down ④ the rest.
   Slider long notes are also split where the gap changes (a single point left becomes a 1-note line). **전체 다시 뽑기** (reroll all) also re-picks which sliders become shapes.
+- **Sliders follow the same-gap pieces** (v0.6.8): pieces are cut with slider points included, so a slider wider than the notes around it (e.g. a 1-beat slider inside a 1/2-beat rhythm) is not made a long note.
+  Its points are grouped with their same-gap neighbours, and a grouped-note piece that a slider crosses becomes one shape.
+- **Gap rules per difficulty** (v0.6.8, always on): the most common gap in each difficulty (stream insides not counted, 12% tolerance) is its main gap.
+  A gap more than 25% **faster** is never cut into ㅡ/ㅣ singles: those notes always go into one shape (2–6) or a long note (7+).
+  A gap more than 25% **slower** is always cut: no shape or long note crosses it (slow sliders become single notes).
+- **Streams are long notes by default** (v0.6.8): a fast stream of 7+ becomes one ㅡ/ㅣ/diagonal long note. **이 연타 구간 롱노트로 / ㅡ로** switches one section back to ㅡ singles.
 - **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
 - **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape

@@ -24,6 +24,7 @@ class AutoTab(ttk.Frame):
         self.before_output = before_output
         self.stream_off: set = set()
         self.stream_long: set = set()
+        self.stream_short: set = set()
         self.group_seed = None
         self.level: Level | None = None
         self.groups: list[A.Group] = []
@@ -182,7 +183,8 @@ class AutoTab(ttk.Frame):
                          build=bool(self.build.get()), wind=bool(self.wind.get()),
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
                          cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
-                         stream_long=self.stream_long, tri_only=bool(self.tri_only.get()),
+                         stream_long=self.stream_long, stream_short=self.stream_short,
+                         tri_only=bool(self.tri_only.get()),
                          slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed)
 
     def toggle_section(self):
@@ -271,6 +273,7 @@ class AutoTab(ttk.Frame):
         self.saved = set()
         self.stream_off = set()
         self.stream_long = set()
+        self.stream_short = set()
         self.cur_name = self.names[0] if self.names else ""
         self.run_btn.configure(state="normal" if self.names else "disabled")
         self.groups = []
@@ -342,6 +345,7 @@ class AutoTab(ttk.Frame):
         self.saved = set()
         self.stream_off = set()
         self.stream_long = set()
+        self.stream_short = set()
         best = max(self.names, key=lambda n: lv.diffs[n].solo_count)
         self.cur_name = best
         self.run_btn.configure(state="normal")
@@ -406,6 +410,7 @@ class AutoTab(ttk.Frame):
         self.cur_name = new
         self.stream_off = set()
         self.stream_long = set()
+        self.stream_short = set()
         self.groups = []
         self.fill()
         self.cv.delete("all")

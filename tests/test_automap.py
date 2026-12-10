@@ -92,19 +92,19 @@ def test_fast_stream_becomes_hline_with_buildup_and_winddown():
         times.append(t)
         t += 250
     ch = _chart(times)
-    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2, slow_build_shapes=False))
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2, slow_build_shapes=False, streams_long=False))
     by_t = {g.times[0]: g for g in groups if len(g.times) == 1}
     stream = times[6:14]
     assert all(by_t[x].stream == A.TAG_STREAM and by_t[x].cand.family == "HLine" for x in stream)
     assert [by_t[x].stream for x in times[3:6]] == [A.TAG_BUILD] * 3
     assert [by_t[x].stream for x in times[14:16]] == [A.TAG_WIND] * 2
     # 다시 뽑아도 ㅡ 연타는 그대로
-    A.reroll(groups, A.candidates(), 120, A.Options(seed=9, slow_build_shapes=False))
+    A.reroll(groups, A.candidates(), 120, A.Options(seed=9, slow_build_shapes=False, streams_long=False))
     assert all(by_t[x].cand.family == "HLine" for x in times[3:16])
     new = A.apply(ch, groups)
     assert new.solo_count == 0 and sorted(new.all_times) == times
     # 기본: 연타보다 느린 빌드업(250ms 3개)·마무리(2개)는 같은 노트 수 도형 하나씩
-    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2))
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2, streams_long=False))
     gs = {tuple(g.times): g for g in groups}
     assert gs[tuple(times[3:6])].cand.notes == 3 and not gs[tuple(times[3:6])].stream
     assert gs[tuple(times[14:16])].cand.notes == 2 and "마무리" in gs[tuple(times[14:16])].reason
@@ -140,7 +140,7 @@ def test_stream_section_toggle_keeps_others():
     times += [6000 + 500 * k for k in range(8)]
     ch = _chart(times)
     cands = A.candidates()
-    opt = A.Options(seed=3)
+    opt = A.Options(seed=3, streams_long=False)
     groups = A.auto_map(ch, cands, 120, 0, opt)
     gi = next(i for i, g in enumerate(groups) if g.stream == A.TAG_STREAM)
     before = {tuple(g.times): g.cand.key for g in groups if not g.stream}
@@ -277,7 +277,7 @@ def test_cluster_gap_per_difficulty():
 def test_slider_end_cut_into_cluster():
     # 4칸 슬라이더 (6000~7500) 끝 + 125ms 뒤 노트 2개 → 슬라이더는 3칸 롱노트, 끝+2개 = 모인 3개
     c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,300\n256,192,7625,1,0,0:0:0:0:\n256,192,7750,1,0,0:0:0:0:\n")
-    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True))
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, gap_rules=False))
     longs = [g for g in groups if g.long]
     assert [g.times for g in longs] == [[6000, 6500, 7000]]
     tri = next(g for g in groups if 7500 in g.times)
@@ -321,7 +321,7 @@ def test_cluster_not_taken_by_buildup_or_winddown():
     times = base + pre + stream + post + [7000, 7500, 8000]
     ch = _chart(times)
     for seed in range(4):
-        groups = A.auto_map(ch, A.candidates(), 185, 0, A.Options(seed=seed))
+        groups = A.auto_map(ch, A.candidates(), 185, 0, A.Options(seed=seed, streams_long=False))
         gs = {tuple(g.times): g for g in groups}
         for tri in (pre, post):
             g = gs[tuple(tri)]
@@ -358,7 +358,7 @@ def test_slider_tick_end_and_next_head_make_three():
     c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,125\n100,100,6750,2,0,L|200:100,1,200\n")
     assert sorted(s.times for s in c.shapes if s.spam) == [[6000, 6500, 6625], [6750, 7250, 7750]]
     for seed in range(4):
-        groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=seed, relong=True, slider_shape=0))
+        groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=seed, relong=True, gap_rules=False, slider_shape=0))
         gs = {tuple(g.times): g for g in groups}
         tri = gs[(6500, 6625, 6750)]
         assert tri.cand.notes == 3 and tri.cand.kind != "long"
@@ -373,7 +373,7 @@ def test_stream_to_long_note_with_buildup():
     times += [6000 + 500 * k for k in range(8)]
     ch = _chart(times)
     cands = A.candidates()
-    opt = A.Options(seed=3)
+    opt = A.Options(seed=3, streams_long=False)
     groups = A.auto_map(ch, cands, 120, 0, opt)
     sec = [g for g in groups if g.stream]
     gi = next(i for i, g in enumerate(groups) if g.stream == A.TAG_STREAM)
@@ -385,7 +385,7 @@ def test_stream_to_long_note_with_buildup():
     assert not any(g.stream for g in lg)
     same = [g for g in lg if tuple(g.times) in keep]
     assert same and all(g.cand.key == keep[tuple(g.times)] for g in same)
-    A.reroll(lg, cands, 120, A.Options(seed=9, stream_long=opt.stream_long))
+    A.reroll(lg, cands, 120, A.Options(seed=9, stream_long=opt.stream_long, streams_long=False))
     assert next(g for g in lg if g.long_sid is not None).cand.kind == "long"
     new = A.apply(ch, lg)
     assert sorted(new.all_times) == times and new.solo_count == 0
@@ -411,7 +411,7 @@ def test_stream_split_where_gap_changes():
     b = [a[-1] + 70 * (k + 1) for k in range(8)]
     times = [0, 1000] + a + b + [b[-1] + 135, 4500, 5500, 6500]
     ch = _chart(times)
-    opt = A.Options(seed=1, level=1.0)
+    opt = A.Options(seed=1, level=1.0, streams_long=False)
     groups = A.auto_map(ch, A.candidates(), 120, 0, opt)
     sids = {g.sid for g in groups if g.stream == A.TAG_STREAM}
     assert len(sids) == 2
@@ -446,7 +446,7 @@ def test_long_note_split_by_gap():
     # 슬라이더 [6000, 6500, 7000, 7250]: 간격 500 500 250 → 롱노트 ×2 두 개 (7000 은 좁은 쪽)
     c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,250\n256,192,9000,1,0,0:0:0:0:\n")
     assert [s.times for s in c.shapes if s.spam] == [[6000, 6500, 7000, 7250]]
-    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, slider_shape=0))
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, gap_rules=False, slider_shape=0))
     longs = sorted(g.times for g in groups if g.long)
     assert longs == [[6000, 6500], [7000, 7250]]
     new = A.apply(c, groups)
@@ -465,3 +465,81 @@ def test_regroup_all_keeps_locked():
     new = A.regroup_all(ch, groups, cands, 120, 0, A.Options(seed=2, group_seed=1))
     assert [tuple(g.times) for g in new] == [tuple(g.times) for g in groups]
     assert (tuple(new[0].times), new[0].cand.key) == key and new[0].locked
+
+
+def test_wide_slider_inside_narrow_rhythm_is_not_long():
+    # 1/2박(250ms) 리듬 사이의 1박(500ms) 슬라이더 → 롱노트로 묶지 않고 앞뒤 같은 간격 노트와 묶는다
+    pre = [10000, 10250, 10500]
+    post = [11500, 11750, 12000]
+    objs = "".join(f"256,192,{t},1,0,0:0:0:0:\n" for t in pre + post + [14000, 15000])
+    objs += "100,100,10750,2,0,L|200:100,1,100\n"
+    c = _std(objs)
+    assert [s.times for s in c.shapes if s.spam] == [[10750, 11250]]
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True, slider_shape=0))
+    assert not any(g.long and 10750 in g.times and 11250 in g.times for g in groups)
+    gs = {tuple(g.times) for g in groups}
+    assert (10000, 10250, 10500, 10750) in gs and (11250, 11500, 11750, 12000) in gs
+    new = A.apply(c, groups)
+    assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
+
+
+def test_gap_levels_main_fast_slow():
+    # 반박(250) 이 가장 많고, 연타(110 × 10) 안 간격은 세지 않는다
+    times = [250 * k for k in range(20)] + [6000 + 110 * k for k in range(10)] + [8000, 8500, 9000]
+    lv = A.gap_levels(times, A.Options())
+    assert lv.main == 250 and lv.fast == 200 and lv.slow == 312.5
+
+
+def test_fast_gap_never_cut_into_single():
+    # 기본 간격 500 (한 박). 375 → 250 은 둘 다 빠른 간격 → 혼자 ㅡ/ㅣ 로 떼지 않고 한 도형
+    times = [500 * k for k in range(6)] + [3000, 3375, 3625] + [4500 + 500 * k for k in range(6)]
+    times = sorted(set(times))
+    for seed in range(4):
+        groups = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=seed))
+        g = next(g for g in groups if 3375 in g.times)
+        assert 3000 in g.times and 3625 in g.times and g.cand.notes == len(g.times)
+    off = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=1, gap_rules=False))
+    assert [3000] in [g.times for g in off]
+
+
+def test_slow_gap_always_split():
+    # 기본 간격 125. 500 간격 슬라이더는 롱노트로 묶지 않고 한 노트씩, 어떤 묶음도 느린 간격을 건너지 않는다
+    c = _std(_BASE + "100,100,6000,2,0,L|200:100,1,300\n256,192,9000,1,0,0:0:0:0:\n")
+    groups = A.auto_map(c, A.candidates(), 120, 0, A.Options(seed=1, relong=True))
+    lv = A.gap_levels(sorted(set(c.all_times)), A.Options())
+    assert not any(g.long for g in groups)
+    for g in groups:
+        assert all(b - a <= lv.slow for a, b in zip(g.times, g.times[1:]))
+    assert [6500] in [g.times for g in groups]
+    new = A.apply(c, groups)
+    assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
+
+
+def test_streams_are_long_by_default():
+    times = [0, 500, 1000, 1250, 1500, 1750] + [2000 + 110 * k for k in range(8)] + [3020 + 250 * k for k in range(6)]
+    ch = _chart(times)
+    cands = A.candidates()
+    opt = A.Options(seed=3)
+    groups = A.auto_map(ch, cands, 120, 0, opt)
+    assert not any(g.stream == A.TAG_STREAM for g in groups)
+    long = next(g for g in groups if g.long_sid is not None)
+    assert long.times == times[6:14] and long.cand.kind == "long"
+    # 구간 버튼으로 이 구간만 ㅡ 연타
+    lg = A.toggle_stream_long(ch, groups, groups.index(long), cands, 120, 0, opt)
+    assert sum(1 for g in lg if g.stream == A.TAG_STREAM) == 8 and long.long_sid in opt.stream_short
+    back = A.all_streams_long(ch, lg, cands, 120, 0, opt, on=True)
+    assert sum(1 for g in back if g.long_sid is not None) == 1
+    new = A.apply(ch, back)
+    assert sorted(new.all_times) == times and new.solo_count == 0
+
+
+def test_speed_three_notes_never_u():
+    # 반 박(250) 이하 빠른 구간의 3노트 도형은 U·∩ 를 쓰지 않는다 (모인 3개 옵션이 켜져 있을 때)
+    times = [250 * k for k in range(120)]
+    seen = set()
+    for seed in range(6):
+        groups = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=seed, clusters=False))
+        for g in groups:
+            if len(g.times) == 3:
+                seen.add(g.cand.family)
+    assert seen and not seen & {"U", "UInv"}
