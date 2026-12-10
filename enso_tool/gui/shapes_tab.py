@@ -42,17 +42,22 @@ class ShapesTab(ttk.Frame):
         super().__init__(nb)
         self.app = app
         self.lib = ShapeLibrary.load(shapes_path())
-        if not app.settings.presets_added:      # v0.6: 추천 도형(▽, M, 별, 지그재그5, 육각별, 육각형)을 내 도형에
-            from ..automap import preset_shapes
+        from ..automap import preset_shapes, PRESETS
+        st = app.settings
+        if st.presets_added and not st.presets_seeded:      # v0.6 에 넣은 것들
+            st.presets_seeded = ["TriInv", "M", "Star5", "ZigZag5", "Star6", "Hexagon"]
+        todo = [s for s, (key, *_r) in zip(preset_shapes(), PRESETS) if key not in st.presets_seeded]
+        if todo:        # 추천 도형(▽, M, 별, 지그재그5, 육각별, 육각형, S)을 내 도형에 한 번씩
             have = {(s.closed, tuple(map(tuple, s.points))) for s in self.lib.shapes}
-            for s in preset_shapes():
+            for s in todo:
                 if (s.closed, tuple(map(tuple, s.points))) not in have:
                     s.name = self.lib.unique_name(s.name)
                     self.lib.shapes.append(s)
             try:
                 self.lib.save()
-                app.settings.presets_added = True
-                app.settings.save()
+                st.presets_added = True
+                st.presets_seeded = [key for key, *_r in PRESETS]
+                st.save()
             except OSError:
                 pass
         self.overlay: Overlay | None = None

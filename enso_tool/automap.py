@@ -43,7 +43,7 @@ BUILTIN = {
     "DiagInv": [(1, 0), (0, 1)],
     "ZigZag": [(0, 0), (1, 0), (0, 1), (1, 1)],
 }
-KOR = {"L": "ㄴ", "L90": "ㄱ", "L180": "」", "LFlip": "「", "U": "U", "UInv": "∩", "Square": "□", "Triangle": "△",
+KOR = {"S": "S", "L": "ㄴ", "L90": "ㄱ", "L180": "」", "LFlip": "「", "U": "U", "UInv": "∩", "Square": "□", "Triangle": "△",
        "HLine": "ㅡ", "VLine": "ㅣ", "Diag": "↘", "DiagInv": "↙", "ZigZag": "Z"}
 
 
@@ -128,6 +128,7 @@ PRESETS = [
     ("ZigZag5", "Z 지그재그5", [(0, 0), (1, 0), (0, 0.5), (1, 0.5), (0, 1), (1, 1)], False),
     ("Star6", "✡ 육각별", _star6(), True),
     ("Hexagon", "⬡ 육각형", _hexagon(), True),
+    ("S", "S S자", [(1, 0), (0, 0), (1, 1), (0, 1)], False),     # v0.6.5
 ]
 LINES = ("HLine", "VLine", "Diag", "DiagInv")
 
@@ -226,6 +227,8 @@ class Options:
     relong: bool = False        # 롱노트(선 spam) 모양도 다시 고르기 (한 번에 만들기 탭)
     cluster_first: bool = True  # 모인 노트를 슬라이더보다 먼저 (난이도별 모인 간격, 슬라이더 앞뒤 끊기)
     slider_shape: float = 0.3   # 슬라이더가 몰린 곳에서 롱노트 대신 같은 노트 수 도형으로 바꾸는 정도 (0~1)
+    stream_long: set = field(default_factory=set)  # 롱노트로 바꾼 연타 구간 (시작 시간, 빌드업·마무리 포함)
+    tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
 
     @property
     def prof(self) -> dict:
@@ -269,6 +272,7 @@ class Group:
     pool: dict | None = None     # 고를 수 있는 도형 키 → 가중치 (모인 노트, 롱노트)
     long: bool = False           # 슬라이더 롱노트
     why0: str = ""               # 묶을 때 정해진 이유 (모인 노트 등)
+    long_sid: int | None = None  # 롱노트로 바꾼 연타 구간 번호
 
     @property
     def start(self) -> int:
@@ -495,14 +499,19 @@ def _chunks(n: int) -> list[int]:
     return out
 
 
-def cluster_pool(n: int) -> dict:
+TRI_ONLY_POOL = {"b:Triangle": 1, "p:TriInv": 1, "b:ZigZag": 1, "p:S": 1}
+
+
+def cluster_pool(n: int, tri_only: bool = False) -> dict:
     """모인 노트 n개에 쓸 도형과 가중치 (사용자 지정 규칙)."""
+    if n == 3 and tri_only:
+        return dict(TRI_ONLY_POOL)
     if n == 1:
         return {"b:HLine": 1, "b:VLine": 1, "b:Diag": 0.3, "b:DiagInv": 0.3, "mine": 0.5}
     if n == 2:
         return {"b:L": 1, "b:L90": 1, "b:L180": 1, "b:LFlip": 1, "mine": 0.8}
     if n == 3:     # U/∩ 는 빠르면 그리기 힘들어서 조금만
-        return {"b:Triangle": 1, "p:TriInv": 1, "b:ZigZag": 1, "b:U": 0.1, "b:UInv": 0.1, "mine": 0.8}
+        return {"b:Triangle": 1, "p:TriInv": 1, "b:ZigZag": 1, "p:S": 1, "b:U": 0.1, "b:UInv": 0.1, "mine": 0.8}
     if n == 4:
         return {"b:Square": 1, "p:M": 1, "long:HLine:4": 0.2, "long:VLine:4": 0.2, "long:Diag:4": 0.1,
                 "long:DiagInv:4": 0.1, "mine": 0.8}
@@ -520,7 +529,7 @@ SLIDER_SHAPE_MAX = 0.9
 def slider_shape_share(groups: list[Group], gi: int, opt: Options) -> float:
     """gi 번 롱노트를 같은 노트 수 도형으로 바꿀 비율 (몰린 곳만, 연달아 이어질수록 높게)."""
     g = groups[gi]
-    if not g.long or opt.slider_shape <= 0 or not 2 <= len(g.times) <= MAX_NOTES:
+    if not g.long or g.long_sid is not None or opt.slider_shape <= 0 or not 2 <= len(g.times) <= MAX_NOTES:
         return 0.0
     near = [groups[k] for k in range(max(0, gi - CROWD_WIN), min(len(groups), gi + CROWD_WIN + 1)) if k != gi]
     k = sum(1 for x in near if x.long)
@@ -539,14 +548,14 @@ def long_pool(groups: list[Group], gi: int, opt: Options) -> dict:
     if p <= 0:
         return g.pool
     lt = sum(g.pool.values()) or 1.0
-    shapes = {k: w for k, w in cluster_pool(len(g.times)).items() if not k.startswith("long:")}
+    shapes = {k: w for k, w in cluster_pool(len(g.times), opt.tri_only).items() if not k.startswith("long:")}
     st = sum(shapes.values()) or 1.0
     out = {k: w / lt * (1 - p) for k, w in g.pool.items()}
     out.update({k: w / st * p for k, w in shapes.items()})
     return out
 
 
-def cluster_groups(ts: list[int], rng: random.Random, why: str) -> list[Group]:
+def cluster_groups(ts: list[int], rng: random.Random, why: str, tri_only: bool = False) -> list[Group]:
     """모인 노트 → 노트 수와 같은 도형 하나 (가끔 나누기)."""
     n = len(ts)
     gaps = [b - a for a, b in zip(ts, ts[1:])]
@@ -563,7 +572,7 @@ def cluster_groups(ts: list[int], rng: random.Random, why: str) -> list[Group]:
         part = ts[k:k + sz]
         k += sz
         label = why if len(sizes) == 1 else f"모인 {n}개 → {'+'.join(map(str, sizes))}로 나눔"
-        out.append(Group(part, pool=cluster_pool(sz), reason=label, why0=label))
+        out.append(Group(part, pool=cluster_pool(sz, tri_only), reason=label, why0=label))
     return out
 
 
@@ -722,6 +731,16 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
             if tags[i] or i in cl_at:
                 free_part(free, free_was)
                 free, free_was = [], None
+            if tags[i] and sids[i] in opt.stream_long:
+                j = i
+                while j + 1 < len(run) and tags[j + 1] and sids[j + 1] == sids[i]:
+                    j += 1
+                ts = run[i:j + 1]
+                n = len(ts)
+                out.append(Group(ts, long=True, long_sid=sids[i], why0=f"ㅡ 연타 → 롱노트×{n}",
+                                 pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
+                i = j + 1
+                continue
             if tags[i]:
                 out.append(Group([run[i]], cand=hline, stream=tags[i], reason=tags[i], sid=sids[i]))
                 i += 1
@@ -730,7 +749,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                 j = cl_at[i]
                 ts = run[i:j + 1]
                 why = f"모인 {len(ts)}개 → 한 도형" + (" (슬라이더 끊음)" if rel_set.intersection(ts) else "")
-                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why):
+                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why, opt.tri_only):
                     g.was_sid = next((o for o in offs[i:j + 1] if o is not None), None)
                     out.append(g)
                 i = j + 1
@@ -1099,20 +1118,53 @@ def toggle_stream(chart: EnsoChart, groups: list[Group], gi: int, cands: list[Ca
                   opt: Options) -> list[Group]:
     """gi 번 묶음이 속한 ㅡ 연타 구간을 끄거나 켠다. 다른 구간의 도형은 그대로 둔다."""
     g = groups[gi]
-    sid = g.sid if g.stream else g.was_sid
+    sid = g.sid if g.stream else (g.long_sid if g.long_sid is not None else g.was_sid)
     if sid is None:
         return groups
-    if g.stream:
+    if g.stream or g.long_sid is not None:
         opt.stream_off.add(sid)
+        opt.stream_long.discard(sid)
     else:
         opt.stream_off.discard(sid)
+    return _regroup(chart, groups, {sid}, cands, bpm, beat0, opt)
+
+
+def toggle_stream_long(chart: EnsoChart, groups: list[Group], gi: int, cands: list[Cand], bpm: float, beat0: int,
+                       opt: Options) -> list[Group]:
+    """gi 번 묶음이 속한 ㅡ 연타 구간(빌드업·마무리 포함)을 롱노트 하나로, 또는 다시 ㅡ 로."""
+    g = groups[gi]
+    sid = g.long_sid if g.long_sid is not None else (g.sid if g.stream else None)
+    if sid is None:
+        return groups
+    if sid in opt.stream_long:
+        opt.stream_long.discard(sid)
+    else:
+        opt.stream_long.add(sid)
+    return _regroup(chart, groups, {sid}, cands, bpm, beat0, opt)
+
+
+def all_streams_long(chart: EnsoChart, groups: list[Group], cands: list[Cand], bpm: float, beat0: int,
+                     opt: Options, on: bool = True) -> list[Group]:
+    """켜져 있는 ㅡ 연타 구간을 모두 롱노트로 (on=False 면 모두 ㅡ 로)."""
+    sids = {g.sid for g in groups if g.stream and g.sid is not None} | \
+           {g.long_sid for g in groups if g.long_sid is not None}
+    if on:
+        opt.stream_long |= sids
+    else:
+        opt.stream_long -= sids
+    return _regroup(chart, groups, sids, cands, bpm, beat0, opt)
+
+
+def _regroup(chart: EnsoChart, groups: list[Group], sids: set, cands: list[Cand], bpm: float, beat0: int,
+             opt: Options) -> list[Group]:
+    """묶음을 다시 만들고, sids 구간 밖에서 묶음이 같은 곳은 도형을 그대로 둔다."""
     sizes = {c.notes for c in cands if c.enabled}
     new = make_groups(chart, sizes, bpm, beat0, opt, None, hline_cand(cands))
     old = {(tuple(x.times), x.stream): x for x in groups}
     changed = set()
     for i, ng in enumerate(new):
         og = old.get((tuple(ng.times), ng.stream))
-        if og is not None and og.cand and sid not in (og.sid, og.was_sid) and not ng.fixed:
+        if og is not None and og.cand and not ({og.sid, og.was_sid, og.long_sid} & sids) and not ng.fixed:
             ng.cand, ng.locked, ng.reason = og.cand, og.locked, og.reason
         elif not ng.fixed:
             changed.add(i)

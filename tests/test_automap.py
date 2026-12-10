@@ -126,7 +126,7 @@ def test_user_ds_pattern_4_1_1_3_1():
         sizes = [len(g.times) for g in groups]
         assert sizes in ([4, 1, 1, 3, 1], [2, 2, 1, 1, 3, 1])
         tri = [g for g in groups if len(g.times) == 3][0]
-        assert tri.cand.family in ("Triangle", "TriInv", "ZigZag", "U", "UInv")
+        assert tri.cand.family in ("Triangle", "TriInv", "ZigZag", "S")
 
 
 def test_stream_section_toggle_keeps_others():
@@ -360,3 +360,40 @@ def test_slider_tick_end_and_next_head_make_three():
         assert gs[(7250, 7750)].long and gs[(7250, 7750)].cand.kind == "long"
         new = A.apply(c, groups)
         assert sorted(new.all_times) == sorted(c.all_times) and new.solo_count == 0
+
+
+def test_stream_to_long_note_with_buildup():
+    times = [0, 500, 1000, 1500, 1750] + [2000 + 110 * k for k in range(8)] + [3020 + 250 * k for k in range(4)]
+    times += [6000 + 500 * k for k in range(8)]
+    ch = _chart(times)
+    cands = A.candidates()
+    opt = A.Options(seed=3)
+    groups = A.auto_map(ch, cands, 120, 0, opt)
+    sec = [g for g in groups if g.stream]
+    gi = next(i for i, g in enumerate(groups) if g.stream == A.TAG_STREAM)
+    keep = {tuple(g.times): g.cand.key for g in groups if not g.stream}
+    lg = A.toggle_stream_long(ch, groups, gi, cands, 120, 0, opt)
+    longs = [g for g in lg if g.long_sid is not None]
+    assert len(longs) == 1 and longs[0].times == sorted(t for g in sec for t in g.times)
+    assert longs[0].cand.kind == "long" and longs[0].cand.notes == len(longs[0].times)
+    assert not any(g.stream for g in lg)
+    same = [g for g in lg if tuple(g.times) in keep]
+    assert same and all(g.cand.key == keep[tuple(g.times)] for g in same)
+    A.reroll(lg, cands, 120, A.Options(seed=9, stream_long=opt.stream_long))
+    assert next(g for g in lg if g.long_sid is not None).cand.kind == "long"
+    new = A.apply(ch, lg)
+    assert sorted(new.all_times) == times and new.solo_count == 0
+    assert [s.spam for s in new.shapes if s.spam] == [len(longs[0].times)]
+    back = A.toggle_stream_long(ch, lg, lg.index(next(g for g in lg if g.long_sid is not None)), cands, 120, 0, opt)
+    assert sum(1 for g in back if g.stream == A.TAG_STREAM) == 8
+    allg = A.all_streams_long(ch, back, cands, 120, 0, opt, on=True)
+    assert sum(1 for g in allg if g.long_sid is not None) == 1
+
+
+def test_tri_only_cluster_pool():
+    times = [t0 + d for t0 in range(0, 40000, 1000) for d in (0, 90, 180)]
+    ch = _chart(times)
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(seed=1))
+    fams = {g.cand.family for g in groups if len(g.times) == 3}
+    assert fams <= {"Triangle", "TriInv", "ZigZag", "S"} and len(fams) >= 3
+    assert any(p[0] == "S" for p in A.PRESETS)

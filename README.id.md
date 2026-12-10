@@ -69,6 +69,9 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
   Not berkelompok (2 sampai 6) tidak pernah diambil build-up atau penutup ㅡ, jadi 3 not berkelompok selalu menjadi satu bentuk 3 not.
 - **슬라이더를 도형으로** (slider jadi bentuk, penggeser di tab 3, 0 sampai 100%, bawaan 30%): di bagian yang penuh slider (3+ long note di antara 6 kelompok sekitar),
   sebagian long note menjadi bentuk dengan jumlah not yang sama (3 titik △ ▽ Z, 4 titik □ M …). Slider yang beruntun lebih sering diubah; 7+ titik tetap long note.
+- **Stream jadi long note**: pilih baris stream lalu tekan **이 연타 구간 롱노트로 / ㅡ로** untuk menjadikan build-up, stream, dan penutup satu long note (garis bolak-balik, `spam = jumlah not`).
+  **모든 연타 롱노트로 / ㅡ로** mengubah semua bagian sekaligus. Bagian lain tetap, dan acak ulang tetap mempertahankan long note.
+- **모인 3개는 △ ▽ Z S만** (aktif secara bawaan): 3 not berkelompok tidak memakai U, ∩, atau bentukmu sendiri. S adalah Z yang dicerminkan kiri-kanan dan juga ditambahkan ke bentukmu di tab 5.
 - **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
 - **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk

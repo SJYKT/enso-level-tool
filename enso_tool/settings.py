@@ -47,6 +47,7 @@ class Settings:
     style_profile: dict = field(default_factory=dict)    # 자동 도형 '스타일 배우기' 결과 (비면 기본값)
     intro_handle: str = ""         # 소개 글 Mapped By (@아이디)
     presets_added: bool = False    # 추천 도형을 내 도형에 넣었는지
+    presets_seeded: list = field(default_factory=list)   # 내 도형에 넣은 추천 도형 이름 (지운 건 다시 안 넣음)
 
     @classmethod
     def load(cls) -> "Settings":

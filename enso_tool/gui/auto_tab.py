@@ -23,6 +23,7 @@ class AutoTab(ttk.Frame):
         self.embedded = embedded            # 한 번에 만들기 탭 안에서 쓰는 경우 (레벨은 밖에서 받음)
         self.before_output = before_output
         self.stream_off: set = set()
+        self.stream_long: set = set()
         self.level: Level | None = None
         self.groups: list[A.Group] = []
         self.cands: list[A.Cand] = []
@@ -91,6 +92,8 @@ class AutoTab(ttk.Frame):
         ttk.Checkbutton(r4, text="ㅡ 빌드업", variable=self.build).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r4, text="   모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
+        self.tri_only = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r4, text="모인 3개는 △ ▽ Z S만", variable=self.tri_only).pack(side="left", padx=(6, 0))
         self.cluster_first = tk.BooleanVar(value=True)
         if self.embedded:
             ttk.Checkbutton(r4, text="모인 노트를 슬라이더보다 먼저", variable=self.cluster_first).pack(
@@ -131,7 +134,9 @@ class AutoTab(ttk.Frame):
         self.pv_lbl.pack(anchor="w", pady=4)
         for t, fn in (("전체 다시 뽑기", self.reroll_all), ("고른 줄만 다시 뽑기", self.reroll_sel),
                       ("고정 / 해제", self.toggle_lock), ("도형 직접 바꾸기", self.change_shape),
-                      ("이 연타 구간 ㅡ 끄기/켜기", self.toggle_section)):
+                      ("이 연타 구간 ㅡ 끄기/켜기", self.toggle_section),
+                      ("이 연타 구간 롱노트로 / ㅡ로", self.toggle_long),
+                      ("모든 연타 롱노트로 / ㅡ로", self.all_long)):
             ttk.Button(side, text=t, command=fn).pack(fill="x", pady=1)
         self.stats = ttk.Label(side, text="", wraplength=200, style="Hint.TLabel", justify="left")
         self.stats.pack(anchor="w", pady=8)
@@ -171,7 +176,8 @@ class AutoTab(ttk.Frame):
                          profile=self.app.settings.style_profile or None, streams=bool(self.streams.get()),
                          build=bool(self.build.get()), wind=bool(self.wind.get()),
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
-                         cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()))
+                         cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
+                         stream_long=self.stream_long, tri_only=bool(self.tri_only.get()))
 
     def toggle_section(self):
         s = self.sel()
@@ -192,6 +198,44 @@ class AutoTab(ttk.Frame):
         self.tree.see(str(near))
         self.preview()
         self.refresh_diffs()
+
+    def _after_regroup(self, start):
+        self.fill()
+        near = min(range(len(self.groups)), key=lambda i: abs(self.groups[i].start - start))
+        self.tree.selection_set([str(near)])
+        self.tree.see(str(near))
+        self.preview()
+        self.refresh_diffs()
+
+    def toggle_long(self):
+        s = self.sel()
+        g = self.groups[s[0]] if s and self.level is not None else None
+        if g is None or (not g.stream and g.long_sid is None):
+            messagebox.showinfo("연타 → 롱노트", "목록에서 ㅡ 연타 구간의 줄(파란 줄)이나 롱노트로 바꾼 연타 줄을 골라 주세요.",
+                                parent=self)
+            return
+        bpm, beat0 = self.bpm_beat0(self.cur_name)
+        self.rebuild_cands()
+        start = g.start
+        self.groups = A.toggle_stream_long(self.orig[self.cur_name], self.groups, s[0], self.cands, bpm, beat0,
+                                           self.opt())
+        self._after_regroup(start)
+
+    def all_long(self):
+        if self.level is None or not self.groups:
+            return
+        has_stream = any(g.stream for g in self.groups)
+        has_long = any(g.long_sid is not None for g in self.groups)
+        if not has_stream and not has_long:
+            messagebox.showinfo("연타 → 롱노트", "ㅡ 연타 구간이 없어요.", parent=self)
+            return
+        bpm, beat0 = self.bpm_beat0(self.cur_name)
+        self.rebuild_cands()
+        s = self.sel()
+        start = self.groups[s[0]].start if s else self.groups[0].start
+        self.groups = A.all_streams_long(self.orig[self.cur_name], self.groups, self.cands, bpm, beat0, self.opt(),
+                                         on=has_stream)
+        self._after_regroup(start)
 
     def sync_from_level(self):
         """레벨 정보 화면에서 난이도를 지우거나 이름을 바꿨으면 맞춘다."""
@@ -220,6 +264,7 @@ class AutoTab(ttk.Frame):
         self.orig = {n: c.copy() for n, c in level.diffs.items()}
         self.saved = set()
         self.stream_off = set()
+        self.stream_long = set()
         self.cur_name = self.names[0] if self.names else ""
         self.run_btn.configure(state="normal" if self.names else "disabled")
         self.groups = []
@@ -290,6 +335,7 @@ class AutoTab(ttk.Frame):
         self.orig = {n: c.copy() for n, c in lv.diffs.items()}
         self.saved = set()
         self.stream_off = set()
+        self.stream_long = set()
         best = max(self.names, key=lambda n: lv.diffs[n].solo_count)
         self.cur_name = best
         self.run_btn.configure(state="normal")
@@ -353,6 +399,7 @@ class AutoTab(ttk.Frame):
             return
         self.cur_name = new
         self.stream_off = set()
+        self.stream_long = set()
         self.groups = []
         self.fill()
         self.cv.delete("all")
