@@ -326,6 +326,39 @@ def sanitize_difficulty_filename(raw: str) -> str:
     return out or "difficulty"
 
 
+def _is_up(ch: str) -> bool:
+    return ch.isupper()
+
+
+def _is_low(ch: str) -> bool:
+    return ch.islower()
+
+
+def godot_capitalize(s: str) -> str:
+    """Godot String.capitalize (게임이 난이도 파일 이름을 보여 주는 방식: sj's_insane → Sj's Insane)."""
+    if not s:
+        return s
+    out, start = [], 0
+    n = len(s)
+    for i in range(1, n):
+        pu, pl, pd = _is_up(s[i - 1]), _is_low(s[i - 1]), s[i - 1].isdigit()
+        cu, cl, cd = _is_up(s[i]), _is_low(s[i]), s[i].isdigit()
+        nl = i + 1 < n and _is_low(s[i + 1])
+        if (pl and cu) or ((pu or pd) and cu and nl) or (pd and cl and nl) or ((pu or pl) and cd):
+            out.append(s[start:i] + "_")
+            start = i
+    out.append(s[start:])
+    aux = "".join(out).lower().replace("_", " ")
+    aux = aux.strip("".join(chr(c) for c in range(33)))
+    words = [w[0].upper() + w[1:] for w in aux.split(" ") if w]
+    return " ".join(words)
+
+
+def format_overall(x: float) -> str:
+    """DifficultyData.format_overall: 소수 둘째 자리, 끝의 0 은 뗀다 (게임 표시와 같게)."""
+    return f"{max(x, 0.0):.2f}".rstrip("0").rstrip(".")
+
+
 def sanitize_folder_name(raw: str) -> str:
     out = raw.strip()
     for ch in '/\\:*?"<>|':

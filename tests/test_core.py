@@ -150,3 +150,48 @@ SliderMultiplier:1
     assert times == [1000, 2000] and merged == 1
     times2, _ = m.timing_info(slider_ends=True)
     assert times2 == [1000, 2000, 2500, 3000]
+
+
+def test_difficulty_order_colors_and_end():
+    lv = make_level()
+    for n in ("easy", "hard", "normal"):
+        lv.diffs[n] = lv.diffs["insane"].copy()
+    names = ["insane", "easy", "hard", "normal"]
+    assert list(lv.diffs) == names
+    lv.move_diff("easy", -1)
+    lv.move_diff("normal", -2)
+    lv.move_diff("insane", +5)
+    want = ["easy", "normal", "hard", "insane"]
+    assert list(lv.diffs) == want and lv.order_problem() == ""
+    lv.colors = ["#111111", "#222222", "#333333"]
+    lv.extra_meta["end_song_position"] = "90000"
+    data = lv.to_ensz()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        stems = sorted(n.split("/")[-1][:-5] for n in z.namelist() if n.endswith(".enso"))
+        txt = z.read([n for n in z.namelist() if n.endswith("insane.enso")][0]).decode()
+    # 게임은 파일 이름 순서로 보여 준다: 앞의 _ 로 순서를 맞추고, 이름은 _ 가 빈칸이 되어 안 보인다
+    assert [s.lstrip("_") for s in stems] == want
+    from enso_tool.chart import godot_capitalize
+    assert [godot_capitalize(s) for s in stems] == ["Easy", "Normal", "Hard", "Insane"]
+    assert 'color_scheme = ["#111111", "#222222", "#333333"]' in txt and "end_song_position = 90000" in txt
+    back = Level.from_ensz(data)
+    assert list(back.diffs) == want and back.colors == lv.colors
+    assert back.extra_meta["end_song_position"] == "90000"
+    # 곡 끝 위치를 지우면 파일에서도 빠진다
+    back.extra_meta.pop("end_song_position")
+    assert "end_song_position" not in back.chart_text("easy")
+    # 이미 알파벳 순이면 이름 그대로
+    lv.diffs = {n: lv.diffs[n] for n in sorted(lv.diffs)}
+    assert lv.file_stems() == {n: n for n in lv.diffs}
+    # 숫자로 시작하는 이름은 순서를 못 맞출 수 있다
+    lv.diffs = {"hard": lv.diffs["hard"], "2nd": lv.diffs["easy"]}
+    assert "2nd" in lv.order_problem()
+
+
+def test_godot_capitalize_and_overall_format():
+    from enso_tool.chart import format_overall, godot_capitalize
+    assert godot_capitalize("sj's_insane") == "Sj's Insane"
+    assert godot_capitalize("__hard_1.2x") == "Hard 1.2x"
+    assert godot_capitalize("hard2") == "Hard 2"
+    assert godot_capitalize("easy") == "Easy"
+    assert format_overall(3.456) == "3.46" and format_overall(3.4) == "3.4" and format_overall(3.0) == "3"

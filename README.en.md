@@ -18,7 +18,7 @@ On first launch, set your save folder and mapper name in the **설정 (Settings)
 | Tab | Input | What it does |
 | --- | --- | --- |
 | 1. 새 레벨 (New level) | An osu! beatmap (.olz/.osz), an mp4, or an audio file | Imports title, image and audio. Fields osu! doesn't have (colors, difficulty values, etc.) are highlighted yellow so you can review them before creating the level |
-| 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values and names; add or remove the video (sync is checked automatically) |
+| 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values, names and **order**, any number of shape colors, song end position; add or remove the video (sync is checked automatically) |
 | 3. 한 번에 만들기 (All in one) | An osu! standard beatmap (.olz/.osz) | Review level info → auto shapes per difficulty → export, all in one tab. Sliders become long notes |
 | 4. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
 | 5. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
@@ -85,7 +85,8 @@ and the audio (for video editing). All three use the exact same audio file, so t
   A gap more than 25% **slower** is always cut: no shape or long note crosses it (slow sliders become single notes).
 - **Streams are long notes by default** (v0.6.8): a fast stream of 7+ becomes one ㅡ/ㅣ/diagonal long note. **이 연타 구간 롱노트로 / ㅡ로** switches one section back to ㅡ singles.
 - **ㅡ stream / build-up / wind-down** can each be switched on or off, and **이 연타 구간 ㅡ 끄기/켜기** switches one stream section.
-- **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty (easiest first, stars) post and copies it. In tabs 2, 3 and 7.
+- **소개 글** (intro text): builds the Map Name / Mapped By / BPM / Length / Difficulty post and copies it. In tabs 2, 3 and 7.
+  Difficulties use the same order and names as the game list (e.g. sj's_insane → Sj's Insane), and stars show two decimals like the game (v0.7.0).
 - The default style comes from 6 well-made ENSO maps (1,246 shapes): how likely a shape ends at each gap, notes per shape
   (1 about 46%, 2 23%, 3 18%, 4 12%), shape frequency per note count, and how often the same shape repeats back to back (about 16%).
 - Notes inside one shape are at least about 100ms apart. The **편하게↔빡세게** (easy↔hard) slider changes the mouse speed limit (1.6 to 3.0 px/ms),
@@ -113,6 +114,10 @@ and the audio (for video editing). All three use the exact same audio file, so t
   When you add a video, the tool compares the mp4's sound with the level audio and trims the start or adds black frames to fix any offset.
 - Videos are converted to Theora (.ogv, no sound). Anything above 1080p/60fps is scaled down (configurable).
 - If the mapper name contains `enso`, the game rejects the level.
+- **Difficulty order** (v0.7.0): the game lists difficulties in .enso file name order. Set the order with ▲ / ▼ in tab 2 and the tool
+  adds just enough `_` in front of file names to get it. The game turns `_` into spaces and trims leading spaces, so nothing shows on screen.
+  Exporting from the ENSO editor collapses the `_` and can lose the order, so set it again in tab 2 after that. Names starting with a digit or symbol can't be ordered.
+- **Shape colors**: any number of colors (up to 12 in the tool). Shapes take them in turn.
 
 ## Development
 

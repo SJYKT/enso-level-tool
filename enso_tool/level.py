@@ -18,6 +18,20 @@ IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
 ENSZ_ALLOWED = AUDIO_EXT + IMAGE_EXT + (".ogv", ".enso")
 
 
+MAX_COLORS = 12
+
+
+def order_stems(names: list[str]) -> dict[str, str]:
+    """게임은 난이도를 .enso 파일 이름 순서(유니코드 순)로 보여 준다. 원하는 순서(names)가 되게
+    파일 이름 앞에 _ 를 필요한 만큼만 붙인다. 게임은 이름을 보여 줄 때 _ 를 빈칸으로 바꾸고
+    앞뒤 빈칸을 지우므로 화면에는 안 보인다. 이미 그 순서면 그대로."""
+    names = list(names)
+    cnt = [0] * len(names)
+    for i in range(len(names) - 2, -1, -1):     # 뒤에서부터: 다음 이름보다 앞에 오게 하는 만큼만
+        cnt[i] = cnt[i + 1] + (0 if names[i] < names[i + 1] else 1)
+    return {n: "_" * c + n for n, c in zip(names, cnt)}
+
+
 @dataclass
 class MediaFile:
     name: str
@@ -55,9 +69,12 @@ class Level:
         base = posixpath.dirname(charts[0])
         first = None
         parsed = {}
-        for k in charts:
+        stems = [posixpath.splitext(posixpath.basename(k))[0] for k in charts]
+        clean = [x.lstrip("_") or x for x in stems]
+        if len(set(clean)) != len(clean):
+            clean = stems        # 앞 _ 를 떼면 이름이 겹치면 그대로
+        for k, name in zip(charts, clean):
             c = EnsoChart.parse(files[k].decode("utf-8", "replace"))
-            name = posixpath.splitext(posixpath.basename(k))[0]
             lv.diffs[name] = c
             parsed[name] = c
             first = first or c
@@ -108,7 +125,7 @@ class Level:
         try:
             cols = json.loads(c.get("color_scheme", "[]") or "[]")
             if isinstance(cols, list) and cols:
-                self.colors = [str(x) for x in cols][:2] + self.colors[len(cols):2]
+                self.colors = [str(x) for x in cols][:MAX_COLORS]
         except ValueError:
             pass
         self.preview_start = int(c.get_float("preview_start", 0))
@@ -195,8 +212,31 @@ class Level:
             out = f"{base}_{n}"
         return out
 
+    def move_diff(self, name: str, delta: int) -> None:
+        """난이도 순서를 옮긴다 (게임 목록 순서)."""
+        names = list(self.diffs)
+        i = names.index(name)
+        j = max(0, min(len(names) - 1, i + delta))
+        if i == j:
+            return
+        names.insert(j, names.pop(i))
+        self.diffs = {n: self.diffs[n] for n in names}
+
+    def file_stems(self) -> dict[str, str]:
+        return order_stems(list(self.diffs))
+
+    def order_problem(self) -> str:
+        """정한 순서가 게임에서 그대로 안 나오면 이유."""
+        stems = self.file_stems()
+        got = sorted(self.diffs, key=lambda n: stems[n])
+        if got == list(self.diffs):
+            return ""
+        bad = [n for n in self.diffs if n and n[0] < "_"]
+        return ("숫자나 기호로 시작하는 난이도 이름은 게임에서 순서를 맞출 수 없어요: " + ", ".join(bad)
+                + ". 이름 앞에 글자를 붙여 주세요.") if bad else "게임에서 이 순서로 나오지 않을 수 있어요."
+
     def rename_diff(self, old: str, new: str) -> str:
-        new = sanitize_difficulty_filename(new)
+        new = sanitize_difficulty_filename(new).lstrip("_") or "difficulty"     # 앞 _ 는 순서용
         if new == old:
             return old
         if new in self.diffs:
@@ -246,6 +286,8 @@ class Level:
         c.set("preview_start", str(int(self.preview_start)))
         c.set("bpm", fmt_number(round(self.bpm, 3)))
         c.set("beat0", str(int(self.beat0)))
+        if "end_song_position" not in self.extra_meta:
+            c.set("end_song_position", "")      # 레벨 수정에서 지운 곡 끝 위치
         for k, v in self.extra_meta.items():
             c.set(k, v)
         for k in DIFF_KEYS:
@@ -285,8 +327,9 @@ class Level:
             z.writestr(zipfile.ZipInfo(folder + "/"), b"")
             for mf in self.media_files():
                 z.writestr(f"{folder}/{mf.name}", mf.data, compress_type=zipfile.ZIP_STORED)
+            stems = self.file_stems()
             for name in self.diffs:
-                z.writestr(f"{folder}/{name}.enso", self.chart_text(name).encode("utf-8"),
+                z.writestr(f"{folder}/{stems[name]}.enso", self.chart_text(name).encode("utf-8"),
                            compress_type=zipfile.ZIP_DEFLATED)
         del probs
         return buf.getvalue()

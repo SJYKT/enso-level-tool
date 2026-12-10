@@ -1,4 +1,4 @@
-"""배경 이미지에서 대표색 2개 추천."""
+"""배경 이미지에서 대표색 추천 (기본 2개)."""
 from __future__ import annotations
 
 import colorsys
@@ -7,11 +7,11 @@ import io
 from PIL import Image
 
 
-def suggest_colors(image_bytes: bytes) -> list[str]:
+def suggest_colors(image_bytes: bytes, n: int = 2) -> list[str]:
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     img.thumbnail((96, 96))
-    q = img.quantize(colors=8, method=Image.Quantize.MEDIANCUT)
-    pal = q.getpalette()[: 8 * 3]
+    q = img.quantize(colors=max(8, n * 3), method=Image.Quantize.MEDIANCUT)
+    pal = q.getpalette()
     counts = sorted(q.getcolors(), reverse=True)
     cands = []
     total = sum(c for c, _ in counts) or 1
@@ -25,9 +25,14 @@ def suggest_colors(image_bytes: bytes) -> list[str]:
     for score, h, l, s in cands:
         if all(min(abs(h - ph), 1 - abs(h - ph)) > 0.08 or abs(l - pl) > 0.25 for _, ph, pl, _ in picked):
             picked.append((score, h, l, s))
-        if len(picked) == 2:
+        if len(picked) == n:
             break
-    while len(picked) < 2:
+    for c in cands:     # 서로 다른 색이 모자라면 남은 후보로
+        if len(picked) >= n:
+            break
+        if c not in picked:
+            picked.append(c)
+    while len(picked) < n:
         picked.append(cands[0] if cands else (0, 0.95, 0.85, 0.9))
     out = []
     for _, h, l, s in picked:

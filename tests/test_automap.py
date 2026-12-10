@@ -211,7 +211,10 @@ def test_intro_text():
     lines = txt.splitlines()
     assert lines[0] == "**Map Name**: Yoidore Shirazu - Kanaria"
     assert lines[1] == "**Mapped By**: @me" and lines[2] == "**BPM**: 115" and lines[3] == "**Length**: 02:15"
-    assert lines[5].startswith("- **easy one**: **") and lines[6].startswith("- **insane**")
+    # 게임 목록 순서, 게임에 보이는 이름, 소수 둘째 자리
+    assert lines[5].startswith("- **Insane**: **") and lines[6].startswith("- **Easy One**: **")
+    from enso_tool.chart import format_overall
+    assert lines[5] == f"- **Insane**: **{format_overall(c.overall_difficulty())}★**"
 
 
 def test_style_learn_and_default_profile():

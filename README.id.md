@@ -18,7 +18,7 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | Tab | Masukan | Fungsinya |
 | --- | --- | --- |
 | 1. 새 레벨 (Level baru) | Beatmap osu! (.olz/.osz), mp4, atau file audio | Mengambil judul, gambar, dan audio. Kolom yang tidak ada di osu! (warna, nilai kesulitan, dll.) ditandai kuning supaya bisa dicek sebelum level dibuat |
-| 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai dan nama kesulitan; menambah atau menghapus video (sinkronisasi dicek otomatis) |
+| 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai, nama dan **urutan** kesulitan, warna bentuk sebanyak apa pun, posisi akhir lagu; menambah atau menghapus video (sinkronisasi dicek otomatis) |
 | 3. 한 번에 만들기 (Sekaligus) | Beatmap osu! standard (.olz/.osz) | Cek info level → bentuk otomatis per kesulitan → ekspor, semua di satu tab. Slider jadi long note |
 | 4. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
 | 5. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
@@ -85,7 +85,8 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
   Jarak yang lebih dari 25% **lebih lambat** selalu dipotong: tidak ada bentuk atau long note yang melewatinya (slider lambat menjadi not tunggal).
 - **Stream menjadi long note secara bawaan** (v0.6.8): stream cepat 7+ not menjadi satu long note ㅡ/ㅣ/diagonal. **이 연타 구간 롱노트로 / ㅡ로** mengembalikan satu bagian ke not tunggal ㅡ.
 - **Stream ㅡ / build-up / penutup** bisa dinyalakan atau dimatikan masing-masing, dan **이 연타 구간 ㅡ 끄기/켜기** mengubah satu bagian stream.
-- **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty (termudah dulu, bintang) lalu menyalinnya. Ada di tab 2, 3, dan 7.
+- **소개 글** (teks perkenalan): membuat format Map Name / Mapped By / BPM / Length / Difficulty lalu menyalinnya. Ada di tab 2, 3, dan 7.
+  Tingkat kesulitan memakai urutan dan nama yang sama dengan daftar di game (mis. sj's_insane → Sj's Insane), dan bintang memakai dua angka desimal seperti di game (v0.7.0).
 - Gaya bawaan diambil dari 6 map ENSO yang bagus (1.246 bentuk): peluang bentuk berakhir di tiap jarak, jumlah not per bentuk
   (1 sekitar 46%, 2 23%, 3 18%, 4 12%), frekuensi bentuk per jumlah not, dan seberapa sering bentuk yang sama muncul berturut-turut (sekitar 16%).
 - Jarak not di dalam satu bentuk minimal sekitar 100ms. Slider **편하게↔빡세게** (mudah↔sulit) mengubah batas kecepatan mouse (1,6 sampai 3,0 px/ms),
@@ -113,6 +114,10 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
   Saat video ditambahkan, aplikasi membandingkan suara mp4 dengan audio level, lalu memotong bagian awal atau menambah layar hitam untuk menyamakannya.
 - Video diubah ke Theora (.ogv, tanpa suara). Video di atas 1080p/60fps akan diperkecil (bisa diatur).
 - Jika nama mapper mengandung `enso`, game akan menolak level tersebut.
+- **Urutan tingkat kesulitan** (v0.7.0): game menampilkan tingkat kesulitan sesuai urutan nama file .enso. Atur urutannya dengan ▲ / ▼ di tab 2,
+  lalu aplikasi menambahkan `_` secukupnya di depan nama file. Game mengubah `_` menjadi spasi dan membuang spasi di depan, jadi tidak terlihat di layar.
+  Ekspor dari editor ENSO meringkas `_` sehingga urutannya bisa hilang; atur lagi di tab 2 setelahnya. Nama yang diawali angka atau simbol tidak bisa diurutkan.
+- **Warna bentuk**: jumlah warna tidak dibatasi (di aplikasi sampai 12). Bentuk memakai warna itu bergiliran.
 
 ## Pengembangan
 

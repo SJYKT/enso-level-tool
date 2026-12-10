@@ -1,6 +1,7 @@
 """맵 소개 글 (사용자가 쓰는 양식)."""
 from __future__ import annotations
 
+from .chart import format_overall, godot_capitalize
 from .level import Level
 
 
@@ -13,12 +14,10 @@ def _length(ms: int) -> str:
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
-def diff_stars(level: Level) -> list[tuple[str, float]]:
-    """(표시 이름, 별점) 쉬운 순서. 별점 = 게임의 난이도 값 (overall_difficulty, 도형이 바뀌어도 맞게 다시 계산)."""
-    out = []
-    for name, c in level.diffs.items():
-        out.append((name.replace("_", " "), round(c.overall_difficulty(), 1)))
-    return sorted(out, key=lambda x: x[1])
+def diff_stars(level: Level) -> list[tuple[str, str]]:
+    """(게임에 보이는 이름, 별점 글자) 게임 목록 순서. 별점 = 게임의 난이도 값 (overall_difficulty,
+    도형이 바뀌어도 맞게 다시 계산), 게임처럼 소수 둘째 자리까지 (끝의 0 은 뗌)."""
+    return [(godot_capitalize(name), format_overall(c.overall_difficulty())) for name, c in level.diffs.items()]
 
 
 def make_intro(level: Level, handle: str, length_ms: int | None = None) -> str:
@@ -43,5 +42,5 @@ def make_intro(level: Level, handle: str, length_ms: int | None = None) -> str:
         f"**Length**: {_length(length_ms)}",
         "**Difficulty**:",
     ]
-    lines += [f"- **{n}**: **{s:.1f}★**" for n, s in diff_stars(level)]
+    lines += [f"- **{n}**: **{s}★**" for n, s in diff_stars(level)]
     return "\n".join(lines)

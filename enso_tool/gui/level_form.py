@@ -7,9 +7,9 @@ import tkinter as tk
 from tkinter import colorchooser, messagebox, simpledialog, ttk
 
 from .. import media
-from ..chart import DIFF_KEYS, fmt_number
+from ..chart import DIFF_KEYS, fmt_number, format_overall, godot_capitalize
 from ..colors import suggest_colors
-from ..level import AUDIO_EXT, IMAGE_EXT, Level, MediaFile
+from ..level import AUDIO_EXT, IMAGE_EXT, MAX_COLORS, Level, MediaFile
 from .common import PAD, YELLOW, LabeledEntry, Task, ask_open
 
 DIFF_LABELS = {
@@ -37,18 +37,21 @@ class LevelForm(ttk.Frame):
         self.f_preview = LabeledEntry(info, 3, "미리듣기 시작 (ms)", width=12)
         self.f_bpm = LabeledEntry(info, 4, "BPM", width=12)
         self.f_beat0 = LabeledEntry(info, 5, "beat0 (ms)", width=12, hint="첫 박자 위치")
+        self.f_end = LabeledEntry(info, 6, "곡 끝 (ms)", width=12, hint="이 시간에 레벨이 끝나요. 비우거나 0 = 곡 끝까지")
 
-        ttk.Label(info, text="색 2개").grid(row=6, column=0, sticky="w", padx=PAD, pady=3)
+        ttk.Label(info, text="도형 색").grid(row=7, column=0, sticky="w", padx=PAD, pady=3)
         cf = ttk.Frame(info)
-        cf.grid(row=6, column=1, columnspan=2, sticky="w", padx=PAD)
+        cf.grid(row=7, column=1, columnspan=2, sticky="w", padx=PAD)
+        self.color_row = ttk.Frame(cf)
+        self.color_row.pack(side="left")
         self.color_btns = []
-        for i in range(2):
-            b = tk.Button(cf, width=10, relief="solid", bd=1, command=lambda i=i: self._pick_color(i))
-            b.pack(side="left", padx=(0, 6))
-            self.color_btns.append(b)
+        ttk.Button(cf, text="+ 색 추가", command=self._add_color).pack(side="left", padx=(0, 2))
+        ttk.Button(cf, text="− 마지막 색 빼기", command=self._remove_color).pack(side="left", padx=(0, 6))
         ttk.Button(cf, text="배경에서 추천", command=self._suggest_colors).pack(side="left")
         self.color_hint = ttk.Label(cf, text="", style="Warn.TLabel")
         self.color_hint.pack(side="left", padx=8)
+        ttk.Label(info, text="도형마다 이 색이 차례로 돌아가며 칠해져요 (1개~12개).", style="Hint.TLabel").grid(
+            row=8, column=1, columnspan=2, sticky="w", padx=PAD)
 
         mf = ttk.LabelFrame(self, text="파일", padding=PAD)
         mf.grid(row=1, column=0, sticky="nwe", padx=PAD, pady=PAD)
@@ -62,10 +65,14 @@ class LevelForm(ttk.Frame):
         df = ttk.LabelFrame(self, text="난이도", padding=PAD)
         df.grid(row=2, column=0, sticky="nsew", padx=PAD, pady=PAD)
         df.columnconfigure(0, weight=1)
-        cols = ("notes", "shapes", "solo") + tuple(DIFF_KEYS)
+        cols = ("game", "stars", "notes", "shapes", "solo") + tuple(DIFF_KEYS)
         self.tree = ttk.Treeview(df, columns=cols, height=5, selectmode="browse")
         self.tree.heading("#0", text="이름")
-        self.tree.column("#0", width=160)
+        self.tree.column("#0", width=140)
+        self.tree.heading("game", text="게임에 보이는 이름")
+        self.tree.column("game", width=140)
+        self.tree.heading("stars", text="난이도 ★")
+        self.tree.column("stars", width=70, anchor="center")
         for c, t in (("notes", "타이밍"), ("shapes", "도형"), ("solo", "도형 없음")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=70, anchor="center")
@@ -74,6 +81,10 @@ class LevelForm(ttk.Frame):
             self.tree.column(k, width=90, anchor="center")
         self.tree.grid(row=0, column=0, sticky="nsew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._load_diff_editor())
+        mv = ttk.Frame(df)
+        mv.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+        ttk.Button(mv, text="▲ 위로", command=lambda: self._move_diff(-1)).pack(fill="x")
+        ttk.Button(mv, text="▼ 아래로", command=lambda: self._move_diff(+1)).pack(fill="x", pady=(4, 0))
 
         ed = ttk.Frame(df)
         ed.grid(row=1, column=0, sticky="we", pady=(6, 0))
@@ -90,8 +101,11 @@ class LevelForm(ttk.Frame):
         ttk.Button(ed, text="삭제", command=self._delete_diff).pack(side="left")
         self.diff_hint = ttk.Label(df, text="", style="Warn.TLabel")
         self.diff_hint.grid(row=2, column=0, sticky="w")
-        ttk.Label(df, text="수치는 0~10이에요. 전체 난이도는 저장할 때 ENSO와 같은 방식으로 자동 계산돼요.",
+        ttk.Label(df, text="수치는 0~10이에요. 전체 난이도(★)는 저장할 때 ENSO와 같은 방식으로 자동 계산돼요. "
+                           "게임 목록에도 위 순서대로 나와요.",
                   style="Hint.TLabel").grid(row=3, column=0, sticky="w")
+        self.order_hint = ttk.Label(df, text="", style="Warn.TLabel")
+        self.order_hint.grid(row=4, column=0, sticky="w")
 
     # ------------------------------------------------------------------ 표시
     def _media_row(self, parent, row, label, buttons):
@@ -112,6 +126,7 @@ class LevelForm(ttk.Frame):
         self.f_preview.set(level.preview_start)
         self.f_bpm.set(fmt_number(round(level.bpm, 3)))
         self.f_beat0.set(level.beat0)
+        self.f_end.set(level.extra_meta.get("end_song_position", ""))
         nc = level.needs_check
         self.f_source.mark("source" in nc)
         self.f_mapper.mark("mapper" in nc or "enso" in level.mapper.lower())
@@ -125,8 +140,14 @@ class LevelForm(ttk.Frame):
         self._refresh_diffs()
 
     def _refresh_colors(self):
-        for b, c in zip(self.color_btns, self.level.colors):
-            b.configure(text=c, bg=c, activebackground=c)
+        for b in self.color_btns:
+            b.destroy()
+        self.color_btns = []
+        for i, c in enumerate(self.level.colors):
+            b = tk.Button(self.color_row, width=9, relief="solid", bd=1, text=c, bg=c, activebackground=c,
+                          command=lambda i=i: self._pick_color(i))
+            b.pack(side="left", padx=(0, 4))
+            self.color_btns.append(b)
 
     def _refresh_media(self):
         lv = self.level
@@ -143,12 +164,23 @@ class LevelForm(ttk.Frame):
         sel = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         for name, c in self.level.diffs.items():
-            vals = (len(c.all_times), len(c.real_shapes), c.solo_count) + tuple(c.get(k) or "5" for k in DIFF_KEYS)
+            vals = (godot_capitalize(name), format_overall(c.overall_difficulty()), len(c.all_times),
+                    len(c.real_shapes), c.solo_count) + tuple(c.get(k) or "5" for k in DIFF_KEYS)
             self.tree.insert("", "end", iid=name, text=name, values=vals)
         if sel and self.tree.exists(sel[0]):
             self.tree.selection_set(sel[0])
         elif self.level.diffs:
             self.tree.selection_set(next(iter(self.level.diffs)))
+        self.order_hint.configure(text=self.level.order_problem())
+
+    def _move_diff(self, delta: int):
+        sel = self.tree.selection()
+        if not sel or self.level is None:
+            return
+        self.level.move_diff(sel[0], delta)
+        self._refresh_diffs()
+        self.tree.selection_set(sel[0])
+        self.tree.see(sel[0])
 
     def _load_diff_editor(self):
         sel = self.tree.selection()
@@ -205,11 +237,29 @@ class LevelForm(ttk.Frame):
             self.color_hint.configure(text="")
             self._refresh_colors()
 
+    def _add_color(self):
+        if len(self.level.colors) >= MAX_COLORS:
+            messagebox.showinfo("색 추가", f"색은 {MAX_COLORS}개까지예요.", parent=self)
+            return
+        c = colorchooser.askcolor(self.level.colors[-1] if self.level.colors else "#FFFFFF", parent=self)[1]
+        if c:
+            self.level.colors.append(c.upper())
+            self.level.needs_check.discard("colors")
+            self.color_hint.configure(text="")
+            self._refresh_colors()
+
+    def _remove_color(self):
+        if len(self.level.colors) <= 1:
+            messagebox.showinfo("색 빼기", "색은 하나 이상 있어야 해요.", parent=self)
+            return
+        self.level.colors.pop()
+        self._refresh_colors()
+
     def _suggest_colors(self):
         if not self.level.bg:
             messagebox.showinfo("색 추천", "배경 사진이 없어요.", parent=self)
             return
-        self.level.colors = suggest_colors(self.level.bg.data)
+        self.level.colors = suggest_colors(self.level.bg.data, max(1, len(self.level.colors)))
         self._refresh_colors()
 
     # ------------------------------------------------------------------ 파일
@@ -259,9 +309,14 @@ class LevelForm(ttk.Frame):
             preview = int(float(self.f_preview.get() or 0))
             bpm = float(self.f_bpm.get())
             beat0 = int(float(self.f_beat0.get() or 0))
+            end = int(float(self.f_end.get() or 0))
         except ValueError:
-            messagebox.showerror("입력 오류", "미리듣기, BPM, beat0은 숫자로 적어 주세요.", parent=self)
+            messagebox.showerror("입력 오류", "미리듣기, BPM, beat0, 곡 끝은 숫자로 적어 주세요.", parent=self)
             return False
+        if end > 0:
+            lv.extra_meta["end_song_position"] = str(end)
+        else:
+            lv.extra_meta.pop("end_song_position", None)
         lv.name, lv.source, lv.mapper = self.f_name.get(), self.f_source.get(), self.f_mapper.get()
         lv.preview_start, lv.bpm, lv.beat0 = preview, bpm, beat0
         probs = lv.problems()
