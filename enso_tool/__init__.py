@@ -1,3 +1,3 @@
-"""ENSO 레벨 도구: osu!mania 비트맵과 ENSO 레벨(.ensz)을 오가며 채보를 만드는 도구."""
+"""ENSO Level Tool (English build): make ENSO levels (.ensz) from osu!mania beatmaps and back."""
 
-__version__ = "0.3.1"
+__version__ = "en0.3.1v"

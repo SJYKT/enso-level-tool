@@ -264,7 +264,7 @@ def load_osu_source(path_or_bytes, file_name: str = "") -> tuple[list[OsuMap], d
                 files[info.filename] = z.read(info)
     maps = [parse_osu(v.decode("utf-8", "replace"), k) for k, v in files.items() if k.lower().endswith(".osu")]
     if not maps:
-        raise ValueError(".osu 파일을 찾지 못했어요")
+        raise ValueError("No .osu file found")
     return maps, files
 
 

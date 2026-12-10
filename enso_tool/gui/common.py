@@ -76,7 +76,7 @@ class Task:
                 self.win.grab_release()
                 self.win.destroy()
                 if kind == "error":
-                    messagebox.showerror("오류", str(a), parent=self.root)
+                    messagebox.showerror("Error", str(a), parent=self.root)
                 elif self.on_done:
                     self.on_done(a)
                 return

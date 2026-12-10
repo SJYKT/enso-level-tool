@@ -49,15 +49,15 @@ class ShapesTab(ttk.Frame):
 
         left = ttk.Frame(self, padding=PAD)
         left.pack(side="left", fill="y")
-        ttk.Label(left, text="내 도형", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(left, text="My shapes", style="Title.TLabel").pack(anchor="w")
         cols = ("notes", "closed", "overlay")
         self.tree = ttk.Treeview(left, columns=cols, show="tree headings", height=16, selectmode="browse")
-        self.tree.heading("#0", text="이름")
-        self.tree.heading("notes", text="노트")
-        self.tree.heading("closed", text="닫힘")
-        self.tree.heading("overlay", text="오버레이")
+        self.tree.heading("#0", text="Name")
+        self.tree.heading("notes", text="Notes")
+        self.tree.heading("closed", text="Closed")
+        self.tree.heading("overlay", text="Overlay")
         self.tree.column("#0", width=180)
-        for c, w in (("notes", 50), ("closed", 50), ("overlay", 70)):
+        for c, w in (("notes", 50), ("closed", 60), ("overlay", 70)):
             self.tree.column(c, width=w, anchor="center")
         self.tree.pack(fill="y", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
@@ -66,23 +66,23 @@ class ShapesTab(ttk.Frame):
         b = ttk.Frame(left)
         b.pack(fill="x", pady=4)
         for i, (t, fn) in enumerate([
-            ("이름 바꾸기", self.rename), ("삭제", self.delete), ("▲", lambda: self.move(-1)), ("▼", lambda: self.move(1)),
-            ("오버레이 표시 켜기/끄기", self.toggle_overlay_flag), ("ensz/enso에서 가져오기", self.import_from_file),
+            ("Rename", self.rename), ("Delete", self.delete), ("▲", lambda: self.move(-1)), ("▼", lambda: self.move(1)),
+            ("Show on overlay on/off", self.toggle_overlay_flag), ("Import from ensz/enso", self.import_from_file),
         ]):
             ttk.Button(b, text=t, command=fn).grid(row=i // 4 if i < 4 else i - 3, column=i % 4 if i < 4 else 0,
                                                    columnspan=1 if i < 4 else 4, sticky="we", padx=1, pady=1)
         tf = ttk.Frame(left)
         tf.pack(fill="x", pady=(2, 0))
-        ttk.Label(tf, text="변형본 만들기:").pack(side="left")
-        for t, fn in (("좌우", "flipped_x"), ("상하", "flipped_y"), ("90°", "rotated"), ("역순", "reversed")):
-            ttk.Button(tf, text=t, width=5, command=lambda fn=fn: self.variant(fn)).pack(side="left", padx=1)
+        ttk.Label(tf, text="Make a variant:").pack(side="left")
+        for t, fn in (("Mirror", "flipped_x"), ("Flip", "flipped_y"), ("90°", "rotated"), ("Reverse", "reversed")):
+            ttk.Button(tf, text=t, width=7, command=lambda fn=fn: self.variant(fn)).pack(side="left", padx=1)
 
         right = ttk.Frame(self, padding=PAD)
         right.pack(side="left", fill="both", expand=True)
-        self.title_lbl = ttk.Label(right, text="새 도형 그리기", style="Title.TLabel")
+        self.title_lbl = ttk.Label(right, text="Draw a new shape", style="Title.TLabel")
         self.title_lbl.pack(anchor="w")
-        ttk.Label(right, text="왼쪽 클릭: 점 추가 · 점 끌기: 옮기기 · 오른쪽 클릭: 마지막 점 지우기. "
-                              "점 순서 = ENSO에서 노트를 치는 순서예요.", style="Hint.TLabel", wraplength=520).pack(anchor="w")
+        ttk.Label(right, text="Left click: add a point · drag a point: move it · right click: remove the last point. "
+                              "Point order = the order you hit the notes in ENSO.", style="Hint.TLabel", wraplength=470).pack(anchor="w")
         self.size = 360
         self.cv = tk.Canvas(right, width=self.size, height=self.size, bg=BG, highlightthickness=1,
                             highlightbackground="#888")
@@ -95,28 +95,28 @@ class ShapesTab(ttk.Frame):
         opt.pack(anchor="w")
         self.closed = tk.BooleanVar(value=False)
         self.snap = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opt, text="닫힌 도형 (끝점이 첫 점으로 돌아옴)", variable=self.closed,
+        ttk.Checkbutton(opt, text="Closed shape (ends back at the first point)", variable=self.closed,
                         command=self.redraw).pack(side="left")
-        ttk.Checkbutton(opt, text=f"격자에 맞추기 ({GRID}칸)", variable=self.snap).pack(side="left", padx=10)
-        self.info = ttk.Label(right, text="", style="Hint.TLabel", wraplength=520)
+        ttk.Checkbutton(opt, text=f"Snap to grid ({GRID}×{GRID})", variable=self.snap).pack(side="left", padx=10)
+        self.info = ttk.Label(right, text="", style="Hint.TLabel", wraplength=470)
         self.info.pack(anchor="w", pady=4)
         eb = ttk.Frame(right)
         eb.pack(anchor="w")
-        ttk.Button(eb, text="저장", style="Accent.TButton", command=self.save_current).pack(side="left")
-        ttk.Button(eb, text="새로 저장 (복사본)", command=lambda: self.save_current(as_new=True)).pack(side="left", padx=4)
-        ttk.Button(eb, text="모두 지우기", command=self.clear).pack(side="left", padx=4)
-        ttk.Button(eb, text="새 도형", command=self.new_shape).pack(side="left", padx=4)
+        ttk.Button(eb, text="Save", style="Accent.TButton", command=self.save_current).pack(side="left")
+        ttk.Button(eb, text="Save as new (copy)", command=lambda: self.save_current(as_new=True)).pack(side="left", padx=4)
+        ttk.Button(eb, text="Clear all", command=self.clear).pack(side="left", padx=4)
+        ttk.Button(eb, text="New shape", command=self.new_shape).pack(side="left", padx=4)
 
-        ov = ttk.LabelFrame(right, text="ENSO 오버레이", padding=PAD)
+        ov = ttk.LabelFrame(right, text="ENSO overlay", padding=PAD)
         ov.pack(fill="x", pady=(14, 0))
-        self.ov_btn = ttk.Button(ov, text="오버레이 ON", style="Accent.TButton", command=self.toggle_overlay)
+        self.ov_btn = ttk.Button(ov, text="Overlay ON", style="Accent.TButton", command=self.toggle_overlay)
         self.ov_btn.pack(side="left")
-        ttk.Button(ov, text="위치 맞추기", command=self.calibrate).pack(side="left", padx=6)
+        ttk.Button(ov, text="Calibrate", command=self.calibrate).pack(side="left", padx=6)
         self.calib_lbl = ttk.Label(ov, text="", style="Hint.TLabel")
         self.calib_lbl.pack(side="left", padx=6)
-        ttk.Label(right, text="쓰는 법: ENSO 에디터에서 인스펙터 도형을 Custom으로 맞추고 → 노트를 선택하고 → "
-                              "오버레이에서 도형을 누르면 돼요. 버튼의 '노트 N'이 선택할 노트 수예요.",
-                  style="Hint.TLabel", wraplength=520).pack(anchor="w", pady=(6, 0))
+        ttk.Label(right, text="How to use: in the ENSO editor set the inspector shape to Custom → select notes → "
+                              "click a shape on the overlay. 'N notes' on a button is how many notes to select.",
+                  style="Hint.TLabel", wraplength=470).pack(anchor="w", pady=(6, 0))
         self.refresh_list()
         self.refresh_calib()
         self.redraw()
@@ -126,7 +126,7 @@ class ShapesTab(ttk.Frame):
         self.tree.delete(*self.tree.get_children())
         for i, s in enumerate(self.lib.shapes):
             self.tree.insert("", "end", iid=str(i), text=s.name,
-                             values=(s.notes, "○" if s.closed else "", "표시" if s.overlay else ""))
+                             values=(s.notes, "○" if s.closed else "", "shown" if s.overlay else ""))
         if select is not None and 0 <= select < len(self.lib.shapes):
             self.tree.selection_set(str(select))
             self.tree.see(str(select))
@@ -145,14 +145,14 @@ class ShapesTab(ttk.Frame):
         self.editing = i
         self.points = [list(p) for p in s.points]
         self.closed.set(s.closed)
-        self.title_lbl.configure(text=f"고치는 중: {s.name}")
+        self.title_lbl.configure(text=f"Editing: {s.name}")
         self.redraw()
 
     def persist(self, select=None):
         try:
             self.lib.save()
         except OSError as e:
-            messagebox.showerror("저장 실패", str(e), parent=self)
+            messagebox.showerror("Save failed", str(e), parent=self)
         self.refresh_list(select)
 
     def rename(self):
@@ -160,17 +160,17 @@ class ShapesTab(ttk.Frame):
         if i is None:
             return
         s = self.lib.shapes[i]
-        name = simpledialog.askstring("이름 바꾸기", "도형 이름:", initialvalue=s.name, parent=self)
+        name = simpledialog.askstring("Rename", "Shape name:", initialvalue=s.name, parent=self)
         if name and name.strip():
             s.name = name.strip()
             self.persist(i)
-            self.title_lbl.configure(text=f"고치는 중: {s.name}")
+            self.title_lbl.configure(text=f"Editing: {s.name}")
 
     def delete(self):
         i = self.selected()
         if i is None:
             return
-        if not messagebox.askyesno("삭제", f"'{self.lib.shapes[i].name}' 도형을 지울까요?", parent=self):
+        if not messagebox.askyesno("Delete", f"Delete shape '{self.lib.shapes[i].name}'?", parent=self):
             return
         del self.lib.shapes[i]
         self.new_shape()
@@ -195,7 +195,7 @@ class ShapesTab(ttk.Frame):
     def variant(self, fn):
         i = self.selected()
         if i is None:
-            messagebox.showinfo("변형본", "왼쪽 목록에서 도형을 먼저 골라 주세요.", parent=self)
+            messagebox.showinfo("Variant", "Please choose a shape in the list on the left first.", parent=self)
             return
         v = getattr(self.lib.shapes[i], fn)()
         v.name = self.lib.unique_name(v.name)
@@ -204,7 +204,7 @@ class ShapesTab(ttk.Frame):
         self.on_select()
 
     def import_from_file(self):
-        p = ask_open(self, "도형을 가져올 채보", [("ENSO 레벨/채보", "*.ensz *.enso")])
+        p = ask_open(self, "Chart to import shapes from", [("ENSO level/chart", "*.ensz *.enso")])
         if not p:
             return
         try:
@@ -220,10 +220,10 @@ class ShapesTab(ttk.Frame):
                 with open(p, encoding="utf-8-sig") as f:
                     found = shapes_from_chart(EnsoChart.parse(f.read()))
         except Exception as e:  # noqa: BLE001
-            messagebox.showerror("읽기 실패", str(e), parent=self)
+            messagebox.showerror("Could not read", str(e), parent=self)
             return
         if not found:
-            messagebox.showinfo("가져오기", "이 파일에는 그려 둔 도형이 없어요.", parent=self)
+            messagebox.showinfo("Import", "This file has no drawn shapes.", parent=self)
             return
         dlg = ImportPicker(self, found, os.path.basename(p))
         self.wait_window(dlg)
@@ -234,7 +234,7 @@ class ShapesTab(ttk.Frame):
             s.overlay = False
             self.lib.shapes.append(s)
         self.persist(len(self.lib.shapes) - 1)
-        messagebox.showinfo("가져오기", f"{len(dlg.result)}개를 가져왔어요. 이름을 바꾸고 '오버레이 표시'를 켜서 쓰세요.",
+        messagebox.showinfo("Import", f"Imported {len(dlg.result)}. Rename them and turn on 'Show on overlay' to use them.",
                             parent=self)
 
     # 편집 캔버스 ----------------------------------------------------------
@@ -283,7 +283,7 @@ class ShapesTab(ttk.Frame):
         self.points = []
         self.closed.set(False)
         self.tree.selection_remove(self.tree.selection())
-        self.title_lbl.configure(text="새 도형 그리기")
+        self.title_lbl.configure(text="Draw a new shape")
         self.redraw()
 
     def current(self) -> CustomShape:
@@ -302,25 +302,25 @@ class ShapesTab(ttk.Frame):
         sh = self.current()
         draw_shape(cv, sh, self.size, pad=pad, numbers=True, r=7)
         if not sh.points:
-            self.info.configure(text="점을 찍어 주세요.", style="Hint.TLabel")
+            self.info.configure(text="Click to add points.", style="Hint.TLabel")
             return
         probs = sh.problems()
-        txt = f"점 {len(sh.points)}개 → ENSO에서 노트 {sh.notes}개를 선택해서 쓰는 도형이에요."
+        txt = f"{len(sh.points)} points → use this shape with {sh.notes} notes selected in ENSO."
         if not sh.closed:
-            txt += " (마지막 파란 점은 노트가 아닌 끝점)"
+            txt += " (the last blue point is the end point, not a note)"
         if probs:
             txt += "\n⚠ " + "\n⚠ ".join(probs)
         self.info.configure(text=txt, style="Warn.TLabel" if probs else "Ok.TLabel")
 
     def save_current(self, as_new=False):
         sh = self.current()
-        hard = [p for p in sh.problems() if "가까워요" not in p]
+        hard = [p for p in sh.problems() if "too close" not in p]
         if hard:
-            messagebox.showerror("저장할 수 없어요", hard[0], parent=self)
+            messagebox.showerror("Cannot save", hard[0], parent=self)
             return
         if self.editing is None or as_new:
-            base = self.lib.shapes[self.editing].name if self.editing is not None else f"도형 {len(self.lib.shapes) + 1}"
-            name = simpledialog.askstring("저장", "도형 이름:", initialvalue=self.lib.unique_name(base), parent=self)
+            base = self.lib.shapes[self.editing].name if self.editing is not None else f"Shape {len(self.lib.shapes) + 1}"
+            name = simpledialog.askstring("Save", "Shape name:", initialvalue=self.lib.unique_name(base), parent=self)
             if not name or not name.strip():
                 return
             sh.name = self.lib.unique_name(name.strip())
@@ -330,12 +330,12 @@ class ShapesTab(ttk.Frame):
             old = self.lib.shapes[self.editing]
             old.points, old.closed = sh.points, sh.closed
         self.persist(self.editing)
-        self.title_lbl.configure(text=f"고치는 중: {self.lib.shapes[self.editing].name}")
+        self.title_lbl.configure(text=f"Editing: {self.lib.shapes[self.editing].name}")
 
     # 오버레이 -------------------------------------------------------------
     def refresh_calib(self):
         msg = winput.check_calibration(self.app.settings.calibration)
-        self.calib_lbl.configure(text="위치 맞추기 완료" if not msg else "위치 맞추기가 필요해요",
+        self.calib_lbl.configure(text="Calibrated" if not msg else "Calibration needed",
                                  style="Ok.TLabel" if not msg else "Warn.TLabel")
 
     def toggle_overlay(self):
@@ -343,13 +343,13 @@ class ShapesTab(ttk.Frame):
             self.overlay.close()
             return
         if not winput.IS_WIN:
-            messagebox.showinfo("오버레이", "오버레이는 Windows에서만 동작해요.", parent=self)
+            messagebox.showinfo("Overlay", "The overlay only works on Windows.", parent=self)
         self.overlay = Overlay(self)
-        self.ov_btn.configure(text="오버레이 OFF")
+        self.ov_btn.configure(text="Overlay OFF")
 
     def overlay_closed(self):
         self.overlay = None
-        self.ov_btn.configure(text="오버레이 ON")
+        self.ov_btn.configure(text="Overlay ON")
 
     def calibrate(self):
         dlg = Calibrator(self)
@@ -360,10 +360,10 @@ class ShapesTab(ttk.Frame):
 class ImportPicker(tk.Toplevel):
     def __init__(self, parent, shapes: list[CustomShape], src: str):
         super().__init__(parent)
-        self.title(f"도형 가져오기 - {src}")
+        self.title(f"Import shapes - {src}")
         self.transient(parent.winfo_toplevel())
         self.result: list[CustomShape] | None = None
-        ttk.Label(self, text="가져올 도형을 고르세요 (같은 모양은 하나만 보여요).", padding=PAD).pack(anchor="w")
+        ttk.Label(self, text="Choose the shapes to import (identical shapes are shown once).", padding=PAD).pack(anchor="w")
         outer = ttk.Frame(self)
         outer.pack(fill="both", expand=True)
         cv = tk.Canvas(outer, width=640, height=420, highlightthickness=0)
@@ -382,14 +382,14 @@ class ImportPicker(tk.Toplevel):
             c.pack()
             draw_shape(c, s, 110, pad=8)
             v = tk.BooleanVar(value=False)
-            ttk.Checkbutton(f, text=f"{s.name[:16]}\n노트 {s.notes}{' · 닫힘' if s.closed else ''}",
+            ttk.Checkbutton(f, text=f"{s.name[:16]}\n{s.notes} notes{' · closed' if s.closed else ''}",
                             variable=v).pack()
             self.vars.append((v, s))
         bf = ttk.Frame(self, padding=PAD)
         bf.pack(fill="x")
-        ttk.Button(bf, text="가져오기", style="Accent.TButton", command=self.ok).pack(side="right")
-        ttk.Button(bf, text="취소", command=self.destroy).pack(side="right", padx=4)
-        ttk.Button(bf, text="모두 선택", command=lambda: [v.set(True) for v, _ in self.vars]).pack(side="left")
+        ttk.Button(bf, text="Import", style="Accent.TButton", command=self.ok).pack(side="right")
+        ttk.Button(bf, text="Cancel", command=self.destroy).pack(side="right", padx=4)
+        ttk.Button(bf, text="Select all", command=lambda: [v.set(True) for v, _ in self.vars]).pack(side="left")
         self.grab_set()
 
     def ok(self):
@@ -403,30 +403,30 @@ class Calibrator(tk.Toplevel):
     def __init__(self, tab: ShapesTab):
         super().__init__(tab)
         self.tab = tab
-        self.title("위치 맞추기")
+        self.title("Calibrate")
         self.attributes("-topmost", True)
         self.resizable(False, False)
         self.step = -1
         self.data: dict = {}
         self.was_down = False
         ttk.Label(self, padding=12, wraplength=440, justify="left", text=(
-            "1. ENSO 레벨 에디터에서 인스펙터 도형을 Custom으로 맞춰요.\n"
-            "2. 노트 3개를 선택하고 D 키를 눌러 커스텀 도형 창을 열어요. (점은 찍지 마세요)\n"
-            "3. 아래 '시작'을 누르고, 안내하는 곳에 마우스를 올린 채 F8을 눌러요. 4번 반복해요.\n"
-            "ENSO 창 크기를 바꾸면 다시 맞춰 주세요.")).pack(anchor="w")
+            "1. In the ENSO level editor, set the inspector shape to Custom.\n"
+            "2. Select 3 notes and press D to open the custom shape window. (Do not place points.)\n"
+            "3. Press 'Start' below, hover the mouse over the place shown and press F8. Repeat 4 times.\n"
+            "Calibrate again if you resize the ENSO window.")).pack(anchor="w")
         self.lbl = ttk.Label(self, text="", style="Title.TLabel", padding=(12, 0, 12, 8), wraplength=440)
         self.lbl.pack(anchor="w")
         bf = ttk.Frame(self, padding=8)
         bf.pack(fill="x")
-        self.start_btn = ttk.Button(bf, text="시작", style="Accent.TButton", command=self.start)
+        self.start_btn = ttk.Button(bf, text="Start", style="Accent.TButton", command=self.start)
         self.start_btn.pack(side="right")
-        ttk.Button(bf, text="닫기", command=self.destroy).pack(side="right", padx=4)
+        ttk.Button(bf, text="Close", command=self.destroy).pack(side="right", padx=4)
 
     def start(self):
         try:
             self.hwnd = winput.find_enso_window()
         except winput.InputError as e:
-            messagebox.showerror("ENSO 창", str(e), parent=self)
+            messagebox.showerror("ENSO window", str(e), parent=self)
             return
         self.start_btn.configure(state="disabled")
         self.step = 0
@@ -435,7 +435,7 @@ class Calibrator(tk.Toplevel):
 
     def show_step(self):
         key, label = winput.TARGETS[self.step]
-        self.lbl.configure(text=f"{self.step + 1}/4  {label}에 마우스를 올리고 F8")
+        self.lbl.configure(text=f"{self.step + 1}/4  Hover over: {label}, then press F8")
 
     def poll(self):
         if not self.winfo_exists() or self.step < 0:
@@ -460,7 +460,7 @@ class Calibrator(tk.Toplevel):
     def finish(self):
         msg = winput.check_calibration(self.data)
         if msg:
-            messagebox.showerror("위치 맞추기", msg, parent=self)
+            messagebox.showerror("Calibrate", msg, parent=self)
             self.destroy()
             return
         rect = winput.client_rect(self.hwnd)
@@ -474,7 +474,7 @@ class Calibrator(tk.Toplevel):
         winput.user32.SetCursorPos(*saved)
         self.tab.app.settings.calibration = self.data
         self.tab.app.settings.save()
-        messagebox.showinfo("위치 맞추기", "저장했어요. ENSO 커스텀 도형 창은 Esc로 닫아 주세요.", parent=self)
+        messagebox.showinfo("Calibrate", "Saved. Close the ENSO custom shape window with Esc.", parent=self)
         self.destroy()
 
 
@@ -484,7 +484,7 @@ class Overlay(tk.Toplevel):
     def __init__(self, tab: ShapesTab):
         super().__init__(tab)
         self.tab = tab
-        self.title("ENSO 도형")
+        self.title("ENSO shapes")
         self.attributes("-topmost", True)
         try:
             self.attributes("-toolwindow", True)
@@ -496,7 +496,7 @@ class Overlay(tk.Toplevel):
         self.busy = False
         self.status = ttk.Label(self, text="", wraplength=330, style="Hint.TLabel", padding=(6, 2))
         self.status.pack(side="bottom", fill="x")
-        ttk.Label(self, text="⚠ 에디터에서 내보낸 뒤, 게임 '가져오기'로 다시 넣어야 목록에 반영돼요.",
+        ttk.Label(self, text="⚠ After exporting from the editor, add the level again with Import in the game so the level list updates.",
                   wraplength=330, style="Warn.TLabel", padding=(6, 2)).pack(side="bottom", fill="x")
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
@@ -513,7 +513,7 @@ class Overlay(tk.Toplevel):
             w.destroy()
         shapes = [s for s in self.tab.lib.shapes if s.overlay]
         if not shapes:
-            ttk.Label(self.body, text="도형 탭에서 도형을 만들고 '오버레이 표시'를 켜 주세요.",
+            ttk.Label(self.body, text="Make shapes in the Shapes tab and turn on 'Show on overlay'.",
                       wraplength=300, padding=10).pack()
             return
         for i, s in enumerate(shapes):
@@ -523,7 +523,7 @@ class Overlay(tk.Toplevel):
             c.pack()
             draw_shape(c, CustomShape(s.name, s.points, s.closed), 72, pad=8)
             c.move("all", 12, 0)
-            lb = tk.Label(f, text=f"{s.name[:12]}\n노트 {s.notes}", bg="#2A2A33", fg="white",
+            lb = tk.Label(f, text=f"{s.name[:12]}\n{s.notes} notes", bg="#2A2A33", fg="white",
                           font=("TkDefaultFont", 9), cursor="hand2")
             lb.pack(fill="x")
             for w in (f, c, lb):
@@ -535,7 +535,7 @@ class Overlay(tk.Toplevel):
         if self.busy:
             return
         self.busy = True
-        self.status.configure(text=f"'{shape.name}' 넣는 중…", style="Hint.TLabel")
+        self.status.configure(text=f"Adding '{shape.name}'…", style="Hint.TLabel")
         settings = self.tab.app.settings
         res: dict = {}
 
@@ -545,7 +545,7 @@ class Overlay(tk.Toplevel):
             except winput.InputError as e:
                 res["err"] = str(e)
             except Exception as e:  # noqa: BLE001
-                res["err"] = f"알 수 없는 오류: {e!r}"
+                res["err"] = f"Unknown error: {e!r}"
 
         th = threading.Thread(target=run, daemon=True)
         th.start()

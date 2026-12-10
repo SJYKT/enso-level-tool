@@ -57,10 +57,10 @@ def apply(level: Level, rows: list[Row], tolerance: int, default_values: dict | 
     """level 을 직접 바꾼다. 이름 충돌 등은 ValueError."""
     names = [r.name for r in rows if r.target != SKIP]
     if len(set(names)) != len(names):
-        raise ValueError("같은 이름의 난이도가 두 번 들어가요. 이름을 바꿔 주세요.")
+        raise ValueError("The same difficulty name is used twice. Please rename one.")
     for r in rows:
         if r.target == NEW and r.name in level.diffs:
-            raise ValueError(f"'{r.name}' 난이도가 이미 있어요. 기존 난이도에 넣거나 이름을 바꿔 주세요.")
+            raise ValueError(f"Difficulty '{r.name}' already exists. Insert into the existing difficulty or choose another name.")
     reports = {}
     for r in rows:
         if r.target == SKIP:

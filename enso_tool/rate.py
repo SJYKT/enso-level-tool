@@ -96,10 +96,10 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                        progress=None) -> list[str]:
     """level 에 배속 난이도를 추가(같은 이름이 있으면 새로 만듦)하고 만든 이름 목록을 돌려준다."""
     if level.audio is None:
-        raise ValueError("음원이 없는 레벨이에요")
+        raise ValueError("This level has no audio")
     for j in jobs:
         if not (MIN_RATE <= j.rate <= MAX_RATE) or abs(j.rate - 1) < 1e-6:
-            raise ValueError(f"배속은 {MIN_RATE}~{MAX_RATE}x 사이, 1x가 아니어야 해요: {j.rate}")
+            raise ValueError(f"Rate must be between {MIN_RATE}x and {MAX_RATE}x and not 1x: {j.rate}")
     made: list[str] = []
     steps = len(jobs) * (2 if level.video else 1)
     done = 0
@@ -120,7 +120,7 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
         stem = os.path.splitext(level.audio.name)[0]
         for j in jobs:
             lab = label(j.rate)
-            report(0, f"{lab} 음원 만드는 중")
+            report(0, f"Making {lab} audio")
             a_name = f"{stem}_{lab}{'' if j.keep_pitch else '_nc'}.mp3"
             out_a = os.path.join(d, a_name)
             media.rate_audio(src_a, out_a, j.rate, j.keep_pitch)
@@ -129,7 +129,7 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
             done += 1
             video = None
             if src_v:
-                report(0, f"{lab} 영상 만드는 중")
+                report(0, f"Making {lab} video")
                 v_name = f"video_{lab}.ogv"
                 out_v = os.path.join(d, v_name)
                 media.rate_video(src_v, out_v, j.rate, max_fps=max_fps,
@@ -143,5 +143,5 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                 level.diffs[name] = scale_chart(level.diffs[b], j.rate)
                 level.diff_media[name] = {"song": song, "video": video, "meta": dict(meta)}
                 made.append(name)
-    report(0, "완료")
+    report(0, "Done")
     return made

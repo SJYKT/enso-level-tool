@@ -29,7 +29,7 @@ def test_note_counts_follow_enso_rules():
     assert CustomShape("a", [[0, 0], [1, 0], [1, 1]], closed=False).notes == 2
     assert CustomShape("b", [[0, 0], [1, 0], [1, 1]], closed=True).notes == 3
     assert CustomShape("c", [[0, 0], [1, 0]], closed=True).problems()
-    assert any("가까워요" in p for p in CustomShape("d", [[0, 0], [0.01, 0], [1, 1]]).problems())
+    assert any("too close" in p for p in CustomShape("d", [[0, 0], [0.01, 0], [1, 1]]).problems())
 
 
 def test_transforms():

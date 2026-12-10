@@ -15,10 +15,10 @@ from .shapes import CustomShape
 
 IS_WIN = sys.platform == "win32"
 TARGETS = [
-    ("canvas_tl", "커스텀 도형 창의 그리기 칸 왼쪽 위 모서리"),
-    ("canvas_br", "그리기 칸 오른쪽 아래 모서리"),
-    ("closed", "'닫힘' 체크박스"),
-    ("confirm", "확인 버튼"),
+    ("canvas_tl", "Top-left corner of the drawing area in the custom shape window"),
+    ("canvas_br", "Bottom-right corner of the drawing area"),
+    ("closed", "'Closed' checkbox"),
+    ("confirm", "Confirm button"),
 ]
 VK_F8 = 0x77
 VK_ESCAPE = 0x1B
@@ -125,7 +125,7 @@ def _title(hwnd) -> str:
 
 def find_enso_window():
     if not IS_WIN:
-        raise InputError("이 기능은 Windows에서만 돼요.")
+        raise InputError("This feature only works on Windows.")
     found = []
     own = os.getpid()
 
@@ -147,7 +147,7 @@ def find_enso_window():
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
     if not found:
-        raise InputError("ENSO 창을 찾지 못했어요. ENSO를 켜고 레벨 에디터를 열어 주세요.")
+        raise InputError("Could not find the ENSO window. Start ENSO and open the level editor.")
     return found[0]
 
 
@@ -239,10 +239,10 @@ def canvas_clicks(shape: CustomShape, calib: dict, rect) -> list[tuple[int, int]
 def check_calibration(calib: dict) -> str:
     for key, label in TARGETS:
         if key not in calib:
-            return f"위치 맞추기를 먼저 해 주세요. ({label} 없음)"
+            return f"Please calibrate first. ({label} missing)"
     tl, br = calib["canvas_tl"], calib["canvas_br"]
     if br[0] - tl[0] < 0.02 or br[1] - tl[1] < 0.02:
-        return "그리기 칸 모서리 위치가 이상해요. 위치 맞추기를 다시 해 주세요."
+        return "The drawing area corners look wrong. Please calibrate again."
     return ""
 
 
@@ -256,7 +256,7 @@ def panel_probe_points(calib: dict, rect) -> list[tuple[int, int]]:
 
 def apply_shape(shape: CustomShape, calib: dict, delay_ms: int = 45) -> str:
     """도형을 ENSO에 찍는다. 성공 메시지를 돌려주고, 실패하면 InputError."""
-    probs = [p for p in shape.problems() if "가까워요" not in p]
+    probs = [p for p in shape.problems() if "too close" not in p]
     if probs:
         raise InputError(probs[0])
     msg = check_calibration(calib)
@@ -275,8 +275,8 @@ def apply_shape(shape: CustomShape, calib: dict, delay_ms: int = 45) -> str:
         expect = [colors.get("confirm"), colors.get("canvas")]
         if not all(color_close(pixel(*p), e) for p, e in zip(probes, expect)):
             raise InputError(
-                "ENSO 커스텀 도형 창이 열리지 않았어요.\n"
-                "· 노트를 선택했는지\n· 인스펙터 도형이 Custom인지\n· ENSO 창 크기가 위치 맞출 때와 같은지\n확인해 주세요.")
+                "The ENSO custom shape window did not open.\n"
+                "Please check that:\n· notes are selected\n· the inspector shape is Custom\n· the ENSO window size is the same as when you calibrated")
         if shape.closed:
             click(*to_screen(calib["closed"], rect), d)
         for p in canvas_clicks(shape, calib, rect):
@@ -288,8 +288,8 @@ def apply_shape(shape: CustomShape, calib: dict, delay_ms: int = 45) -> str:
             color_close(pixel(*probes[1]), expect[1], 12)
         if still_open:
             raise InputError(
-                f"ENSO가 도형을 받지 않았어요. 이 도형은 노트 {shape.notes}개가 필요해요.\n"
-                "선택한 노트 수를 확인하고, ENSO에서 커스텀 창을 취소(Esc)한 뒤 다시 눌러 주세요.")
+                f"ENSO did not accept the shape. This shape needs {shape.notes} notes.\n"
+                "Check how many notes are selected, cancel the custom window in ENSO (Esc) and try again.")
     finally:
         user32.SetCursorPos(*saved)
-    return f"'{shape.name}' 넣었어요 (노트 {shape.notes}개)."
+    return f"Added '{shape.name}' ({shape.notes} notes)."

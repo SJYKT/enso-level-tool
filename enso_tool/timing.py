@@ -28,9 +28,9 @@ class MergeReport:
         return self.shapes_before > 0 and self.dissolved / self.shapes_before > MANY_CHANGES_RATIO
 
     def summary(self) -> str:
-        pre = f"전체 {self.global_shift:+d}ms 이동 감지, " if self.global_shift else ""
-        return pre + (f"도형 유지 {self.kept}, 시간만 옮김 {self.moved}, 풀림 {self.dissolved}, "
-                f"도형 없는 타이밍 {self.new_solo}, 전체 타이밍 {self.total_times}")
+        pre = f"Whole chart shift of {self.global_shift:+d}ms detected, " if self.global_shift else ""
+        return pre + (f"shapes kept {self.kept}, only moved {self.moved}, dissolved {self.dissolved}, "
+                f"timings without shape {self.new_solo}, total timings {self.total_times}")
 
 
 def merge_timings(chart: EnsoChart, new_times: list[int], *, tolerance: int = DEFAULT_TOLERANCE_MS,

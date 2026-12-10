@@ -27,7 +27,7 @@ def shapes_path() -> str:
 
 def default_save_dir() -> str:
     docs = os.path.join(os.path.expanduser("~"), "Documents")
-    return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "ENSO 레벨")
+    return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "ENSO Levels")
 
 
 @dataclass

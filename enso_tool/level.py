@@ -51,7 +51,7 @@ class Level:
             files = {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
         charts = sorted(k for k in files if k.lower().endswith(".enso"))
         if not charts:
-            raise ValueError(".ensz 안에 .enso 채보가 없어요")
+            raise ValueError("There is no .enso chart inside the .ensz")
         base = posixpath.dirname(charts[0])
         first = None
         parsed = {}
@@ -124,13 +124,13 @@ class Level:
         """selected: [(osu 맵, ENSO 난이도 이름)] — 비어 있으면 빈 난이도 하나."""
         ref = selected[0][0] if selected else (all_maps or [None])[0]
         if ref is None:
-            raise ValueError("osu! 맵이 없어요")
+            raise ValueError("No osu! map found")
         lv = cls(name=ref.title, source=ref.artist, mapper=mapper)
         if not mapper.strip():
             lv.needs_check.add("mapper")
         ak = find_file(files, ref.audio_filename)
         if not ak:
-            raise ValueError(f"비트맵 안에서 음원({ref.audio_filename})을 찾지 못했어요")
+            raise ValueError(f"Could not find the audio file ({ref.audio_filename}) in the beatmap")
         lv.audio = MediaFile(posixpath.basename(ak), files[ak])
         bk = find_file(files, ref.background or "")
         if bk and bk.lower().endswith(IMAGE_EXT):
@@ -193,7 +193,7 @@ class Level:
         if new == old:
             return old
         if new in self.diffs:
-            raise ValueError(f"'{new}' 난이도가 이미 있어요")
+            raise ValueError(f"Difficulty '{new}' already exists")
         self.diffs = {(new if k == old else k): v for k, v in self.diffs.items()}
         if old in self.diff_media:
             self.diff_media[new] = self.diff_media.pop(old)
@@ -205,23 +205,23 @@ class Level:
     def problems(self) -> list[str]:
         out = []
         if not self.name.strip():
-            out.append("제목이 비어 있어요")
+            out.append("Title is empty")
         if "enso" in self.mapper.lower():
-            out.append("제작자 이름에 'enso'가 들어가면 게임이 레벨을 거부해요")
+            out.append("The game rejects levels whose mapper name contains 'enso'")
         if not self.mapper.strip():
-            out.append("제작자 이름이 비어 있어요")
+            out.append("Mapper name is empty")
         if self.audio is None:
-            out.append("음원이 없어요")
+            out.append("No audio file")
         elif not self.audio.name.lower().endswith(AUDIO_EXT):
-            out.append(f"ENSO가 재생하지 못하는 음원 형식이에요: {self.audio.name}")
+            out.append(f"ENSO cannot play this audio format: {self.audio.name}")
         if self.bg and not self.bg.name.lower().endswith(IMAGE_EXT):
-            out.append(f"ENSO가 쓰지 못하는 이미지 형식이에요: {self.bg.name}")
+            out.append(f"ENSO cannot use this image format: {self.bg.name}")
         if self.video and not self.video.name.lower().endswith(".ogv"):
-            out.append("영상은 .ogv 여야 해요 (mp4는 영상 넣기로 변환)")
+            out.append("The video must be .ogv (use Add video to convert an mp4)")
         if not self.diffs:
-            out.append("난이도가 하나도 없어요")
+            out.append("There are no difficulties")
         if self.bpm <= 0:
-            out.append("BPM은 0보다 커야 해요")
+            out.append("BPM must be greater than 0")
         return out
 
     # ------------------------------------------------------------ 내보내기
@@ -269,9 +269,9 @@ class Level:
         return out
 
     def to_ensz(self) -> bytes:
-        probs = [p for p in self.problems() if "비어" not in p or "제목" in p]
+        probs = [p for p in self.problems() if "empty" not in p or "Title" in p]
         if self.audio is None:
-            raise ValueError("음원이 없어요")
+            raise ValueError("No audio file")
         buf = io.BytesIO()
         folder = self.folder_name
         with zipfile.ZipFile(buf, "w") as z:

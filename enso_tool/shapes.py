@@ -34,13 +34,13 @@ class CustomShape:
     def problems(self) -> list[str]:
         out = []
         if self.closed and len(self.points) < 3:
-            out.append("닫힌 도형은 점이 3개 이상 필요해요.")
+            out.append("A closed shape needs at least 3 points.")
         if not self.closed and len(self.points) < 2:
-            out.append("점이 2개 이상 필요해요.")
+            out.append("At least 2 points are needed.")
         for i, a in enumerate(self.points):
             for b in self.points[:i]:
                 if abs(a[0] - b[0]) < MIN_GAP and abs(a[1] - b[1]) < MIN_GAP:
-                    out.append(f"{i + 1}번 점이 앞의 점과 너무 가까워요. ENSO에서 새 점 대신 끌기로 처리될 수 있어요.")
+                    out.append(f"Point {i + 1} is too close to the previous point. ENSO may treat it as a drag instead of a new point.")
                     break
         return out
 
@@ -50,17 +50,17 @@ class CustomShape:
 
     # 변형 -------------------------------------------------------------
     def flipped_x(self) -> "CustomShape":
-        return self._with([[1 - x, y] for x, y in self.points], " (좌우)")
+        return self._with([[1 - x, y] for x, y in self.points], " (mirror)")
 
     def flipped_y(self) -> "CustomShape":
-        return self._with([[x, 1 - y] for x, y in self.points], " (상하)")
+        return self._with([[x, 1 - y] for x, y in self.points], " (flip)")
 
     def rotated(self) -> "CustomShape":
         """시계 방향 90도."""
         return self._with([[1 - y, x] for x, y in self.points], " (90°)")
 
     def reversed(self) -> "CustomShape":
-        return self._with(list(reversed(self.points)), " (역순)")
+        return self._with(list(reversed(self.points)), " (reverse)")
 
     def _with(self, pts, suffix) -> "CustomShape":
         return CustomShape(self.name + suffix, [[round(clamp(x), 4), round(clamp(y), 4)] for x, y in pts],
@@ -79,7 +79,7 @@ def shapes_from_chart(chart: EnsoChart) -> list[CustomShape]:
         pts = [[round(clamp(p.x), 4), round(clamp(p.y), 4)] for p in s.points if p.has_coords]
         if s.closed and len(pts) >= 2 and pts[0] == pts[-1]:
             pts = pts[:-1]
-        cs = CustomShape(f"{s.name or '도형'} #{i + 1}", pts, s.closed)
+        cs = CustomShape(f"{s.name or 'Shape'} #{i + 1}", pts, s.closed)
         if cs.notes < 1:
             continue
         key = (cs.closed, tuple(map(tuple, pts)))
@@ -103,7 +103,7 @@ class ShapeLibrary:
                 data = json.load(f)
             for d in data.get("shapes", []):
                 lib.shapes.append(CustomShape(
-                    name=str(d.get("name", "도형")),
+                    name=str(d.get("name", "Shape")),
                     points=[[clamp(p[0]), clamp(p[1])] for p in d.get("points", [])],
                     closed=bool(d.get("closed", False)),
                     overlay=bool(d.get("overlay", True)),

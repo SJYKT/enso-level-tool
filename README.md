@@ -1,70 +1,80 @@
-# ENSO 레벨 도구
+# ENSO Level Tool en0.3.1v
 
-**한국어** | [English](README.en.md) | [Bahasa Indonesia](README.id.md)
+A Windows tool for making levels (.ensz) for the rhythm game **ENSO**, with the timing done in the osu! editor.
+Notes in **column 1 (the leftmost column)** of an osu!mania map become ENSO timings. You then give those timings shapes in the ENSO level editor.
 
-리듬게임 **ENSO**의 레벨(.ensz)을 osu! 에디터와 오가며 편하게 만드는 윈도우 프로그램이에요.
-osu!mania 맵의 **1번 칸(맨 왼쪽)** 노트를 ENSO의 타이밍으로 쓰고, 도형은 ENSO 레벨 에디터에서 지정해요.
+This is the English build of version 0.3.1. It has the timing, level, shape-overlay and rate tools, and no automatic shape generation.
+For a step-by-step guide with pictures, see **TUTORIAL.pdf** (or TUTORIAL.md).
 
-## 받기
+## Install
 
-[Releases](../../releases)에서 `ENSO-Level-Tool-win64.zip`을 받아 압축을 풀고 `ENSO Level Tool.exe`를 실행하세요.
-처음 실행하면 **설정** 탭에서 저장 위치와 내 제작자 이름을 정해 주세요.
+1. Unzip `ENSO-Level-Tool-en0.3.1v.zip` anywhere, for example to your Desktop.
+2. Open the `ENSO Level Tool` folder and run `ENSO Level Tool.exe`.
+   Keep the exe inside its folder: it needs the other files next to it (ffmpeg is included, nothing else to install).
+3. If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**. The exe is not code-signed.
+4. On first launch the **Settings** tab opens. Set your save folder and mapper name and press **Save settings**.
 
-## 탭
+## Tabs
 
-| 탭 | 넣는 것 | 하는 일 |
+| Tab | Input | What it does |
 | --- | --- | --- |
-| 1. 새 레벨 | osu! 비트맵(.olz/.osz), mp4, 음원 중 하나 | 제목·이미지·음원을 가져오고, osu!에 없는 항목(색, 난이도 수치 등)은 노란색으로 표시해 확인 후 생성 |
-| 2. 레벨 수정 | 기존 .ensz (+ 선택: .olz) | 제목·사진·난이도 수치·이름 수정, 영상 넣기/빼기 (싱크 자동 검사) |
-| 3. 채보 넣기 | .ensz + osu!에서 편집한 .olz | 난이도별 1번 칸 타이밍을 넣고, 타이밍이 조금만 바뀐 도형은 유지 |
-| 4. 도형 | 직접 그리기, 또는 .ensz/.enso | 자주 쓰는 커스텀 도형 저장·변형(좌우/상하/90°/역순), ENSO 위에 뜨는 오버레이 |
-| 5. 배속 | 기존 .ensz | 1.2x·0.8x 같은 배속 난이도를 같은 레벨 안에 추가 (음원·영상·채보 모두, 배속마다 음 높이 선택) |
-| 6. 설정 | | 저장 위치, 제작자 이름, 기본 수치, 영상 최대 크기 |
+| 1. New level | An osu! beatmap (.olz/.osz), an mp4 video, or an audio file | Reads title, artist, background, audio and BPM. Things osu! does not have (shape colors, difficulty values) are marked "Please check" so you can set them before exporting |
+| 2. Edit level | An existing .ensz (+ the .olz from the same folder, optional) | Change title, colors, images, difficulty names and values, and add or remove the background video (sync is checked automatically) |
+| 3. Insert chart | An .ensz + an .olz you edited in osu! | Brings column-1 timings into each difficulty. Shapes whose timings barely moved are kept |
+| 4. Shapes | Draw, or import from an .ensz/.enso | Save your own custom shapes, make variants (mirror, flip, rotate, reverse), and place them in the ENSO editor with an always-on-top overlay |
+| 5. Rate | An existing .ensz | Adds faster or slower copies of difficulties inside the same level, such as 1.2x or 0.8x (audio, video and chart; pitch chosen per rate) |
+| 6. Settings | | Save folder, mapper name, default difficulty values, shape keep tolerance, maximum video size and fps |
 
-모든 출력은 `저장 위치/제목_YYYY-MM-DD_HHmm/` 폴더에 `.ensz`(게임용), `.olz`(osu! 편집용), 음원(영상 작업용)이
-함께 저장돼요. 세 파일의 음원은 같은 파일이라 타이밍과 영상 싱크가 어긋나지 않아요.
+Every export makes a new folder `save folder/Title_YYYY-MM-DD_HHmm/` with three files:
 
-## 작업 흐름
+- `.ensz`: the level, for the ENSO level editor and the game.
+- `.olz`: the same timings as a 4-key osu!mania beatmap, for editing timings in osu! lazer.
+- `.mp3`: the level audio, for lining up a background video in a video editor.
 
-1. **새 레벨**로 레벨을 만들어요.
-2. 출력 폴더의 `.olz`를 osu! lazer로 열어 1번 칸에 타이밍을 찍고, 편집용으로 내보내요(.olz).
-3. **채보 넣기**에서 출력 폴더의 `.ensz`와 방금 내보낸 `.olz`를 골라 넣어요.
-4. 새 폴더의 `.ensz`를 ENSO 레벨 에디터에서 불러와 도형을 지정하고 내보내요. 자주 쓰는 도형은 **도형** 탭의 오버레이로 넣을 수 있어요.
-   내보낸 뒤에는 게임 메인 화면의 **가져오기**로 그 .ensz를 다시 넣어야 게임 레벨 목록에 반영돼요.
-5. 영상은 출력 폴더의 음원을 타임라인 0초에 놓고 작업한 뒤, 소리를 포함한 mp4로 내보내 **레벨 수정**에서 넣어요.
+All three use the exact same audio, so timings and video stay in sync.
 
-## 도형 오버레이
+## Workflow
 
-1. **도형** 탭에서 도형을 그리거나(점 순서 = 노트 순서), 기존 .ensz/.enso에서 가져와요.
-   열린 도형은 점 N개 = 노트 N-1개(마지막 점은 끝점), 닫힌 도형은 점 N개 = 노트 N개예요.
-2. **위치 맞추기**: ENSO 에디터에서 인스펙터 도형을 Custom으로 두고 노트 3개를 고른 뒤 D로 커스텀 도형 창을 열어요.
-   안내에 따라 그리기 칸 왼쪽 위/오른쪽 아래, '닫힘' 체크박스, 확인 버튼에 마우스를 올리고 F8을 눌러요.
-3. **오버레이 ON** → 항상 맨 앞에 뜨는 창이 생겨요. ENSO에서 노트를 고르고 오버레이의 도형을 누르면,
-   프로그램이 D 키와 마우스 클릭으로 커스텀 도형 창에 점을 대신 찍고 확인을 눌러요.
-- ENSO 창 크기를 바꾸면 위치 맞추기를 다시 해 주세요. 도형 목록은 `%APPDATA%\ENSO Level Tool\shapes.json`에 저장돼요.
+1. Make a level in **New level** and export it.
+2. Open the exported `.olz` in osu! lazer, place notes in column 1 where the song should have hits, and export it from the editor (`.olz`).
+3. In **Insert chart**, choose the `.ensz` from step 1 and the `.olz` you just exported, then export.
+4. Open the new `.ensz` in the ENSO level editor, give the timings shapes, and export.
+   Shapes you use often can be placed with one click from the **Shapes** overlay.
+5. In the game, add the level with **Import** on the main screen.
+   Every time you change the .ensz, import it again: the game keeps its own copy and does not see changes to your file.
+6. Optional: add a background video in **Edit level**, or rate versions in **Rate**.
 
-## 배속 난이도
+To change timings later, edit the `.olz` in osu! again and use **Insert chart** with your latest `.ensz`. Shapes that still fit are kept.
 
-- 난이도 이름은 `원래이름_1.2x`, 음원은 `audio_1.2x.mp3`(음 높이 변화는 `_nc`), 영상은 `video_1.2x.ogv`로 들어가요.
-  ENSO는 난이도마다 자기 음원과 영상을 따로 읽어요.
-- 노트·도형·데드존·플리커 시간과 지속 시간, 미리듣기 시작점, beat0은 ÷배속, BPM은 ×배속이 돼요. 도형 모양과 HP·판정 수치는 그대로예요.
-- ENSO 레벨 에디터는 내보낼 때 모든 난이도에 같은 음원을 넣어요. 배속 난이도가 든 ensz를 에디터에서 다시 내보냈다면,
-  **배속** 탭에서 그 ensz를 열어 다시 출력하세요. 배속 난이도가 기본 난이도에서 새로 만들어져요.
+## Shape overlay (Windows)
 
-## 알아둘 것
+1. In the **Shapes** tab, draw a shape (point order = the order the notes are hit) or import shapes from an existing .ensz/.enso.
+   Open shape: N points = N-1 notes (the last point is the tail). Closed shape: N points = N notes.
+2. **Calibrate** once: in the ENSO level editor set the inspector shape to Custom, select 3 notes and press D to open the custom shape window.
+   Press **Start**, then hover over each place the tool asks for (top-left corner and bottom-right corner of the drawing area, the "Closed" checkbox, the confirm button) and press F8.
+3. Press **Overlay ON**. Select notes in the ENSO editor, then click a shape on the overlay.
+   The tool opens the custom shape window, clicks the points for you and confirms.
 
-- 도형이 없는 타이밍은 `[[solo_N]]`으로 저장돼요. ENSO 에디터에서는 열리지만 게임의 레벨 가져오기는 "미완성"으로 거부해요.
-- ENSO는 음악과 영상을 0초에 같이 재생하고 영상 오프셋 설정이 없어요. 그래서 영상의 첫 프레임이 음원 0초와 맞아야 해요.
-  영상을 넣을 때 mp4의 소리와 레벨 음원을 비교해서 어긋난 만큼 앞을 자르거나 검은 화면을 덧붙여요.
-- 영상은 Theora(.ogv, 소리 없음)로 바꿔요. 1080p/60fps보다 크면 줄여요 (설정에서 변경).
-- 제작자 이름에 `enso`가 들어가면 게임이 레벨을 거부해요.
+- Calibrate again after you resize or move the ENSO window to another monitor.
+- Shapes are saved in `%APPDATA%\ENSO Level Tool\shapes.json`.
 
-## 개발
+## Rate difficulties
 
-```
-pip install -r requirements.txt pytest
-python -m pytest
-python -m enso_tool        # 화면 실행 (ffmpeg가 PATH에 있어야 함)
-```
+- New difficulties are named like `name_1.2x`, with their own audio (`audio_1.2x.mp3`, or `_nc` when the pitch changes too) and video.
+  ENSO reads the song and video of each difficulty separately, so they play at the new speed.
+- Note, shape, dead zone and flicker times, the preview start and beat0 are divided by the rate. BPM is multiplied. Shapes and HP/accuracy values stay the same.
+- When the ENSO level editor exports, it writes the first difficulty's song into every difficulty.
+  If you export a level that has rate difficulties from the editor, open that .ensz in **Rate** and export again. The rate difficulties are rebuilt from the base ones.
 
-`main`에 올리면 GitHub Actions가 테스트 후 윈도우 exe를 만들고, `enso_tool/__init__.py`의 버전으로 Releases에 올려요. 새 릴리스를 내려면 버전을 올리세요.
+## Good to know
+
+- Timings without a shape are saved as `[[solo_N]]`. The ENSO editor opens them, but the game refuses to import a level that still has them ("incomplete").
+- The ENSO editor turns custom shapes with 1 to 4 notes into its own built-in shapes when it opens a file. Customs with 5 or more notes stay as they are.
+- ENSO starts the music and the background video together at 0 seconds and has no video offset setting.
+  When you add a video, the tool compares the video's sound with the level audio and trims the start or adds black frames so they match.
+- Videos are converted to Theora (.ogv, no sound). Anything above 1080p or 60 fps is scaled down (you can change this in Settings).
+- If the mapper name contains `enso`, the game refuses the level.
+
+## Third-party software
+
+The exe includes FFmpeg (GPL v3) and Python libraries. Their licenses (`THIRD_PARTY.md`, `FFMPEG_LICENSE.txt`) are included in the program folder.

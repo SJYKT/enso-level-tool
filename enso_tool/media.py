@@ -32,7 +32,7 @@ def _bin(name: str) -> str:
                     return p
     found = shutil.which(name)
     if not found:
-        raise RuntimeError(f"{name} 를 찾지 못했어요. 프로그램 폴더에 {exe} 가 있어야 해요.")
+        raise RuntimeError(f"Could not find {name}. {exe} must be in the program folder.")
     return found
 
 
@@ -55,7 +55,7 @@ def probe(path: str) -> Probe:
     r = _run([_bin("ffmpeg"), "-hide_banner", "-i", path])
     err = r.stderr.decode("utf-8", "replace")
     if "Invalid data" in err or "No such file" in err:
-        raise RuntimeError("파일을 읽지 못했어요: " + err[-300:])
+        raise RuntimeError("Could not read the file: " + err[-300:])
     p = Probe(0, False, False)
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
     if m:
@@ -80,14 +80,14 @@ def extract_mp3(src: str, dst: str) -> None:
     r = _run([_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-vn", "-map", "0:a:0",
               "-c:a", "libmp3lame", "-b:a", "320k", dst])
     if r.returncode != 0:
-        raise RuntimeError("음원 추출 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
+        raise RuntimeError("Audio extraction failed: " + r.stderr.decode("utf-8", "replace")[-400:])
 
 
 def _decode_mono(path: str, seconds: float = SYNC_SECONDS) -> np.ndarray:
     r = _run([_bin("ffmpeg"), "-v", "error", "-i", path, "-vn", "-map", "0:a:0",
               "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(SYNC_RATE), "-t", str(seconds), "-f", "f32le", "-"])
     if r.returncode != 0:
-        raise RuntimeError("소리를 읽지 못했어요: " + r.stderr.decode("utf-8", "replace")[-300:])
+        raise RuntimeError("Could not read the sound: " + r.stderr.decode("utf-8", "replace")[-300:])
     return np.frombuffer(r.stdout, dtype=np.float32).astype(np.float64)
 
 
@@ -102,10 +102,10 @@ class SyncResult:
 
     def describe(self) -> str:
         if not self.reliable:
-            return "영상의 소리가 레벨 음원과 달라서 싱크를 확인하지 못했어요"
+            return "The video's sound differs from the level audio, so sync could not be checked"
         if abs(self.lag_ms) <= SYNC_FIX_THRESHOLD_MS:
-            return f"싱크가 맞아요 (차이 {self.lag_ms:+d}ms)"
-        return f"영상이 {abs(self.lag_ms)}ms {'늦어요' if self.lag_ms > 0 else '빨라요'}"
+            return f"In sync (difference {self.lag_ms:+d}ms)"
+        return f"The video is {abs(self.lag_ms)}ms {'late' if self.lag_ms > 0 else 'early'}"
 
 
 def measure_sync(video: str, audio: str) -> SyncResult:
@@ -172,7 +172,7 @@ def convert_ogv(src: str, dst: str, *, shift_ms: int = 0, max_height: int = MAX_
             progress(min(1.0, int(m.group(1)) / 1000 / total))
     err = proc.stderr.read().decode("utf-8", "replace")
     if proc.wait() != 0:
-        raise RuntimeError("영상 변환 실패: " + err[-400:])
+        raise RuntimeError("Video conversion failed: " + err[-400:])
     if progress:
         progress(1.0)
 
@@ -225,7 +225,7 @@ def rate_audio(src: str, dst: str, rate: float, keep_pitch: bool) -> None:
     r = _run([_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-vn", "-map", "0:a:0", "-af", af,
               "-c:a", "libmp3lame", "-b:a", "320k", dst])
     if r.returncode != 0:
-        raise RuntimeError("음원 배속 변환 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
+        raise RuntimeError("Audio rate conversion failed: " + r.stderr.decode("utf-8", "replace")[-400:])
 
 
 def rate_video(src: str, dst: str, rate: float, *, max_fps: int = MAX_FPS, progress=None) -> None:
@@ -246,4 +246,4 @@ def rate_video(src: str, dst: str, rate: float, *, max_fps: int = MAX_FPS, progr
             progress(min(1.0, int(m.group(1)) / 1000 / total))
     err = proc.stderr.read().decode("utf-8", "replace")
     if proc.wait() != 0:
-        raise RuntimeError("영상 배속 변환 실패: " + err[-400:])
+        raise RuntimeError("Video rate conversion failed: " + err[-400:])
