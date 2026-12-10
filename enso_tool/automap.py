@@ -208,6 +208,7 @@ GAP_VS_MEDIAN = 0.8  # 모인 간격이 난이도 보통 간격보다 이만큼�
 BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
 WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
 NOISE_T = 1.0      # 도형 고르기 무작위 세기
+SAME_GAP = 1.15    # 간격이 이 배 넘게 바뀌면 '다른 박자' (연타·빌드업을 끊는 기준)
 # 참고 맵 6개를 solo 로 바꿔 다시 배치했을 때 크기 비율이 원래 맵과 같아지도록 맞춘 값
 SIZE_ADJ: dict[int, float] = {1: -0.16, 2: -0.03, 3: 0.08, 4: 0.29, 5: 1.5, 6: 2.5}
 TAG_STREAM, TAG_BUILD, TAG_WIND = "ㅡ 연타", "ㅡ 빌드업", "ㅡ 마무리"
@@ -229,6 +230,7 @@ class Options:
     slider_shape: float = 0.3   # 슬라이더가 몰린 곳에서 롱노트 대신 같은 노트 수 도형으로 바꾸는 정도 (0~1)
     stream_long: set = field(default_factory=set)  # 롱노트로 바꾼 연타 구간 (시작 시간, 빌드업·마무리 포함)
     tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
+    slow_build_shapes: bool = True  # 연타보다 느린 빌드업·마무리는 ㅡ 대신 같은 노트 수 도형
 
     @property
     def prof(self) -> dict:
@@ -297,6 +299,30 @@ def fast_runs(times: list[int], opt: Options) -> list[tuple[int, int]]:
     return out
 
 
+def _same(a: float, b: float) -> bool:
+    return max(a, b) <= min(a, b) * SAME_GAP
+
+
+def same_gap_pieces(times: list[int], i: int, j: int) -> list[tuple[int, int]]:
+    """times[i..j] 를 같은 간격끼리 조각낸다 [(a, b)] (b 포함). 간격이 바뀌는 곳에서 끊는다."""
+    out, a = [], i
+    while a <= j:
+        b = a
+        if b < j:
+            ref = times[b + 1] - times[b]
+            while b < j and _same(times[b + 1] - times[b], ref):
+                b += 1
+        out.append((a, b))
+        a = b + 1
+    return out
+
+
+def stream_pieces(times: list[int], opt: Options) -> list[tuple[int, int]]:
+    """빠른 구간을 같은 간격끼리 나눈 조각 중 STREAM_MIN 개 이상 = ㅡ 연타 구간."""
+    return [(a, b) for i, j in fast_runs(times, opt) for a, b in same_gap_pieces(times, i, j)
+            if b - a + 1 >= STREAM_MIN]
+
+
 def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
     """lim(난이도 모인 간격) 이하로 이어지는 2~6개 묶음 [(i, j)]."""
     out: list[tuple[int, int]] = []
@@ -314,40 +340,61 @@ def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
 
 
 def mark_streams(times: list[int], bpm: float, opt: Options,
-                 lim: float | None = None) -> tuple[list[str], list, list]:
-    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호). 태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리.
-    lim 이 있으면 모인 노트(2~6개)는 빌드업·마무리로 가져가지 않는다 (모인 노트가 먼저)."""
+                 lim: float | None = None) -> tuple[list[str], list, list, list]:
+    """노트마다 (태그, 연타 구간 번호, 꺼 둔 구간 번호) + 도형으로 묶을 느린 빌드업·마무리 [(i, j, 이름)].
+    태그: '', ㅡ 연타, ㅡ 빌드업, ㅡ 마무리.
+    - 연타는 같은 간격끼리만 (간격이 바뀌면 다른 구간).
+    - 빌드업·마무리는 연타에 들어가는 간격과 같은 간격으로 이어진 노트만. 연타보다 느리면
+      (slow_build_shapes) ㅡ 대신 같은 노트 수 도형 하나로.
+    - lim 이 있으면 모인 노트(2~6개)는 빌드업·마무리로 가져가지 않는다 (모인 노트가 먼저)."""
     n = len(times)
     tag: list[str] = [""] * n
     sid: list = [None] * n
     off: list = [None] * n
+    shapes: list = []
     beat = _beat(bpm)
     near = beat * 1.1
     keep = {k for i, j in lim_runs(times, lim) for k in range(i, j + 1)}
-    for i, j in fast_runs(times, opt):
-        if j - i + 1 < STREAM_MIN:
-            continue
+    pieces = stream_pieces(times, opt)
+    core = {k for i, j in pieces for k in range(i, j + 1)}
+    taken: set = set()
+
+    def side(start, step, cap):
+        """연타 시작(끝) 노트에서 step 방향으로 같은 간격 노트들."""
+        k = start + step
+        if not 0 <= k < n:
+            return [], 0
+        ref = abs(times[start] - times[k])
+        if ref > near:
+            return [], 0
+        got = []
+        while 0 <= k < n and len(got) < cap and k not in core and k not in taken and k not in keep \
+                and _same(abs(times[k - step] - times[k]), ref):
+            got.append(k)
+            k += step
+        return sorted(got), ref
+
+    for i, j in pieces:
         key = times[i]
-        span = [i, j]
-        k, c = i - 1, 0
-        while k >= 0 and c < BUILD_N and not tag[k] and k not in keep and times[k + 1] - times[k] <= near:
-            span[0], k, c = k, k - 1, c + 1
-        k, c = j + 1, 0
-        while k < n and c < WIND_N and not tag[k] and k not in keep and times[k] - times[k - 1] <= near:
-            span[1], k, c = k, k + 1, c + 1
+        before, gb = side(i, -1, BUILD_N)
+        after, ga = side(j, +1, WIND_N)
+        taken.update(before + after)
         if not opt.streams or key in opt.stream_off:
-            for k in range(span[0], span[1] + 1):
+            for k in before + list(range(i, j + 1)) + after:
                 off[k] = key
             continue
         for k in range(i, j + 1):
             tag[k], sid[k] = TAG_STREAM, key
-        if opt.build:
-            for k in range(span[0], i):
-                tag[k], sid[k] = TAG_BUILD, key
-        if opt.wind:
-            for k in range(j + 1, span[1] + 1):
-                tag[k], sid[k] = TAG_WIND, key
-    return tag, sid, off
+        for part, gap, on, t, name in ((before, gb, opt.build, TAG_BUILD, "빌드업"),
+                                       (after, ga, opt.wind, TAG_WIND, "마무리")):
+            if not part or not on:
+                continue
+            if opt.slow_build_shapes and gap > opt.stream_ms:
+                shapes.append((part[0], part[-1], name))
+                continue
+            for k in part:
+                tag[k], sid[k] = t, key
+    return tag, sid, off, shapes
 
 
 # --------------------------------------------------------------------- 0-2. 모인 노트
@@ -364,12 +411,13 @@ def find_clusters(times: list[int], taken: list[bool], opt: Options, beat: float
     n = len(times)
     out: list[tuple[int, int]] = []
     used = list(taken)
-    for i, j in fast_runs(times, opt):
-        if any(used[k] for k in range(i, j + 1)):
-            continue
-        out.append((i, j))
-        for k in range(i, j + 1):
-            used[k] = True
+    for ri, rj in fast_runs(times, opt):
+        for i, j in same_gap_pieces(times, ri, rj):     # 같은 간격끼리만
+            if j == i or any(used[k] for k in range(i, j + 1)):
+                continue
+            out.append((i, j))
+            for k in range(i, j + 1):
+                used[k] = True
     if lim:
         i = 0
         while i < n:
@@ -719,21 +767,34 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     def flush():
         if not run:
             return
-        tags, sids, offs = mark_streams(run, bpm, opt, lim)
+        tags, sids, offs, bw = mark_streams(run, bpm, opt, lim)
         off_of.update({t: o for t, o in zip(run, offs) if o is not None})
+        bw_at = {i: (j, name) for i, j, name in bw}
         taken = [bool(t) for t in tags]
+        for i, j, _ in bw:
+            for k in range(i, j + 1):
+                taken[k] = True
         clusters = find_clusters(run, taken, opt, _beat(bpm), lim) if opt.clusters else []
         cl_at = {i: j for i, j in clusters}
         free: list[int] = []
         free_was = None
         i = 0
         while i < len(run):
-            if tags[i] or i in cl_at:
+            if tags[i] or i in cl_at or i in bw_at:
                 free_part(free, free_was)
                 free, free_was = [], None
-            if tags[i] and sids[i] in opt.stream_long:
+            if i in bw_at:
+                j, name = bw_at[i]
+                ts = run[i:j + 1]
+                gap = f", {ts[1] - ts[0]}ms" if len(ts) > 1 else ""
+                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), f"느린 {name} {len(ts)}개{gap} → 도형",
+                                        opt.tri_only):
+                    out.append(g)
+                i = j + 1
+                continue
+            if tags[i] == TAG_STREAM and sids[i] in opt.stream_long:
                 j = i
-                while j + 1 < len(run) and tags[j + 1] and sids[j + 1] == sids[i]:
+                while j + 1 < len(run) and tags[j + 1] == TAG_STREAM and sids[j + 1] == sids[i]:
                     j += 1
                 ts = run[i:j + 1]
                 n = len(ts)

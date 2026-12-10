@@ -91,12 +91,16 @@ class AutoTab(ttk.Frame):
         ttk.Checkbutton(r4, text="ㅡ 연타", variable=self.streams).pack(side="left", padx=(4, 0))
         ttk.Checkbutton(r4, text="ㅡ 빌드업", variable=self.build).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
-        ttk.Checkbutton(r4, text="   모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
+        self.slow_bw = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r4, text="(느리면 도형)", variable=self.slow_bw).pack(side="left", padx=(2, 0))
+        r4b = ttk.Frame(top)
+        r4b.pack(anchor="w", pady=2)
+        ttk.Checkbutton(r4b, text="모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
         self.tri_only = tk.BooleanVar(value=True)
-        ttk.Checkbutton(r4, text="모인 3개는 △ ▽ Z S만", variable=self.tri_only).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(r4b, text="모인 3개는 △ ▽ Z S만", variable=self.tri_only).pack(side="left", padx=(6, 0))
         self.cluster_first = tk.BooleanVar(value=True)
         if self.embedded:
-            ttk.Checkbutton(r4, text="모인 노트를 슬라이더보다 먼저", variable=self.cluster_first).pack(
+            ttk.Checkbutton(r4b, text="모인 노트를 슬라이더보다 먼저", variable=self.cluster_first).pack(
                 side="left", padx=(6, 0))
         r5 = ttk.Frame(top)
         r5.pack(anchor="w", pady=2)
@@ -177,7 +181,8 @@ class AutoTab(ttk.Frame):
                          build=bool(self.build.get()), wind=bool(self.wind.get()),
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
                          cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
-                         stream_long=self.stream_long, tri_only=bool(self.tri_only.get()))
+                         stream_long=self.stream_long, tri_only=bool(self.tri_only.get()),
+                         slow_build_shapes=bool(self.slow_bw.get()))
 
     def toggle_section(self):
         s = self.sel()

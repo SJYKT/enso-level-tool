@@ -92,17 +92,23 @@ def test_fast_stream_becomes_hline_with_buildup_and_winddown():
         times.append(t)
         t += 250
     ch = _chart(times)
-    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2))
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2, slow_build_shapes=False))
     by_t = {g.times[0]: g for g in groups if len(g.times) == 1}
     stream = times[6:14]
     assert all(by_t[x].stream == A.TAG_STREAM and by_t[x].cand.family == "HLine" for x in stream)
     assert [by_t[x].stream for x in times[3:6]] == [A.TAG_BUILD] * 3
     assert [by_t[x].stream for x in times[14:16]] == [A.TAG_WIND] * 2
     # 다시 뽑아도 ㅡ 연타는 그대로
-    A.reroll(groups, A.candidates(), 120, A.Options(seed=9))
+    A.reroll(groups, A.candidates(), 120, A.Options(seed=9, slow_build_shapes=False))
     assert all(by_t[x].cand.family == "HLine" for x in times[3:16])
     new = A.apply(ch, groups)
     assert new.solo_count == 0 and sorted(new.all_times) == times
+    # 기본: 연타보다 느린 빌드업(250ms 3개)·마무리(2개)는 같은 노트 수 도형 하나씩
+    groups = A.auto_map(ch, A.candidates(), 120, 0, A.Options(level=0.5, seed=2))
+    gs = {tuple(g.times): g for g in groups}
+    assert gs[tuple(times[3:6])].cand.notes == 3 and not gs[tuple(times[3:6])].stream
+    assert gs[tuple(times[14:16])].cand.notes == 2 and "마무리" in gs[tuple(times[14:16])].reason
+    assert sum(1 for g in groups if g.stream == A.TAG_STREAM) == 8
 
 
 def test_no_stream_option_and_clusters():
@@ -397,3 +403,27 @@ def test_tri_only_cluster_pool():
     fams = {g.cand.family for g in groups if len(g.times) == 3}
     assert fams <= {"Triangle", "TriInv", "ZigZag", "S"} and len(fams) >= 3
     assert any(p[0] == "S" for p in A.PRESETS)
+
+
+def test_stream_split_where_gap_changes():
+    # 110ms 8개 → 70ms 8개: 간격이 바뀌는 곳에서 연타 구간 둘. 끝에 140ms 하나 낀 것도 따로.
+    a = [2000 + 110 * k for k in range(8)]
+    b = [a[-1] + 70 * (k + 1) for k in range(8)]
+    times = [0, 1000] + a + b + [b[-1] + 135, 4500, 5500, 6500]
+    ch = _chart(times)
+    opt = A.Options(seed=1, level=1.0)
+    groups = A.auto_map(ch, A.candidates(), 120, 0, opt)
+    sids = {g.sid for g in groups if g.stream == A.TAG_STREAM}
+    assert len(sids) == 2
+    for sid in sids:
+        ts = [t for g in groups if g.stream == A.TAG_STREAM and g.sid == sid for t in g.times]
+        gaps = [y - x for x, y in zip(ts, ts[1:])]
+        assert max(gaps) <= min(gaps) * A.SAME_GAP
+    # 롱노트로 바꾸면 같은 간격 부분만
+    gi = next(i for i, g in enumerate(groups) if g.stream == A.TAG_STREAM)
+    lg = A.toggle_stream_long(ch, groups, gi, A.candidates(), 120, 0, opt)
+    long = next(g for g in lg if g.long_sid is not None)
+    gaps = [y - x for x, y in zip(long.times, long.times[1:])]
+    assert max(gaps) <= min(gaps) * A.SAME_GAP
+    new = A.apply(ch, lg)
+    assert sorted(new.all_times) == times and new.solo_count == 0
