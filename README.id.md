@@ -93,7 +93,9 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 - **Stream yang sangat cepat** (7 not atau lebih) menjadi bentuk ㅡ 1 not, digambar dengan menggeser mouse ke satu arah sambil menekan Z berulang.
   2 sampai 3 not sebelum stream diberi ㅡ sebagai build-up dan 2 not sesudahnya ㅡ sebagai penutup, jadi awal dan akhir stream terlihat. Matikan opsinya untuk memakai bentuk biasa.
 - Triplet cepat memakai bentuk yang mengalir seperti segitiga dan Z; ritme yang berulang memakai bentuk yang sama.
-- Secara bawaan hanya bentuk bawaan yang dipakai. Centang kotaknya untuk juga memakai varian balik/putar dan bentukmu dari tab 5.
+- **쓸 도형·비율 고르기…** (pilih bentuk dan bobot, v0.6.9): menampilkan bentuk bawaan game dan bentukmu dari tab 5. Hanya bentuk yang dicentang yang dipakai, dan tiap bentuk punya bobot (bawaan 1, 0,1–3). Dengan 0,1 sebuah bentuk muncul sekitar sepersepuluh kalinya.
+  Bentuk rekomendasi seperti ▽ atau bintang enam hanya dipakai selama ada di bentukmu di tab 5. Jika semua bentuk dengan jumlah not tertentu dimatikan, kelompok itu dipecah ke jumlah yang bisa dipakai (mis. 6 → 3+3). Pilihan disimpan dan dipakai bersama tab 3 dan 7.
+  Centang kotak varian untuk menampilkan varian balik/putar juga. Long note mengikuti garis yang dicentang (ㅡ ㅣ ↘ ↙) dan bobotnya.
 - **스타일 배우기** (belajar gaya): pilih map milikmu (.ensz, boleh beberapa) dan penempatan berikutnya mengikuti statistiknya.
   Sampel kecil dicampur dengan gaya bawaan. **기본 스타일로** mengembalikan ke gaya bawaan.
 - **Beberapa tingkat kesulitan**: pilih kesulitan, tempatkan otomatis, tekan **이 난이도 저장** (simpan kesulitan ini), pilih kesulitan lain (tabel dikosongkan), tempatkan dan simpan lagi,

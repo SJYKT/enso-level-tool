@@ -58,6 +58,7 @@ class Cand:
     enabled: bool = True
     family: str = ""         # 원래 기본 도형 이름 (변형 포함)
     spam: int = 0            # 롱노트(선 왕복): 노트 수
+    weight: float = 1.0      # 사용 비율 (1 = 보통, 0.1 = 약 10분의 1만)
 
     @property
     def notes(self) -> int:
@@ -170,7 +171,26 @@ def _variants(c: Cand) -> list[Cand]:
     return out
 
 
+def _same_pts(a, b) -> bool:
+    return len(a) == len(b) and all(abs(x1 - x2) < 2e-3 and abs(y1 - y2) < 2e-3 for (x1, y1), (x2, y2) in zip(a, b))
+
+
+def preset_family(s: CustomShape) -> str | None:
+    """내 도형이 추천 도형(▽, M, 별 …)과 같은 모양이면 그 이름."""
+    pts = _norm_pts(s.points)
+    for fam, _lab, ppts, closed in PRESETS:
+        if bool(s.closed) == closed and _same_pts(pts, _norm_pts(ppts)):
+            return fam
+    return None
+
+
+def mine_key(name: str) -> str:
+    return f"m:{name}"
+
+
 def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = False) -> list[Cand]:
+    """고를 수 있는 도형. my_shapes = 5번 탭 내 도형 (None 이면 추천 도형을 모두 넣은 기본 상태).
+    추천 도형(▽, 육각별 …)은 내 도형에 있을 때만 후보가 된다."""
     out: list[Cand] = []
     seen = set()
 
@@ -186,11 +206,19 @@ def candidates(my_shapes: list[CustomShape] | None = None, variants: bool = Fals
     base = [_builtin_cand(n, p) for n, p in BUILTIN.items()]
     for c in base:
         add(c)
-    for c in _preset_cands():
-        add(c)
-    for i, s in enumerate(my_shapes or []):
-        if s.notes >= 1:
-            add(Cand(f"m:{i}:{s.name}", f"★ {s.name}", "custom", _norm_pts(s.points), s.closed, "mine"))
+    if my_shapes is None:
+        for c in _preset_cands():
+            add(c)
+    used_fam = set()
+    for s in my_shapes or []:
+        if s.notes < 1:
+            continue
+        fam = preset_family(s)
+        if fam and fam not in used_fam:
+            used_fam.add(fam)
+            add(Cand(f"p:{fam}", f"★ {s.name}", "custom", _norm_pts(s.points), s.closed, "preset", family=fam))
+        else:
+            add(Cand(mine_key(s.name), f"★ {s.name}", "custom", _norm_pts(s.points), s.closed, "mine"))
     if variants:
         for c in base:
             for v in _variants(c):
@@ -208,6 +236,7 @@ GAP_VS_MEDIAN = 0.8  # 모인 간격이 난이도 보통 간격보다 이만큼�
 BUILD_N = 3         # 연타 앞 ㅡ 빌드업 노트 수
 WIND_N = 2          # 연타 뒤 ㅡ 마무리 노트 수
 NOISE_T = 1.0      # 도형 고르기 무작위 세기
+WEIGHT_K = 1.35    # 사용 비율 세기 (반복 구간 맞추기 등이 섞여도 0.1 → 약 10분의 1이 되게 맞춤)
 SAME_GAP = 1.25    # 간격이 이 배 넘게 바뀌면 '다른 박자' (1/4↔1/3박 = 1.33배는 나뉘고, 손으로 찍은 오차는 같게)
 # 참고 맵 6개를 solo 로 바꿔 다시 배치했을 때 크기 비율이 원래 맵과 같아지도록 맞춘 값
 SIZE_ADJ: dict[int, float] = {1: -0.16, 2: -0.03, 3: 0.08, 4: 0.29, 5: 1.5, 6: 2.5}
@@ -1049,10 +1078,49 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     # 슬라이더가 몰린 곳은 롱노트 일부를 같은 노트 수 도형으로 (묶을 때 정하고, 전체 다시 뽑기 때 다시 정함)
     for gi, g in enumerate(out):
         p = slider_shape_share(out, gi, opt)
-        if p > 0 and random.Random(opt.seed * 7919 + g.start).random() < p:
+        if p > 0 and len(g.times) in sizes and random.Random(opt.seed * 7919 + g.start).random() < p:
             g.long = False
             g.pool = {k: w for k, w in cluster_pool(len(g.times), opt.tri_only).items() if not k.startswith("long:")}
             g.why0 = f"슬라이더 많음 → 도형 ({len(g.times)}칸)"
+    return split_unavailable(out, sizes)
+
+
+def _split_sizes(n: int, sizes: set[int]) -> list[int] | None:
+    """n 을 쓸 수 있는 노트 수로 나눈다: 덩어리 수가 적고 고른 것 (6 → 3+3, 5 → 3+2)."""
+    best: dict[int, list[int]] = {0: []}
+    for k in range(1, n + 1):
+        opts = [best[k - s] + [s] for s in sizes if s <= k and (k - s) in best]
+        if opts:
+            best[k] = min(opts, key=lambda p: (len(p), max(p) - min(p)))
+    p = best.get(n)
+    return sorted(p, reverse=True) if p else None
+
+
+def split_unavailable(groups: list[Group], sizes: set[int]) -> list[Group]:
+    """켜 둔 도형 중에 그 노트 수가 없으면 쓸 수 있는 노트 수로 나눈다 (예: 6노트 도형을 다 끄면 3+3)."""
+    if not sizes:
+        return groups
+    out = []
+    for g in groups:
+        n = len(g.times)
+        if g.fixed or g.stream or g.long or g.cand is not None or n in sizes:
+            out.append(g)
+            continue
+        parts = _split_sizes(n, sizes)
+        if not parts:
+            out.append(g)
+            continue
+        k = 0
+        for sz in parts:
+            ts = g.times[k:k + sz]
+            k += sz
+            why = (g.why0 + " · " if g.why0 else "") + f"{n}노트 도형이 꺼져 있어 나눔"
+            ng = Group(ts, reason=why, why0=why, was_sid=g.was_sid, no_u=g.no_u and sz == 3)
+            if g.pool is not None:
+                ng.pool = {k2: w for k2, w in cluster_pool(sz, False).items() if not k2.startswith("long:")} \
+                    if sz != 3 else dict(TRI_ONLY_POOL) if any(x in g.pool for x in TRI_ONLY_POOL) else \
+                    cluster_pool(sz, False)
+            out.append(ng)
     return out
 
 
@@ -1112,6 +1180,8 @@ def cand_cost(c: Cand, times: list[int], gb: float, ga: float, opt: Options,
     else:
         f = max(fam.get(c.family, 0.0), 0.02)
     cost, reason = -math.log(max(f, 1e-4)), ""
+    if c.weight != 1.0:     # 사용자가 정한 사용 비율 (잡음 세기만큼 곱해서 빈도가 비율대로)
+        cost -= WEIGHT_K * math.log(max(0.01, c.weight))
     if c.kind == "variant":
         cost += 0.8
     vmax = opt.vmax
@@ -1169,21 +1239,33 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
             counterpart[i] = last_seen[key]
         last_seen[key] = i
     by_key = {c.key: c for c in cands if c.enabled}
+    line_w = {c.family: c.weight for c in cands if c.kind == "builtin" and c.family in LINES and c.enabled}
     long_cache: dict = {}
 
     def pool_options(pool: dict, n: int) -> list[tuple[Cand, float]]:
         res = []
+        has_shape = False
         for k, w in pool.items():
+            if not k.startswith("long:"):
+                has_shape = True
             if k == "mine":
                 mine = [c for c in cands if c.enabled and c.kind == "mine" and c.notes == n]
                 res += [(c, w / len(mine)) for c in mine]
             elif k.startswith("long:"):
                 _, fam, cnt = k.split(":")
+                if line_w and fam not in line_w:
+                    continue        # 끈 선 방향은 롱노트에도 안 쓴다 (선을 다 끄면 모두 허용)
                 if k not in long_cache:
                     long_cache[k] = long_cand(fam, int(cnt))
-                res.append((long_cache[k], w))
+                res.append((long_cache[k], w * line_w.get(fam, 1.0)))
             elif k in by_key and by_key[k].notes == n:
                 res.append((by_key[k], w))
+        if has_shape and not any(c.kind != "long" for c, _ in res):
+            # 규칙에 있는 도형을 모두 껐으면 켜 둔 같은 노트 수 도형으로
+            alt = by_n.get(n, [])
+            if opt.tri_only and n == 3:
+                alt = [c for c in alt if c.family not in NO_U_FAMILIES] or alt
+            res += [(c, 1.0 / len(alt)) for c in alt]
         tot = sum(w for _, w in res) or 1.0
         return [(c, w / tot) for c, w in res]
 
@@ -1226,6 +1308,8 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
             options = by_n.get(len(g.times), [])
             if g.no_u:      # 빠른 구간 3노트는 U·∩ 대신 △ ▽ Z S 등
                 options = [c for c in options if c.family not in NO_U_FAMILIES] or options
+        if not options and len(g.times) == 1:     # 한 노트 선을 다 꺼도 빈칸으로 두지 않는다
+            options = [c for c in cands if c.kind == "builtin" and c.family == "HLine"]
         if not options:
             for s in states:
                 s.picks = s.picks + [None]

@@ -93,7 +93,9 @@ and the audio (for video editing). All three use the exact same audio file, so t
 - **Very fast streams** (7 notes or more) become 1-note ㅡ shapes, drawn by sliding the mouse one way while tapping Z.
   2 to 3 notes before a stream get ㅡ as a build-up and 2 notes after it get ㅡ as a wind-down, so you can see the stream coming and ending. Untick the option to use normal shapes.
 - Fast triplets prefer flowing shapes such as triangles and Z; repeated rhythms reuse the same shape.
-- Only built-in shapes are used by default. Tick the boxes to also use flipped/rotated variants and your shapes from tab 5.
+- **쓸 도형·비율 고르기…** (pick shapes and weights, v0.6.9): lists the game's built-in shapes and your shapes from tab 5. Only ticked shapes are used, and each has a weight (default 1, 0.1–3). At 0.1 a shape shows up about a tenth as often.
+  Preset shapes such as ▽ or the six-point star are used only while they are in your tab 5 shapes. If every shape with some note count is off, those groups are split into counts you can use (e.g. 6 → 3+3). The choice is saved and shared by tabs 3 and 7.
+  Tick the variants box to list flipped/rotated variants too. Long notes follow the ticked lines (ㅡ ㅣ ↘ ↙) and their weights.
 - **스타일 배우기** (learn style): pick your own maps (.ensz, several allowed) and the next placement follows their statistics.
   Small samples are blended with the default style. **기본 스타일로** goes back to the default.
 - **Several difficulties**: pick a difficulty, auto-place, press **이 난이도 저장** (save this difficulty), pick another difficulty (the table clears), place and save again,

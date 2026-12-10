@@ -29,7 +29,6 @@ class AutoTab(ttk.Frame):
         self.level: Level | None = None
         self.groups: list[A.Group] = []
         self.cands: list[A.Cand] = []
-        self.disabled: set[str] = set()
         self.seed = 1
         self.names: list[str] = []          # 난이도 실제 이름 (콤보에는 ✓ 표시가 붙는다)
         self.orig: dict = {}                # 열었을 때의 채보 (저장 취소용, 자동 배치는 항상 이것 기준)
@@ -77,12 +76,11 @@ class AutoTab(ttk.Frame):
         r3 = ttk.Frame(top)
         r3.pack(anchor="w", pady=2)
         self.use_var = tk.BooleanVar(value=False)
-        self.use_mine = tk.BooleanVar(value=False)
         ttk.Checkbutton(r3, text="기본 도형의 뒤집기/회전/역방향도 쓰기", variable=self.use_var,
                         command=self.rebuild_cands).pack(side="left")
-        ttk.Checkbutton(r3, text="5번 탭의 내 도형도 쓰기", variable=self.use_mine,
-                        command=self.rebuild_cands).pack(side="left", padx=10)
-        ttk.Button(r3, text="쓸 도형 고르기…", command=self.pick_cands).pack(side="left")
+        ttk.Button(r3, text="쓸 도형·비율 고르기…", command=self.pick_cands).pack(side="left", padx=(10, 0))
+        self.cands_lbl = ttk.Label(r3, text="", style="Hint.TLabel")
+        self.cands_lbl.pack(side="left", padx=6)
         r4 = ttk.Frame(top)
         r4.pack(anchor="w", pady=2)
         self.streams = tk.BooleanVar(value=True)
@@ -175,6 +173,8 @@ class AutoTab(ttk.Frame):
                   style="Warn.TLabel", wraplength=940).pack(anchor="w")
         self.rebuild_cands()
         self.show_style()
+        # 5번 탭에서 도형을 바꾸고 돌아오면 목록 숫자도 맞춘다
+        self.bind("<Map>", lambda e: self.rebuild_cands() if e.widget is self else None, add="+")
 
     # ------------------------------------------------------------------
     def opt(self) -> A.Options:
@@ -318,10 +318,21 @@ class AutoTab(ttk.Frame):
         self.show_style()
 
     def rebuild_cands(self):
-        mine = self.app.tab_shapes.lib.shapes if (self.use_mine.get() and hasattr(self.app, "tab_shapes")) else []
+        """게임 기본 도형 + 5번 탭 내 도형. '쓸 도형 고르기'에서 체크한 것만, 정한 비율대로."""
+        mine = self.app.tab_shapes.lib.shapes if hasattr(self.app, "tab_shapes") else None
         self.cands = A.candidates(mine, self.use_var.get())
+        st = self.app.settings
+        off = set(st.shape_off or [])
+        wts = st.shape_weight or {}
         for c in self.cands:
-            c.enabled = c.key not in self.disabled
+            c.enabled = c.key not in off
+            try:
+                c.weight = max(0.1, min(3.0, float(wts.get(c.key, 1.0))))
+            except (TypeError, ValueError):
+                c.weight = 1.0
+        if hasattr(self, "cands_lbl"):
+            n = sum(1 for c in self.cands if c.enabled)
+            self.cands_lbl.config(text=f"쓰는 도형 {n}개 / {len(self.cands)}개")
 
     def open(self):
         if self.saved and not messagebox.askyesno(
@@ -573,11 +584,18 @@ class AutoTab(ttk.Frame):
 
     def pick_cands(self):
         self.rebuild_cands()
-        dlg = CandPicker(self, self.cands, "자동 배치에 쓸 도형 (체크 해제하면 안 써요)", single=False)
+        dlg = CandPicker(self, self.cands, "자동 배치에 쓸 도형 (체크한 것만 써요, 비율 1 = 보통, 0.1 = 약 10분의 1)",
+                         single=False)
         self.wait_window(dlg)
         if dlg.result is not None:
             on = {c.key for c in dlg.result}
-            self.disabled = {c.key for c in self.cands if c.key not in on}
+            st = self.app.settings
+            shown = {c.key for c in self.cands}
+            st.shape_off = sorted((set(st.shape_off or []) - shown) | {k for k in shown if k not in on})
+            wts = {k: v for k, v in (st.shape_weight or {}).items() if k not in shown}
+            wts.update({k: v for k, v in dlg.weights.items() if abs(v - 1.0) > 1e-9})
+            st.shape_weight = wts
+            st.save()
             self.rebuild_cands()
 
     def show_intro(self):
@@ -654,6 +672,8 @@ class CandPicker(tk.Toplevel):
         cv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.vars = []
+        self.wvars = []
+        self.weights: dict = {}
         ordered = sorted(cands, key=lambda c: (c.notes, c.kind != "mine", c.kind != "builtin", c.label))
         for i, c in enumerate(ordered):
             f = ttk.Frame(inner, padding=3)
@@ -667,6 +687,13 @@ class CandPicker(tk.Toplevel):
                 ttk.Button(f, text=txt, command=lambda c=c: self.pick(c)).pack(fill="x")
             else:
                 ttk.Checkbutton(f, text=txt, variable=v).pack()
+                wf = ttk.Frame(f)
+                wf.pack()
+                ttk.Label(wf, text="비율").pack(side="left")
+                w = tk.StringVar(value=f"{c.weight:g}")
+                ttk.Spinbox(wf, from_=0.1, to=3.0, increment=0.1, width=5, textvariable=w,
+                            format="%.1f").pack(side="left", padx=2)
+                self.wvars.append((w, c))
             self.vars.append((v, c))
         if not single:
             bf = ttk.Frame(self, padding=PAD)
@@ -674,8 +701,9 @@ class CandPicker(tk.Toplevel):
             ttk.Button(bf, text="확인", style="Accent.TButton", command=self.ok).pack(side="right")
             ttk.Button(bf, text="취소", command=self.destroy).pack(side="right", padx=4)
             ttk.Button(bf, text="모두 켜기", command=lambda: [v.set(True) for v, _ in self.vars]).pack(side="left")
-            ttk.Button(bf, text="기본 도형만", command=lambda: [v.set(c.kind != "variant") for v, c in self.vars]).pack(
+            ttk.Button(bf, text="모두 끄기", command=lambda: [v.set(False) for v, _ in self.vars]).pack(
                 side="left", padx=4)
+            ttk.Button(bf, text="비율 모두 1로", command=lambda: [w.set("1") for w, _ in self.wvars]).pack(side="left")
         self.grab_set()
 
     def pick(self, c):
@@ -684,4 +712,10 @@ class CandPicker(tk.Toplevel):
 
     def ok(self):
         self.result = [c for v, c in self.vars if v.get()]
+        for w, c in self.wvars:
+            try:
+                x = float(w.get().replace(",", "."))
+            except ValueError:
+                x = c.weight
+            self.weights[c.key] = round(max(0.1, min(3.0, x)), 2)
         self.destroy()

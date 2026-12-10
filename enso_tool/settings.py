@@ -48,6 +48,8 @@ class Settings:
     intro_handle: str = ""         # 소개 글 Mapped By (@아이디)
     presets_added: bool = False    # 추천 도형을 내 도형에 넣었는지
     presets_seeded: list = field(default_factory=list)   # 내 도형에 넣은 추천 도형 이름 (지운 건 다시 안 넣음)
+    shape_off: list = field(default_factory=list)        # 자동 도형에 안 쓰는 도형 키 (쓸 도형 고르기)
+    shape_weight: dict = field(default_factory=dict)     # 도형 키 → 사용 비율 (기본 1)
 
     @classmethod
     def load(cls) -> "Settings":

@@ -543,3 +543,42 @@ def test_speed_three_notes_never_u():
             if len(g.times) == 3:
                 seen.add(g.cand.family)
     assert seen and not seen & {"U", "UInv"}
+
+
+def test_presets_only_from_my_shapes():
+    from enso_tool.shapes import CustomShape
+    lib = [s for s in A.preset_shapes() if "육각" not in s.name]      # 육각별·육각형을 지운 내 도형
+    lib.append(CustomShape("내꺼", [[0, 0], [1, 0.2], [0.3, 1], [1, 1], [0, 0.6], [0.5, 0.5], [0.2, 0.1]], False))
+    cands = A.candidates(lib)
+    keys = {c.key for c in cands}
+    assert "p:Star6" not in keys and "p:Hexagon" not in keys
+    assert {"p:TriInv", "p:S", "p:Star5", "m:내꺼"} <= keys
+    # 모인 6개도 육각별·육각형 없이 (켜 둔 6노트 도형으로)
+    times = [t0 + d for t0 in range(0, 20000, 1000) for d in (0, 80, 160, 240, 320, 400)]
+    for seed in range(3):
+        groups = A.auto_map(_chart(times), cands, 120, 0, A.Options(seed=seed))
+        fams = {g.cand.family for g in groups if g.cand}
+        assert not fams & {"Star6", "Hexagon"}
+    # 끈 도형은 안 나온다
+    for c in cands:
+        c.enabled = c.family not in ("Triangle", "ZigZag")
+    groups = A.auto_map(_chart([t0 + d for t0 in range(0, 20000, 1000) for d in (0, 90, 180)]), cands, 120, 0,
+                        A.Options(seed=1))
+    fams = {g.cand.family for g in groups if len(g.times) == 3}
+    assert fams and not fams & {"Triangle", "ZigZag", "U", "UInv"}
+
+
+def test_shape_weight_lowers_use():
+    times = [t0 + d for t0 in range(0, 60000, 1000) for d in (0, 90, 180)]
+    def count(w):
+        n = 0
+        for seed in range(4):
+            cands = A.candidates()
+            for c in cands:
+                if c.family == "Triangle":
+                    c.weight = w
+            n += sum(1 for g in A.auto_map(_chart(times), cands, 120, 0, A.Options(seed=seed))
+                     if g.cand.family == "Triangle")
+        return n
+    full, low = count(1.0), count(0.1)
+    assert full > 40 and low <= full * 0.2
