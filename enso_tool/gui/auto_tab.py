@@ -17,6 +17,11 @@ def _fmt(ms: int) -> str:
     return f"{ms // 60000}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"
 
 
+def _dur(ms: int) -> str:
+    sec = ms / 1000
+    return f"{int(sec // 60)}분 {sec % 60:04.1f}초" if sec >= 60 else f"{sec:.1f}초"
+
+
 class AutoTab(ttk.Frame):
     def __init__(self, nb, app, embedded: bool = False, before_output=None):
         super().__init__(nb)
@@ -102,6 +107,11 @@ class AutoTab(ttk.Frame):
         ttk.Label(r4, text="빡세게").pack(side="left")
         self.strict_lbl = ttk.Label(r4, text="", style="Hint.TLabel")
         self.strict_lbl.pack(side="left", padx=6)
+        r4s = ttk.Frame(top)
+        r4s.pack(anchor="w", pady=(0, 2))
+        self.stats_lbl = ttk.Label(r4s, text="", style="Warn.TLabel")
+        self.stats_lbl.pack(side="left")
+        self._secs, self._secs_key = [], None
         self.show_strict()
         r4b = ttk.Frame(top)
         r4b.pack(anchor="w", pady=2)
@@ -200,9 +210,41 @@ class AutoTab(ttk.Frame):
                          stream_strict=float(self.strict_v.get()))
 
     def show_strict(self):
-        m = A.Options(stream_strict=float(self.strict_v.get())).long_min
+        strict = float(self.strict_v.get())
+        m = A.Options(stream_strict=strict).long_min
         self.strict_lbl.configure(text="연타 롱노트 안 함 (2~6개 도형으로 쪼갬)" if m == float("inf")
                                   else f"연타 {math.ceil(m)}개 이상만 롱노트")
+        if not hasattr(self, "stats_lbl"):
+            return
+        secs = self._stream_secs()
+        if secs is None:
+            self.stats_lbl.configure(text="")
+            return
+        st = A.stream_summary(secs, strict)
+        a, lo, sp = st["all"], st["long"], st["split"]
+        if not a["sections"]:
+            self.stats_lbl.configure(text=f"{self.cur_name}: 연타 구간 없음")
+            return
+        self.stats_lbl.configure(text=(
+            f"{self.cur_name}: 연타 {a['sections']}구간 · {a['notes']}노트 · 총 {_dur(a['ms'])}   →   "
+            f"롱노트 {lo['sections']}구간 {lo['notes']}노트 ({_dur(lo['ms'])})  /  "
+            f"쪼갬 {sp['sections']}구간 {sp['notes']}노트 ({_dur(sp['ms'])})"))
+
+    def _stream_secs(self):
+        """지금 난이도의 연타 구간 (설정이 바뀔 때만 다시 계산)."""
+        if self.level is None or not self.cur_name or self.cur_name not in self.orig:
+            return None
+        if not self.cands:
+            self.rebuild_cands()
+        o = self.opt()
+        key = (self.cur_name, id(self.orig[self.cur_name]), frozenset(o.stream_long), frozenset(o.stream_short),
+               frozenset(o.stream_off), o.streams, o.build, o.wind, o.clusters, o.cluster_first, o.tri_only,
+               o.slow_build_shapes, tuple(sorted({c.notes for c in self.cands if c.enabled})))
+        if key != self._secs_key:
+            bpm, beat0 = self.bpm_beat0(self.cur_name)
+            self._secs = A.stream_sections(self.orig[self.cur_name], self.cands, bpm, beat0, o)
+            self._secs_key = key
+        return self._secs
 
     def save_strict(self):
         self.app.settings.stream_strict = round(float(self.strict_v.get()), 3)
@@ -416,6 +458,7 @@ class AutoTab(ttk.Frame):
         else:
             st = ""
         self.state_lbl.configure(text=st + (f"   저장한 난이도 {len(self.saved)}개" if self.saved else ""))
+        self.show_strict()
 
     def confirm_discard(self) -> bool:
         if not self.groups:

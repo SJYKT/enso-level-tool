@@ -104,3 +104,17 @@ def test_strict_sizes_never_leave_one():
         for _ in range(20):
             sz = A.strict_sizes(n, rng)
             assert sum(sz) == n and all(2 <= k <= 6 for k in sz)
+
+
+def test_stream_sections_summary():
+    times = [0, 500] + [1000 + 100 * k for k in range(8)] + [3000, 3500] + [4000 + 100 * k for k in range(20)] + [7000]
+    ch = _chart(times)
+    secs = A.stream_sections(ch, A.candidates(), 120, 0, A.Options(seed=1, stream_strict=1.0))
+    assert [(x.notes, x.ms) for x in secs] == [(8, 700), (20, 1900)]
+    st = A.stream_summary(secs, 0.0)
+    assert st["all"] == {"sections": 2, "notes": 28, "ms": 2600}
+    assert st["long"]["sections"] == 2 and st["split"]["sections"] == 0
+    st = A.stream_summary(secs, 0.5)          # 14개 이상만 롱노트
+    assert (st["long"]["notes"], st["split"]["notes"], st["split"]["ms"]) == (20, 8, 700)
+    st = A.stream_summary(secs, 1.0)
+    assert st["long"]["sections"] == 0 and st["split"]["notes"] == 28

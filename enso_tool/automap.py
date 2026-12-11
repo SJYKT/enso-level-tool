@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import copy
 import math
 import random
 from dataclasses import dataclass, field
@@ -1459,6 +1460,42 @@ def mark_warnings(groups: list[Group], opt: Options) -> int:
         if g.warn:
             count += 1
     return count
+
+
+@dataclass
+class StreamSection:
+    sid: int
+    notes: int
+    start: int
+    end: int
+    forced: bool = False     # '이 연타 롱노트로'로 직접 롱노트로 정한 구간
+
+    @property
+    def ms(self) -> int:
+        return self.end - self.start
+
+
+def stream_sections(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[StreamSection]:
+    """롱노트 후보 연타 구간 (판정 세기와 상관없이 전부). ㅡ 로 둔 구간은 뺀다."""
+    o = copy.copy(opt)
+    o.stream_strict = 0.0
+    sizes = {c.notes for c in cands if c.enabled}
+    out = []
+    for g in make_groups(chart, sizes, bpm, beat0, o, None, hline_cand(cands)):
+        if g.long_sid is not None:
+            out.append(StreamSection(g.long_sid, len(g.times), g.times[0], g.times[-1], g.long_sid in opt.stream_long))
+    return out
+
+
+def stream_summary(secs: list[StreamSection], strict: float) -> dict:
+    """판정 세기 strict 에서 롱노트가 될 구간 / 쪼갤 구간 통계."""
+    m = Options(stream_strict=strict).long_min
+    long = [x for x in secs if x.forced or x.notes >= m]
+    split = [x for x in secs if not (x.forced or x.notes >= m)]
+
+    def agg(xs):
+        return {"sections": len(xs), "notes": sum(x.notes for x in xs), "ms": sum(x.ms for x in xs)}
+    return {"all": agg(secs), "long": agg(long), "split": agg(split), "long_min": m}
 
 
 def auto_map(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[Group]:
