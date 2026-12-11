@@ -41,7 +41,12 @@ jobs:
       - name: Download ffmpeg (gyan.dev essentials, includes libtheora + libmp3lame)
         shell: pwsh
         run: |
-          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
+          $ok = $false
+          foreach ($i in 1..5) {
+            try { Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip; $ok = $true; break }
+            catch { Write-Host "ffmpeg download failed (try $i): $_"; Start-Sleep -Seconds (30 * $i) }
+          }
+          if (-not $ok) { exit 1 }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_raw
           New-Item -ItemType Directory -Force ffmpeg | Out-Null
           $bin = Get-ChildItem ffmpeg_raw -Recurse -Filter ffmpeg.exe | Select-Object -First 1
