@@ -365,6 +365,10 @@ class EditLevelTab(ttk.Frame):
         ttk.Button(bf, text=".ensz 열기", command=self.open_ensz).pack(side="left")
         self.olz_btn = ttk.Button(bf, text="같은 폴더의 .olz도 열기 (선택)", command=self.open_olz, state="disabled")
         self.olz_btn.pack(side="left", padx=6)
+        self.merge_btn = ttk.Button(bf, text="다른 레벨에서 난이도 가져오기…", command=self.merge, state="disabled")
+        self.merge_btn.pack(side="left", padx=6)
+        self.split_btn = ttk.Button(bf, text="난이도 나누기…", command=self.split, state="disabled")
+        self.split_btn.pack(side="left")
         self.src_label = ttk.Label(top, text="채보(타이밍과 도형)는 여기서 바뀌지 않아요. .olz를 같이 열면 osu!의 타이밍 포인트(BPM 변화 등)가 출력 .olz에 유지돼요.",
                                    style="Hint.TLabel", wraplength=900)
         self.src_label.pack(anchor="w")
@@ -399,6 +403,23 @@ class EditLevelTab(ttk.Frame):
         self.out_btn.configure(state="normal")
         self.olz_btn.configure(state="normal")
         self.intro_btn.configure(state="normal")
+        self.merge_btn.configure(state="normal")
+        self.split_btn.configure(state="normal")
+
+    def merge(self):
+        from .merge_dialog import start_merge
+
+        def merged(added):
+            self.form._refresh_diffs()
+            self.form.tree.selection_set(added[-1])
+            self.form.tree.see(added[-1])
+            messagebox.showinfo("가져오기", f"난이도 {len(added)}개를 붙였어요: {', '.join(added)}\n"
+                                "▲▼로 순서를 정하고 출력하세요.", parent=self)
+        start_merge(self, self.form, merged)
+
+    def split(self):
+        from .merge_dialog import start_split
+        start_split(self, self.form, self.app)
 
     def open_olz(self):
         p = ask_open(self, ".olz 선택", OSU_TYPES)

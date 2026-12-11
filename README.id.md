@@ -18,7 +18,7 @@ Saat pertama kali dibuka, atur folder simpan dan nama mapper di tab **설정 (Pe
 | Tab | Masukan | Fungsinya |
 | --- | --- | --- |
 | 1. 새 레벨 (Level baru) | Beatmap osu! (.olz/.osz), mp4, atau file audio | Mengambil judul, gambar, dan audio. Kolom yang tidak ada di osu! (warna, nilai kesulitan, dll.) ditandai kuning supaya bisa dicek sebelum level dibuat |
-| 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai, nama dan **urutan** kesulitan, warna bentuk sebanyak apa pun, posisi akhir lagu; menambah atau menghapus video (sinkronisasi dicek otomatis) |
+| 2. 레벨 수정 (Edit level) | File .ensz yang sudah ada (+ .olz, opsional) | Mengubah judul, gambar, nilai, nama dan **urutan** kesulitan, warna bentuk sebanyak apa pun, posisi akhir lagu; menambah atau menghapus video (sinkronisasi dicek otomatis); **menggabungkan** kesulitan dari level lain dan **memisahkan** kesulitan |
 | 3. 한 번에 만들기 (Sekaligus) | Beatmap osu! standard (.olz/.osz) | Cek info level → bentuk otomatis per kesulitan → ekspor, semua di satu tab. Slider jadi long note |
 | 4. 채보 넣기 (Masukkan chart) | .ensz + .olz yang sudah diedit di osu! | Memasukkan timing kolom 1 per kesulitan; bentuk yang timingnya hanya sedikit berubah tetap dipertahankan |
 | 5. 도형 (Bentuk) | Gambar sendiri, atau ambil dari .ensz/.enso | Simpan bentuk kustom favorit, buat variasi (balik/putar/urutan terbalik), overlay yang selalu di atas ENSO |
@@ -37,6 +37,16 @@ dan audio (untuk mengedit video). Ketiganya memakai file audio yang sama persis,
 4. Buka `.ensz` yang baru di editor level ENSO, atur bentuknya, lalu ekspor. Bentuk favorit bisa dipasang lewat overlay di tab **Bentuk**.
    Setelah ekspor, impor lagi .ensz itu lewat **Impor** di layar utama game, kalau tidak daftar level game tetap memakai salinan lama.
 5. Untuk video, letakkan audio hasil ekspor di detik 0 pada timeline editor video, ekspor mp4 **beserta suaranya**, lalu tambahkan di **Edit level**.
+
+## Menggabungkan dan memisahkan kesulitan (tab Edit level)
+
+- **다른 레벨에서 난이도 가져오기… (Ambil kesulitan dari level lain)**: menambahkan kesulitan dari file .ensz lain (bisa beberapa sekaligus) ke level yang sedang dibuka.
+  Info level (judul, latar, video, warna, BPM) dan audio diambil dari level yang dibuka. Kesulitan yang diambil masuk ke bawah tabel; atur urutan dengan ▲▼ lalu ekspor.
+  - Nama yang bentrok diberi saran seperti `hard_2` (bisa diubah).
+  - Jika file audionya berbeda, alat membandingkan kedua suara dan menggeser not, dead zone, dan flicker sesuai selisihnya. Jika tampaknya lagu lain, muncul peringatan.
+  - Kesulitan yang punya audio sendiri (kesulitan kecepatan) membawa audionya juga.
+- **난이도 나누기… (Pisahkan kesulitan)**: menyimpan setiap kesulitan yang dipilih sebagai level sendiri (`folder simpan/Judul_나누기_tanggal/Judul [kesulitan].ensz` + .olz).
+  Level hasil pisah memakai judul yang sama, jadi jika diimpor ke game satu per satu akan saling menimpa. Edit di editor lalu gabungkan kembali.
 
 ## Overlay bentuk
 

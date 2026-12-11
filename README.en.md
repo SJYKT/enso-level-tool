@@ -18,7 +18,7 @@ On first launch, set your save folder and mapper name in the **설정 (Settings)
 | Tab | Input | What it does |
 | --- | --- | --- |
 | 1. 새 레벨 (New level) | An osu! beatmap (.olz/.osz), an mp4, or an audio file | Imports title, image and audio. Fields osu! doesn't have (colors, difficulty values, etc.) are highlighted yellow so you can review them before creating the level |
-| 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values, names and **order**, any number of shape colors, song end position; add or remove the video (sync is checked automatically) |
+| 2. 레벨 수정 (Edit level) | An existing .ensz (+ optional .olz) | Edit title, image, difficulty values, names and **order**, any number of shape colors, song end position; add or remove the video (sync is checked automatically); **merge** difficulties from other levels and **split** difficulties out |
 | 3. 한 번에 만들기 (All in one) | An osu! standard beatmap (.olz/.osz) | Review level info → auto shapes per difficulty → export, all in one tab. Sliders become long notes |
 | 4. 채보 넣기 (Insert chart) | An .ensz + an .olz edited in osu! | Imports column-1 timings per difficulty, keeping shapes whose timings only changed slightly |
 | 5. 도형 (Shapes) | Draw, or pick from .ensz/.enso | Save your favourite custom shapes, make variants (flip/rotate/reverse), always-on-top overlay for ENSO |
@@ -37,6 +37,16 @@ and the audio (for video editing). All three use the exact same audio file, so t
 4. Load the new `.ensz` in the ENSO level editor, assign shapes, and export. Favourite shapes can be placed from the **Shapes** overlay.
    After exporting, import that .ensz again with **Import** on the game's main screen, otherwise the game's level list keeps the old copy.
 5. For the video, put the exported audio at 0:00 on your editing timeline, export an mp4 **with sound**, and add it in **Edit level**.
+
+## Merge and split difficulties (Edit level tab)
+
+- **다른 레벨에서 난이도 가져오기… (Import difficulties from another level)**: adds difficulties from other .ensz files (several at once) to the open level.
+  Level info (title, background, video, colors, BPM) and the audio come from the open level. Imported difficulties go to the bottom of the table; reorder with ▲▼ and export.
+  - Clashing names get a suggestion such as `hard_2` (editable).
+  - If the audio file differs, the tool compares the two sounds and shifts notes, dead zones and flickers by the measured offset. If it looks like a different song, you get a warning.
+  - Difficulties with their own audio (rate difficulties) bring that audio along.
+- **난이도 나누기… (Split difficulties)**: saves each chosen difficulty as its own level (`save folder/Title_나누기_date/Title [difficulty].ensz` + .olz).
+  The split levels share the same title, so importing them into the game one by one overwrites each other. Edit them in the editor and merge them back.
 
 ## Shape overlay
 
