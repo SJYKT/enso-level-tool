@@ -95,14 +95,22 @@ class Level:
         lv.audio = media("song")
         lv.bg = media("bg")
         lv.video = media("video_bg")
+        def own_song(c) -> bool:
+            """커버처럼 기본 음원과 다른 음원을 쓰는 난이도."""
+            s = media("song", c)
+            return s is not None and lv.audio is not None and s.name != lv.audio.name
+
         if lv.video is None:
             # 기본 난이도에 영상이 안 적혀 있어도, 다른 난이도가 쓰거나 ensz 안에 영상이 하나뿐이면 그걸 쓴다
+            # (자기 음원을 쓰는 커버 난이도의 영상은 빼고)
             for n, c in parsed.items():
-                if not is_rate_diff(n) and media("video_bg", c):
+                if not is_rate_diff(n) and not own_song(c) and media("video_bg", c):
                     lv.video = media("video_bg", c)
                     break
         if lv.video is None:
+            other_videos = {v.name for c in parsed.values() if own_song(c) for v in [media("video_bg", c)] if v}
             ogvs = [k for k in files if k.lower().endswith(".ogv")
+                    and posixpath.basename(k) not in other_videos
                     and not is_rate_diff(posixpath.splitext(posixpath.basename(k))[0])]
             if len(ogvs) == 1:
                 lv.video = MediaFile(posixpath.basename(ogvs[0]), files[ogvs[0]])

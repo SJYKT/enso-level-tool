@@ -105,3 +105,71 @@ def test_check_audio_finds_offset(tmp_path):
     ff("-f", "lavfi", "-i", "anoisesrc=d=12:c=white:a=0.3:seed=7", str(noise))
     other.audio = MediaFile("n.mp3", noise.read_bytes())
     assert not merge.check_audio(base, other).reliable
+
+
+def _cover_level() -> Level:
+    other = _clone(make_level())
+    other.audio = MediaFile("song.mp3", b"ID3cover")          # 같은 이름, 다른 곡
+    other.video = MediaFile("cover.ogv", b"OGGcover")
+    other.bpm, other.beat0, other.preview_start = 150.0, 320, 4000
+    other.rename_diff("insane", "cover")
+    return other
+
+
+def test_merge_cover_keeps_own_song_video_and_meta():
+    base = make_level()
+    base.video = MediaFile("main.ogv", b"OGGmain")
+    other = _cover_level()
+    res = merge.merge_into(base, other, [merge.Pick("cover", "cover")], merge.AudioCheck(False, 0, 0.1),
+                           keep_own_media=True)
+    assert res.renamed_media == ["song_2.mp3"]
+    assert base.diffs["cover"].all_times == base.diffs["insane"].all_times   # 안 옮김
+    again = Level.from_ensz(base.to_ensz())
+    assert again.audio.data == b"ID3fake" and again.video.data == b"OGGmain"
+    dm = again.diff_media["cover"]
+    assert dm["song"].data == b"ID3cover" and dm["video"].data == b"OGGcover"
+    assert dm["meta"]["bpm"] == "150" and dm["meta"]["beat0"] == "320" and dm["meta"]["preview_start"] == "4000"
+    assert "insane" not in again.diff_media
+    # olz: 커버 난이도는 자기 음원
+    maps, files = __import__("enso_tool.osu", fromlist=["x"]).load_osu_source(again.to_olz(), "x.olz")
+    by = {m.version: m for m in maps}
+    assert by["cover"].audio_filename == "song_2.mp3" and by["insane"].audio_filename == "song.mp3"
+    assert files["song_2.mp3"] == b"ID3cover"
+
+
+def test_reopen_does_not_take_cover_video_as_level_video():
+    base = make_level()                       # 기본 레벨은 영상 없음
+    other = _cover_level()
+    merge.merge_into(base, other, [merge.Pick("cover", "cover")], merge.AudioCheck(False, 0, 0.1),
+                     keep_own_media=True)
+    again = Level.from_ensz(base.to_ensz())
+    assert again.video is None
+    assert again.diff_media["cover"]["video"].name == "cover.ogv"
+    # 한 번 더 저장해도 기본 난이도는 영상 없이, 커버는 자기 영상
+    third = Level.from_ensz(again.to_ensz())
+    assert third.video is None and third.diff_media["cover"]["video"].data == b"OGGcover"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 없음")
+def test_rate_of_cover_uses_cover_song(tmp_path):
+    from enso_tool import rate
+
+    def ff(*a):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True)
+    for n, f in (("main", 440), ("cov", 660)):
+        ff("-f", "lavfi", "-i", f"sine=frequency={f}:duration=3", str(tmp_path / f"{n}.mp3"))
+    base = make_level()
+    base.audio = MediaFile("song.mp3", (tmp_path / "main.mp3").read_bytes())
+    other = _cover_level()
+    other.audio = MediaFile("song.mp3", (tmp_path / "cov.mp3").read_bytes())
+    other.video = None
+    merge.merge_into(base, other, [merge.Pick("cover", "cover")], merge.AudioCheck(False, 0, 0.1),
+                     keep_own_media=True)
+    made = rate.make_rate_versions(base, ["insane", "cover"], [rate.RateJob(1.5, True)])
+    assert sorted(made) == ["cover_1.5x", "insane_1.5x"]
+    a, c = base.diff_media["insane_1.5x"], base.diff_media["cover_1.5x"]
+    assert a["song"].name == "song_1.5x.mp3" and c["song"].name == "song_2_1.5x.mp3"
+    assert a["meta"]["bpm"] == "180" and c["meta"]["bpm"] == "225"
+    assert c["meta"]["beat0"] == str(round(320 / 1.5))
+    again = Level.from_ensz(base.to_ensz())
+    assert again.diff_media["cover_1.5x"]["song"].data == c["song"].data != a["song"].data

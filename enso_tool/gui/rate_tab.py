@@ -119,7 +119,9 @@ class RateTab(ttk.Frame):
         self.base_vars = {}
         for n in rate.base_diffs(lv):
             v = tk.BooleanVar(value=True)
-            ttk.Checkbutton(self.base_box, text=f"{n}  (노트 {lv.diffs[n].note_count})", variable=v).pack(anchor="w")
+            dm = lv.diff_media.get(n) or {}
+            own = f"\n   자기 음원: {dm['song'].name}" if dm.get("song") and lv.audio and dm["song"].name != lv.audio.name else ""
+            ttk.Checkbutton(self.base_box, text=f"{n}  (노트 {lv.diffs[n].note_count}){own}", variable=v).pack(anchor="w")
             self.base_vars[n] = v
         old = [n for n in lv.diffs if rate.is_rate_diff(n)]
         self.existing.configure(text=("이미 있는 배속 난이도: " + ", ".join(old) + "\n같은 이름은 새로 만들어요.")
@@ -132,7 +134,7 @@ class RateTab(ttk.Frame):
             self.video_lbl.configure(text="")
         elif lv.video:
             self.video_lbl.configure(text=f"영상: {lv.video.name} ({len(lv.video.data) / 1e6:.1f}MB) → 모든 배속 난이도에 "
-                                          "배속 변환해서 넣어요", style="Ok.TLabel")
+                                          "배속 변환해서 넣어요 (자기 음원·영상이 있는 커버 난이도는 그걸로)", style="Ok.TLabel")
         else:
             self.video_lbl.configure(text="이 레벨에는 배경 영상이 없어요. 넣으려면 왼쪽 버튼으로 골라 주세요.",
                                      style="Warn.TLabel")

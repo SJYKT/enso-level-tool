@@ -12,7 +12,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 
-from .chart import EnsoChart, sanitize_difficulty_filename
+from .chart import EnsoChart, fmt_number, sanitize_difficulty_filename
 from .level import Level, MediaFile, _win_safe
 
 MIN_CONFIDENCE = 0.5
@@ -32,7 +32,7 @@ class AudioCheck:
         if self.same_file:
             return "같은 음원 파일"
         if not self.reliable:
-            return "음원이 달라요 (다른 곡 같아요)"
+            return "음원이 달라요 (커버나 다른 곡 같아요)"
         if self.offset_ms == 0:
             return "음원 파일은 다르지만 소리가 맞아요"
         return f"음원이 {abs(self.offset_ms)}ms {'늦어요' if self.offset_ms < 0 else '빨라요'} → 노트를 {self.offset_ms:+d}ms 옮겨요"
@@ -99,8 +99,22 @@ def _media_names(level: Level) -> dict[str, bytes]:
     return {mf.name: mf.data for mf in level.media_files()}
 
 
-def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck) -> MergeResult:
-    """other 의 난이도들을 base 끝에 붙인다."""
+def own_media(other: Level, name: str) -> dict:
+    """커버/다른 곡으로 가져올 때 난이도가 들고 갈 음원·영상·메타."""
+    dm = other.diff_media.get(name)
+    if dm and dm.get("song") is not None:
+        return dm
+    meta = {"preview_start": str(int(other.preview_start)), "bpm": fmt_number(round(other.bpm, 3)),
+            "beat0": str(int(other.beat0))}
+    if other.extra_meta.get("end_song_position"):
+        meta["end_song_position"] = other.extra_meta["end_song_position"]
+    return {"song": other.audio, "video": other.video, "meta": meta}
+
+
+def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck,
+               keep_own_media: bool = False) -> MergeResult:
+    """other 의 난이도들을 base 끝에 붙인다.
+    keep_own_media: 다른 곡/커버 — 난이도가 자기 음원·영상·BPM 등을 그대로 들고 온다 (노트는 안 옮김)."""
     names = [sanitize_difficulty_filename(p.new_name).lstrip("_") or "difficulty" for p in picks]
     if len(set(names)) != len(names):
         raise ValueError("가져오는 난이도 이름이 서로 겹쳐요")
@@ -110,7 +124,7 @@ def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck) 
     res = MergeResult()
     for p, new in zip(picks, names):
         c = other.diffs[p.name].copy()
-        dm = other.diff_media.get(p.name)
+        dm = own_media(other, p.name) if keep_own_media else other.diff_media.get(p.name)
         if dm:
             # 배속 난이도처럼 자기 음원이 따로 있으면 그 음원 기준이라 옮기지 않고 음원을 같이 가져온다
             dm = {"song": dm.get("song"), "video": dm.get("video"), "meta": dict(dm.get("meta") or {})}
@@ -132,7 +146,7 @@ def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck) 
         else:
             shift_chart(c, audio.offset_ms)
         base.diffs[new] = c
-        if p.name in other.osu_templates and not audio.offset_ms:
+        if p.name in other.osu_templates and not audio.offset_ms and not keep_own_media:
             base.osu_templates[new] = other.osu_templates[p.name]
         res.added.append(new)
     return res
