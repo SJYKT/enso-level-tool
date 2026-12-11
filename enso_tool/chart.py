@@ -243,6 +243,51 @@ class EnsoChart:
             out += ("\n" if not out.endswith("\n\n") else "") + self.tail.strip() + "\n\n"
         return out
 
+    def flickers(self) -> list[tuple[int, str, int, int]]:
+        """{flickers}: [(시간, id, 플릭 수, 길이 ms)]."""
+        out, section = [], ""
+        for line in self.tail.splitlines():
+            t = line.strip()
+            if t.startswith("{") and t.endswith("}"):
+                section = t[1:-1].strip()
+            elif section == "flickers" and t.startswith("#"):
+                tok = t[1:].split()
+                if len(tok) >= 3 and _is_float(tok[0]):
+                    pay = tok[2].split(",")
+                    if len(pay) >= 2 and _is_float(pay[0]) and _is_float(pay[1]):
+                        out.append((int(float(tok[0])), tok[1], int(float(pay[0])), int(float(pay[1]))))
+        return out
+
+    def add_flickers(self, items: list[tuple[int, int, int]], near_ms: int = 150) -> int:
+        """플리커 [(시간, 플릭 수, 길이 ms)] 추가. 이미 가까운 시간에 있으면 건너뛴다. 추가한 수."""
+        have = self.flickers()
+        times = [t for t, *_ in have]
+        ids = [int(i) for _, i, _, _ in have if i.isdigit()]
+        nid = (max(ids) if ids else len(have)) + 1
+        new = []
+        for t, n, d in sorted(items):
+            if any(abs(t - x) <= near_ms for x in times):
+                continue
+            new.append(f"#{int(t)} {nid} {max(0, int(n))},{max(0, int(d))}")
+            times.append(t)
+            nid += 1
+        if not new:
+            return 0
+        lines = self.tail.splitlines()
+        start = next((k for k, l in enumerate(lines) if l.strip() == "{flickers}"), None)
+        if start is None:
+            body = "{flickers}\n#song_ms id flicks,dur\n" + "\n".join(new)
+            self.tail = (self.tail.strip() + "\n\n" + body).strip()
+            return len(new)
+        end = start + 1
+        while end < len(lines) and not (lines[end].strip().startswith("{") and lines[end].strip().endswith("}")):
+            end += 1
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = new
+        self.tail = "\n".join(lines).strip()
+        return len(new)
+
     def shift_tail(self, ms: int) -> None:
         """데드존/플리커 시간(#<ms> ...)을 같이 민다."""
         out, section = [], ""

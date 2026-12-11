@@ -1,6 +1,7 @@
 """7번 탭: 도형 자동 배치 (3번 탭 안에서도 씀)."""
 from __future__ import annotations
 
+import math
 import os
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -93,6 +94,15 @@ class AutoTab(ttk.Frame):
         ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
         self.slow_bw = tk.BooleanVar(value=True)
         ttk.Checkbutton(r4, text="(느리면 도형)", variable=self.slow_bw).pack(side="left", padx=(2, 0))
+        ttk.Label(r4, text="     연타 판정: 편하게").pack(side="left")
+        self.strict_v = tk.DoubleVar(value=float(getattr(app.settings, "stream_strict", 0.0)))
+        sc = ttk.Scale(r4, from_=0, to=1, variable=self.strict_v, length=120, command=lambda v: self.show_strict())
+        sc.pack(side="left", padx=4)
+        sc.bind("<ButtonRelease-1>", lambda e: self.save_strict())
+        ttk.Label(r4, text="빡세게").pack(side="left")
+        self.strict_lbl = ttk.Label(r4, text="", style="Hint.TLabel")
+        self.strict_lbl.pack(side="left", padx=6)
+        self.show_strict()
         r4b = ttk.Frame(top)
         r4b.pack(anchor="w", pady=2)
         ttk.Checkbutton(r4b, text="모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
@@ -128,6 +138,7 @@ class AutoTab(ttk.Frame):
         self.tree.tag_configure("none", foreground="#B45309")
         self.tree.tag_configure("warn", foreground="#B91C1C")
         self.tree.tag_configure("stream", foreground="#1D4ED8")
+        self.tree.tag_configure("strict", foreground="#CA8A04")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.preview())
         self.tree.bind("<Double-1>", lambda e: self.change_shape())
         side = ttk.Frame(mid, padding=(PAD, 0))
@@ -185,7 +196,20 @@ class AutoTab(ttk.Frame):
                          cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
                          stream_long=self.stream_long, stream_short=self.stream_short,
                          tri_only=bool(self.tri_only.get()),
-                         slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed)
+                         slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed,
+                         stream_strict=float(self.strict_v.get()))
+
+    def show_strict(self):
+        m = A.Options(stream_strict=float(self.strict_v.get())).long_min
+        self.strict_lbl.configure(text="연타 롱노트 안 함 (2~6개 도형으로 쪼갬)" if m == float("inf")
+                                  else f"연타 {math.ceil(m)}개 이상만 롱노트")
+
+    def save_strict(self):
+        self.app.settings.stream_strict = round(float(self.strict_v.get()), 3)
+        try:
+            self.app.settings.save()
+        except OSError:
+            pass
 
     def toggle_section(self):
         s = self.sel()
@@ -218,7 +242,7 @@ class AutoTab(ttk.Frame):
     def toggle_long(self):
         s = self.sel()
         g = self.groups[s[0]] if s and self.level is not None else None
-        if g is None or (not g.stream and g.long_sid is None):
+        if g is None or (not g.stream and g.long_sid is None and g.strict_sid is None):
             messagebox.showinfo("연타 → 롱노트", "목록에서 ㅡ 연타 구간의 줄(파란 줄)이나 롱노트로 바꾼 연타 줄을 골라 주세요.",
                                 parent=self)
             return
@@ -232,7 +256,7 @@ class AutoTab(ttk.Frame):
     def all_long(self):
         if self.level is None or not self.groups:
             return
-        has_stream = any(g.stream for g in self.groups)
+        has_stream = any(g.stream or g.strict_sid is not None for g in self.groups)
         has_long = any(g.long_sid is not None for g in self.groups)
         if not has_stream and not has_long:
             messagebox.showinfo("연타 → 롱노트", "ㅡ 연타 구간이 없어요.", parent=self)
@@ -495,6 +519,8 @@ class AutoTab(ttk.Frame):
                 tag = "warn"
             elif g.stream and tag == "":
                 tag = "stream"
+            elif g.strict_sid is not None and tag == "":
+                tag = "strict"
             why = f"{g.warn} · {g.reason}" if g.warn else g.reason
             self.tree.insert("", "end", iid=str(i), tags=(tag,),
                              values=(_fmt(g.start), len(g.times), gaps, shape, why, "●" if g.locked else ""))

@@ -53,7 +53,8 @@ def preview(level: Level, rows: list[Row], tolerance: int) -> dict[str, MergeRep
     return out
 
 
-def apply(level: Level, rows: list[Row], tolerance: int, default_values: dict | None = None) -> dict[str, MergeReport]:
+def apply(level: Level, rows: list[Row], tolerance: int, default_values: dict | None = None,
+          flicks_per_sec: float = 2.0) -> dict[str, MergeReport]:
     """level 을 직접 바꾼다. 이름 충돌 등은 ValueError."""
     names = [r.name for r in rows if r.target != SKIP]
     if len(set(names)) != len(names):
@@ -73,6 +74,7 @@ def apply(level: Level, rows: list[Row], tolerance: int, default_values: dict | 
             if r.name != r.target:
                 src = level.rename_diff(r.target, r.name)
         merged, rep = merge_timings(level.diffs[src], r.osu.timing_times(), tolerance=tolerance, fresh=r.fresh)
+        merged.add_flickers(r.osu.spinner_flickers(flicks_per_sec))     # 스피너 → 플리커 (없는 것만)
         level.diffs[src] = merged
         level.osu_templates[src] = r.osu
         reports[src] = rep

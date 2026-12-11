@@ -151,7 +151,8 @@ class NewLevelTab(ttk.Frame):
             ak = find_file(files, ref.audio_filename)
             dur = media.audio_duration_ms_bytes(MediaFile(ref.audio_filename, files[ak])) if ak else 0
             return Level.from_osu(selected, files, mapper=self.app.settings.mapper, all_maps=maps,
-                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur)
+                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur,
+                                  flicks_per_sec=self.app.settings.spinner_flicks_per_sec)
 
         def done(level: Level):
             if level.bg and "colors" in level.needs_check:
@@ -330,7 +331,7 @@ class OneShotTab(ttk.Frame):
             dur = media.audio_duration_ms_bytes(MediaFile(ref.audio_filename, files[ak])) if ak else 0
             return Level.from_osu(selected, files, mapper=self.app.settings.mapper, all_maps=maps,
                                   default_values=self.app.settings.diff_values, audio_duration_ms=dur,
-                                  long_notes=True)
+                                  long_notes=True, flicks_per_sec=self.app.settings.spinner_flicks_per_sec)
 
         def done(level: Level):
             if level.bg and "colors" in level.needs_check:
@@ -572,7 +573,8 @@ class InsertTab(ttk.Frame):
             messagebox.showinfo("채보 넣기", "넣을 난이도가 없어요.", parent=self)
             return
         try:
-            insert_apply(self.level, rows, self.app.settings.tolerance_ms, self.app.settings.diff_values)
+            insert_apply(self.level, rows, self.app.settings.tolerance_ms, self.app.settings.diff_values,
+                         self.app.settings.spinner_flicks_per_sec)
         except ValueError as e:
             messagebox.showerror("확인해 주세요", str(e), parent=self)
             return
@@ -637,6 +639,11 @@ class SettingsTab(ttk.Frame):
         ttk.Checkbutton(f, text="osu! 스탠다드 맵 (1·4번 탭): 슬라이더 틱·왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
             row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
+        ttk.Label(f, text="스피너 → 플리커 (초당 플릭)").grid(row=r, column=0, sticky="w", pady=4)
+        self.flick_rate = tk.StringVar(value=f"{s.spinner_flicks_per_sec:g}")
+        ttk.Spinbox(f, from_=0.5, to=12, increment=0.5, textvariable=self.flick_rate, width=6).grid(
+            row=r, column=1, sticky="w", padx=6)
+        r += 1
         ttk.Button(f, text="설정 저장", style="Accent.TButton", command=self.save).grid(row=r, column=1, sticky="w", padx=6, pady=12)
 
     def browse(self):
@@ -649,6 +656,7 @@ class SettingsTab(ttk.Frame):
         try:
             vals = {k: float(v.get()) for k, v in self.vals.items()}
             tol = int(self.tol.get())
+            flick_rate = float(self.flick_rate.get())
         except ValueError:
             messagebox.showerror("입력 오류", "숫자를 확인해 주세요.", parent=self)
             return
@@ -659,6 +667,7 @@ class SettingsTab(ttk.Frame):
         s.mapper = self.mapper.get().strip()
         s.diff_values = vals
         s.tolerance_ms = tol
+        s.spinner_flicks_per_sec = max(0.1, flick_rate)
         s.max_height = int(self.maxh.get())
         s.max_fps = int(self.maxfps.get())
         s.open_folder = self.open_folder.get()

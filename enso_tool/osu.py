@@ -194,6 +194,26 @@ class OsuMap:
             out.append(base + span)
         return out
 
+    def spinners(self) -> list[tuple[int, int]]:
+        """스탠다드/태고/캐치 스피너 [(시작, 끝)] (ms)."""
+        if self.mode == 3:
+            return []
+        out = []
+        for h in self.hit_objects:
+            if h.type & 8:
+                p = h.rest.split(",")
+                try:
+                    end = int(float(p[1]))
+                except (IndexError, ValueError):
+                    continue
+                if end > h.time >= 0:
+                    out.append((int(round(h.time)), end))
+        return sorted(out)
+
+    def spinner_flickers(self, per_sec: float = 2.0) -> list[tuple[int, int, int]]:
+        """스피너 → ENSO 플리커 [(시간, 플릭 수, 길이)]. 플릭 수 = 길이(초) × per_sec (최소 1)."""
+        return [(a, max(1, round((b - a) / 1000 * per_sec)), b - a) for a, b in self.spinners()]
+
     def std_objects(self, merge_ms: int = MERGE_MS) -> tuple[list[int], list[list[int]], int]:
         """스탠다드/태고/캐치: (서클 시간, 슬라이더별 노트 시간 목록, 겹쳐서 뺀 수). 스피너 제외.
         슬라이더 노트와 10ms 안으로 겹치는 서클은 뺀다."""

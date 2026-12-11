@@ -145,7 +145,8 @@ class Level:
     @classmethod
     def from_osu(cls, selected: list[tuple[OsuMap, str]], files: dict[str, bytes], *, mapper: str,
                  all_maps: list[OsuMap] | None = None, default_values: dict | None = None,
-                 audio_duration_ms: int | None = None, long_notes: bool = False) -> "Level":
+                 audio_duration_ms: int | None = None, long_notes: bool = False,
+                 flicks_per_sec: float = 2.0) -> "Level":
         """selected: [(osu 맵, ENSO 난이도 이름)] — 비어 있으면 빈 난이도 하나.
         long_notes: 스탠다드 맵의 슬라이더를 ENSO 롱노트(선 왕복, spam)로 (시작·틱·왕복점·끝이 노트)."""
         ref = selected[0][0] if selected else (all_maps or [None])[0]
@@ -186,6 +187,7 @@ class Level:
                 c.shapes.sort(key=lambda sh: sh.first_time())
             else:
                 c.shapes = solo_shapes(m.timing_times())
+            c.add_flickers(m.spinner_flickers(flicks_per_sec))     # 스피너 → 플리커 (자동)
             lv.diffs[name] = c
             lv.osu_templates[name] = m
         if not selected:

@@ -50,6 +50,8 @@ class Settings:
     presets_seeded: list = field(default_factory=list)   # 내 도형에 넣은 추천 도형 이름 (지운 건 다시 안 넣음)
     shape_off: list = field(default_factory=list)        # 자동 도형에 안 쓰는 도형 키 (쓸 도형 고르기)
     shape_weight: dict = field(default_factory=dict)     # 도형 키 → 사용 비율 (기본 1)
+    spinner_flicks_per_sec: float = 2.0   # 스피너 → 플리커: 1초에 몇 번 플릭
+    stream_strict: float = 0.0            # 연타 판정 0 편하게(7개 이상 롱노트) ~ 1 빡세게(롱노트 안 함, 도형으로 쪼갬)
 
     @classmethod
     def load(cls) -> "Settings":

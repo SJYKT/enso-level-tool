@@ -264,6 +264,13 @@ class Options:
     tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
     group_seed: int | None = None  # 묶음 나누기 난수 (None = seed). 전체 다시 뽑기는 seed 만 바꿔 묶음은 유지
     slow_build_shapes: bool = True  # 연타보다 느린 빌드업·마무리는 ㅡ 대신 같은 노트 수 도형
+    stream_strict: float = 0.0  # 연타 판정: 0 편하게(7개 이상 롱노트) ~ 1 빡세게(롱노트 안 함, 2~6개 도형으로 쪼갬)
+
+    @property
+    def long_min(self) -> float:
+        """연타가 롱노트가 되는 최소 노트 수 (빡셀수록 커지고, 1이면 안 됨)."""
+        s = min(1.0, max(0.0, self.stream_strict))
+        return float("inf") if s >= 0.999 else STREAM_MIN / (1 - s)
 
     @property
     def prof(self) -> dict:
@@ -309,6 +316,7 @@ class Group:
     why0: str = ""               # 묶을 때 정해진 이유 (모인 노트 등)
     long_sid: int | None = None  # 롱노트로 바꾼 연타 구간 번호
     no_u: bool = False           # 빠른 구간 3노트: U·∩ 안 씀 (△ ▽ Z S 등만)
+    strict_sid: int | None = None  # 빡센 연타 판정으로 롱노트 대신 쪼갠 연타 구간 번호
 
     @property
     def start(self) -> int:
@@ -817,6 +825,23 @@ def long_pool(groups: list[Group], gi: int, opt: Options) -> dict:
     return out
 
 
+STRICT_SIZES = {2: 1.0, 3: 2.0, 4: 2.0, 5: 0.6, 6: 1.0}
+
+
+def strict_sizes(n: int, rng: random.Random) -> list[int]:
+    """빡센 연타: n개를 2~6개 덩어리로 아무렇게나 (1개 남는 일 없이)."""
+    out, rem = [], n
+    while rem > 0:
+        if 2 <= rem <= 6 and (rem <= 3 or rng.random() < 0.35):
+            out.append(rem)
+            break
+        ok = [k for k in STRICT_SIZES if k <= rem and rem - k != 1]
+        k = rng.choices(ok, weights=[STRICT_SIZES[x] for x in ok])[0]
+        out.append(k)
+        rem -= k
+    return out
+
+
 def cluster_groups(ts: list[int], rng: random.Random, why: str, tri_only: bool = False) -> list[Group]:
     """모인 노트 → 노트 수와 같은 도형 하나 (가끔 나누기)."""
     n = len(ts)
@@ -1043,6 +1068,20 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                     j += 1
                 ts = run[i:j + 1]
                 n = len(ts)
+                if sids[i] not in opt.stream_long and n < opt.long_min:
+                    # 빡센 연타 판정: 롱노트 대신 2~6개 도형으로 쪼갠다
+                    sizes = strict_sizes(n, _seg_rng(opt, ts[0]))
+                    gap = sorted(b - a for a, b in zip(ts, ts[1:]))[(n - 1) // 2]
+                    why = f"빡센 연타 {n}개 ({gap}ms) → {'+'.join(map(str, sizes))} 도형"
+                    k = 0
+                    for sz in sizes:
+                        g2 = Group(ts[k:k + sz], pool=cluster_pool(sz, opt.tri_only), reason=why, why0=why,
+                                   strict_sid=sids[i])
+                        g2.no_u = opt.tri_only and sz == 3
+                        out.append(g2)
+                        k += sz
+                    i = j + 1
+                    continue
                 out.append(Group(ts, long=True, long_sid=sids[i], why0=f"빠른 연타 {n}개 → 롱노트",
                                  pool={f"long:{f}:{n}": w for f, w in LONG_POOL.items()}))
                 i = j + 1
@@ -1501,10 +1540,15 @@ def toggle_stream_long(chart: EnsoChart, groups: list[Group], gi: int, cands: li
                        opt: Options) -> list[Group]:
     """gi 번 묶음이 속한 ㅡ 연타 구간(빌드업·마무리 포함)을 롱노트 하나로, 또는 다시 ㅡ 로."""
     g = groups[gi]
-    sid = g.long_sid if g.long_sid is not None else (g.sid if g.stream else None)
+    sid = g.long_sid if g.long_sid is not None else (g.sid if g.stream else g.strict_sid)
     if sid is None:
         return groups
-    if is_long_section(opt, sid):
+    if g.strict_sid is not None and sid not in opt.stream_long:     # 빡세게 쪼갠 연타 → 롱노트
+        opt.stream_short.discard(sid)
+        opt.stream_long.add(sid)
+    elif g.long_sid is not None and sid in opt.stream_long and len(g.times) < opt.long_min:
+        opt.stream_long.discard(sid)        # 빡센 판정으로 되돌리기 (다시 도형으로 쪼갬)
+    elif is_long_section(opt, sid):
         opt.stream_long.discard(sid)
         opt.stream_short.add(sid)
     else:
@@ -1517,7 +1561,8 @@ def all_streams_long(chart: EnsoChart, groups: list[Group], cands: list[Cand], b
                      opt: Options, on: bool = True) -> list[Group]:
     """켜져 있는 ㅡ 연타 구간을 모두 롱노트로 (on=False 면 모두 ㅡ 로)."""
     sids = {g.sid for g in groups if g.stream and g.sid is not None} | \
-           {g.long_sid for g in groups if g.long_sid is not None}
+           {g.long_sid for g in groups if g.long_sid is not None} | \
+           ({g.strict_sid for g in groups if g.strict_sid is not None} if on else set())
     if on:
         opt.stream_long |= sids
         opt.stream_short -= sids
@@ -1550,7 +1595,7 @@ def _regroup(chart: EnsoChart, groups: list[Group], sids: set, cands: list[Cand]
     changed = set()
     for i, ng in enumerate(new):
         og = old.get((tuple(ng.times), ng.stream))
-        if og is not None and og.cand and not ({og.sid, og.was_sid, og.long_sid} & sids) and not ng.fixed:
+        if og is not None and og.cand and not ({og.sid, og.was_sid, og.long_sid, og.strict_sid} & sids) and not ng.fixed:
             ng.cand, ng.locked, ng.reason = og.cand, og.locked, og.reason
         elif not ng.fixed:
             changed.add(i)
