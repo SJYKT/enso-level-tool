@@ -171,3 +171,20 @@ def test_narrowest_first_then_leftovers():
         for g in groups:
             gaps = [b - a for a, b in zip(g.times, g.times[1:])]
             assert not gaps or max(gaps) <= min(gaps) * A.SAME_GAP
+
+
+def test_long_slow_slider_split_into_shapes():
+    # 비기너처럼 긴 슬라이더(170ms 틱 17개)만 있는 맵: 연타 판정보다 느리면 롱노트 대신 2~5노트 도형
+    long_ts = [1000 + 170 * k for k in range(17)]
+    from enso_tool.chart import Point, Shape
+    ch = _chart([])
+    ch.shapes = [Shape(name="hline_1", closed=False, spam=16,
+                       points=[Point(float(k % 2), 0.5, t) for k, t in enumerate(long_ts)])]
+    on = A.auto_map(ch, A.candidates(), 140, 0, A.Options(seed=1, relong=True))
+    assert not any(g.long for g in on)
+    assert sorted(t for g in on for t in g.times) == long_ts
+    assert all(2 <= len(g.times) <= 5 for g in on)
+    off = A.auto_map(ch, A.candidates(), 140, 0, A.Options(seed=1, relong=True, split_long=False))
+    assert any(g.long and len(g.times) == 17 for g in off)
+    fast = A.auto_map(ch, A.candidates(), 140, 0, A.Options(seed=1, relong=True, stream_gap=200))
+    assert any(g.long and len(g.times) == 17 for g in fast)     # 연타 판정 안이면 롱노트 그대로

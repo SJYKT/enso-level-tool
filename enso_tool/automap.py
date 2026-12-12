@@ -268,6 +268,7 @@ class Options:
     stream_gap: float | None = None  # 연타 판정 (ms): 이 간격 이하로 7개 이상 이어져야 연타(롱노트). None = 자동
     line_gap: float | None = None    # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
     tri_keys: tuple | None = None    # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
+    split_long: bool = True          # 7점 이상 긴 슬라이더도 연타 판정보다 느리면 롱노트 대신 쪼개서 도형
 
     @property
     def tri_pool(self) -> dict | None:
@@ -913,7 +914,7 @@ def _phase_cost(t: int, bpm: float, beat0: int) -> float:
 
 
 def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: Options,
-                rng: random.Random, no_single: bool = False) -> list[list[int]]:
+                rng: random.Random, no_single: bool = False, extra: dict | None = None) -> list[list[int]]:
     """연속된 solo 노트를 도형 단위로 묶는다 (가장 그럴듯한 끊김 위치)."""
     n = len(times)
     if n == 0:
@@ -955,7 +956,7 @@ def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: 
                 inner += -math.log(1 - pb(j - 2))
             if k not in size_cost or (no_single and k == 1 and n > 1):
                 continue
-            c = size_cost[k] + inner
+            c = size_cost[k] + inner + (extra or {}).get(k, 0.0)
             if j < n:
                 c += -math.log(pb(j - 1))
             c += _phase_cost(times[i], bpm, beat0)
@@ -1033,6 +1034,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
         for t in full[a:b + 1]:
             pid[t] = k
     rel_set = set(released)
+    long_split: set = set()
     for s, rest, why in parts:
         cuts, a = [], 0
         for k in range(1, len(rest) + 1):
@@ -1044,6 +1046,10 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
             how = ", ".join(x for x in (why, "간격 달라 나눔" if len(cuts) > 1 else "") if x)
             if n >= 2 and lv and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow:
                 rel_set.update(ts)      # 느린 간격 슬라이더는 롱노트로 묶지 않는다 (한 노트씩)
+                continue
+            if n >= STREAM_MIN and opt.split_long and not stream_gap_ok(_piece_gap(ts, 0, n - 1), opt, lv):
+                rel_set.update(ts)      # 칠 수 있는 속도의 긴 슬라이더 → 롱노트 대신 쪼개서 도형
+                long_split.update(ts)
                 continue
             if n >= 2:
                 label = f"슬라이더 → 롱노트×{n}" + (f" ({how})" if how else "")
@@ -1066,10 +1072,13 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
         slow = lv and len(ts) > 1 and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow
         # 직선 판정 안 간격으로만 이어진 조각은 한 노트(ㅡ ㅣ)로 떼지 않는다
         no1 = bool(lv and len(ts) > 1 and max(b - a for a, b in zip(ts, ts[1:])) < lv.fast)
-        parts = [[t] for t in ts] if slow else (segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0]),
-                                                            no_single=no1) if ts else [])
+        szs = dp_sizes | ({5} & sizes) if ts and long_split.issuperset(ts) else dp_sizes
+        parts = [[t] for t in ts] if slow else (segment_run(ts, szs, bpm, beat0, opt, _seg_rng(opt, ts[0]),
+                                                            no_single=no1, extra={5: 0.43}) if ts else [])
         for g in parts:
             g2 = Group(g)
+            if long_split.issuperset(g):
+                g2.why0 = g2.reason = f"긴 슬라이더 ({g[1] - g[0] if len(g) > 1 else ''}ms) → 쪼개서 도형".replace(" (ms)", "")
             if no1 and len(parts) > 1 and opt.line_gap is not None:
                 g2.why0 = g2.reason = f"직선 판정 안 ({ts[1] - ts[0]}ms) → ㅡ ㅣ 한 노트 없이 도형"
                 g2.yellow = True

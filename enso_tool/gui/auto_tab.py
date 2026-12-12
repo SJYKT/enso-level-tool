@@ -79,6 +79,10 @@ class AutoTab(ttk.Frame):
                       command=lambda v: self.slider_lbl.config(text=f"{round(float(v) * 100)}%")).pack(
                 side="left", padx=4)
             self.slider_lbl.pack(side="left")
+        self.split_long = tk.BooleanVar(value=True)
+        if self.embedded:
+            ttk.Checkbutton(r2, text="긴 슬라이더(7점+)는 쪼개서 도형", variable=self.split_long).pack(
+                side="left", padx=(10, 0))
         r3 = ttk.Frame(top)
         r3.pack(anchor="w", pady=2)
         self.use_var = tk.BooleanVar(value=False)
@@ -230,7 +234,8 @@ class AutoTab(ttk.Frame):
                          stream_long=self.stream_long, stream_short=self.stream_short,
                          tri_only=bool(self.tri_only.get()), tri_keys=self.tri_keys(),
                          slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed,
-                         stream_gap=self.stream_gap(), line_gap=self.line_gap())
+                         stream_gap=self.stream_gap(), line_gap=self.line_gap(),
+                         split_long=bool(self.split_long.get()))
 
     def stream_gap(self):
         return None if self.sgap_auto.get() else float(round(self.sgap_v.get()))
@@ -347,6 +352,7 @@ class AutoTab(ttk.Frame):
         o = self.opt()
         key = (self.cur_name, id(self.orig[self.cur_name]), frozenset(o.stream_long), frozenset(o.stream_short),
                frozenset(o.stream_off), o.streams, o.build, o.wind, o.clusters, o.cluster_first, o.tri_only, o.tri_keys,
+               o.split_long, o.slider_shape,
                o.slow_build_shapes, tuple(sorted({c.notes for c in self.cands if c.enabled})))
         if key != self._secs_key:
             bpm, beat0 = self.bpm_beat0(self.cur_name)
