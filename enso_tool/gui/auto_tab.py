@@ -99,25 +99,47 @@ class AutoTab(ttk.Frame):
         ttk.Checkbutton(r4, text="ㅡ 마무리", variable=self.wind).pack(side="left", padx=(6, 0))
         self.slow_bw = tk.BooleanVar(value=True)
         ttk.Checkbutton(r4, text="(느리면 도형)", variable=self.slow_bw).pack(side="left", padx=(2, 0))
-        ttk.Label(r4, text="     연타 판정: 편하게").pack(side="left")
-        self.strict_v = tk.DoubleVar(value=float(getattr(app.settings, "stream_strict", 0.0)))
-        sc = ttk.Scale(r4, from_=0, to=1, variable=self.strict_v, length=120, command=lambda v: self.show_strict())
-        sc.pack(side="left", padx=4)
-        sc.bind("<ButtonRelease-1>", lambda e: self.save_strict())
-        ttk.Label(r4, text="빡세게").pack(side="left")
-        self.strict_lbl = ttk.Label(r4, text="", style="Hint.TLabel")
-        self.strict_lbl.pack(side="left", padx=6)
-        r4s = ttk.Frame(top)
-        r4s.pack(anchor="w", pady=(0, 2))
-        self.stats_lbl = ttk.Label(r4s, text="", style="Warn.TLabel")
-        self.stats_lbl.pack(side="left")
+        st = app.settings
+        sg, lg = getattr(st, "stream_gap", None), getattr(st, "line_gap", None)
+        self.sgap_auto = tk.BooleanVar(value=sg is None)
+        self.sgap_v = tk.DoubleVar(value=float(sg) if sg is not None else 140.0)
+        self.lgap_auto = tk.BooleanVar(value=lg is None)
+        self.lgap_v = tk.DoubleVar(value=float(lg) if lg is not None else 218.0)
         self._secs, self._secs_key = [], None
-        self.show_strict()
+        self._line_key, self._line_info = None, None
+        for title, auto_v, val_v, lo, kind in (("연타 판정", self.sgap_auto, self.sgap_v, 20, "s"),
+                                               ("직선 판정", self.lgap_auto, self.lgap_v, 0, "l")):
+            row = ttk.Frame(top)
+            row.pack(anchor="w", pady=(2, 0))
+            ttk.Label(row, text=f"{title}:", width=9).pack(side="left")
+            ttk.Checkbutton(row, text="자동", variable=auto_v,
+                            command=lambda k=kind: self.gap_auto_changed(k)).pack(side="left")
+            sc = ttk.Scale(row, from_=lo, to=A.STREAM_GAP_MAX, variable=val_v, length=220,
+                           command=lambda v, k=kind: self.gap_moved(k))
+            sc.pack(side="left", padx=4)
+            sc.bind("<ButtonRelease-1>", lambda e: self.save_gaps())
+            lbl = ttk.Label(row, text="", style="Hint.TLabel")
+            lbl.pack(side="left", padx=6)
+            if kind == "s":
+                self.sgap_lbl = lbl
+            else:
+                self.lgap_lbl = lbl
+            sub = ttk.Frame(top)
+            sub.pack(anchor="w", pady=(0, 2))
+            stl = ttk.Label(sub, text="", style="Warn.TLabel")
+            stl.pack(side="left", padx=(70, 0))
+            if kind == "s":
+                self.stats_lbl = stl
+            else:
+                self.line_stats_lbl = stl
         r4b = ttk.Frame(top)
         r4b.pack(anchor="w", pady=2)
         ttk.Checkbutton(r4b, text="모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
         self.tri_only = tk.BooleanVar(value=True)
-        ttk.Checkbutton(r4b, text="모인 3개는 △ ▽ Z S만", variable=self.tri_only).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(r4b, text="모인 3개는 고른 도형만:", variable=self.tri_only).pack(side="left", padx=(6, 0))
+        self.tri_lbl = ttk.Label(r4b, text="", style="Hint.TLabel")
+        self.tri_lbl.pack(side="left", padx=2)
+        ttk.Button(r4b, text="고르기…", command=self.pick_tri).pack(side="left", padx=2)
         self.cluster_first = tk.BooleanVar(value=True)
         if self.embedded:
             ttk.Checkbutton(r4b, text="모인 노트를 슬라이더보다 먼저", variable=self.cluster_first).pack(
@@ -194,6 +216,7 @@ class AutoTab(ttk.Frame):
                   style="Warn.TLabel", wraplength=940).pack(anchor="w")
         self.rebuild_cands()
         self.show_style()
+        self.show_strict()
         # 5번 탭에서 도형을 바꾸고 돌아오면 목록 숫자도 맞춘다
         self.bind("<Map>", lambda e: self.rebuild_cands() if e.widget is self else None, add="+")
 
@@ -205,30 +228,115 @@ class AutoTab(ttk.Frame):
                          clusters=bool(self.clusters.get()), stream_off=self.stream_off, relong=self.embedded,
                          cluster_first=bool(self.cluster_first.get()), slider_shape=float(self.slider_v.get()),
                          stream_long=self.stream_long, stream_short=self.stream_short,
-                         tri_only=bool(self.tri_only.get()),
+                         tri_only=bool(self.tri_only.get()), tri_keys=self.tri_keys(),
                          slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed,
-                         stream_strict=float(self.strict_v.get()))
+                         stream_gap=self.stream_gap(), line_gap=self.line_gap())
 
-    def show_strict(self):
-        strict = float(self.strict_v.get())
-        m = A.Options(stream_strict=strict).long_min
-        self.strict_lbl.configure(text="연타 롱노트 안 함 (2~6개 도형으로 쪼갬)" if m == float("inf")
-                                  else f"연타 {math.ceil(m)}개 이상만 롱노트")
-        if not hasattr(self, "stats_lbl"):
+    def stream_gap(self):
+        return None if self.sgap_auto.get() else float(round(self.sgap_v.get()))
+
+    def line_gap(self):
+        return None if self.lgap_auto.get() else float(round(self.lgap_v.get()))
+
+    def tri_keys(self):
+        k = getattr(self.app.settings, "tri_keys", None)
+        return None if k is None else tuple(k)
+
+    def gap_moved(self, kind):
+        (self.sgap_auto if kind == "s" else self.lgap_auto).set(False)
+        self.show_strict()
+
+    def gap_auto_changed(self, kind):
+        self.show_strict(set_auto=True)
+        self.save_gaps()
+
+    def save_gaps(self):
+        st = self.app.settings
+        st.stream_gap, st.line_gap = self.stream_gap(), self.line_gap()
+        try:
+            st.save()
+        except OSError:
+            pass
+
+    def show_tri(self):
+        keys = self.tri_keys()
+        keys = list(A.TRI_ONLY_POOL) if keys is None else list(keys)
+        lab = {c.key: c.label for c in self.cands}
+        names = [lab[k] for k in keys if k in lab]
+        self.tri_lbl.configure(text=" ".join(names) if names else "(없음 → 켜 둔 3노트 도형 아무거나)")
+
+    def pick_tri(self):
+        self.rebuild_cands()
+        tri = [c for c in self.cands if c.notes == 3]
+        keys = self.tri_keys()
+        on = set(A.TRI_ONLY_POOL) if keys is None else set(keys)
+        dlg = CandPicker(self, tri, "모인 3개에 쓸 도형 (체크한 것만)", single=False, checked=on, weights=False)
+        self.wait_window(dlg)
+        if dlg.result is not None:
+            self.app.settings.tri_keys = [c.key for c in dlg.result]
+            try:
+                self.app.settings.save()
+            except OSError:
+                pass
+            self.show_tri()
+
+    def show_strict(self, set_auto: bool = False):
+        """연타·직선 판정 막대 옆에 지금 난이도에서 그 구간이 어느 정도인지 보여 준다."""
+        if not hasattr(self, "line_stats_lbl"):
             return
+        ch = self.orig.get(self.cur_name) if self.level is not None and self.cur_name else None
+        bpm = self.bpm_beat0(self.cur_name)[0] if ch is not None else 0.0
+        o = self.opt()
+        auto_s = A.auto_stream_gap(ch, o) if ch is not None else None
+        li = self._line(ch, o) if ch is not None else None
+        if set_auto:
+            if self.sgap_auto.get() and auto_s:
+                self.sgap_v.set(auto_s)
+            if self.lgap_auto.get() and li:
+                self.lgap_v.set(li["auto"])
+        sg = o.stream_gap if o.stream_gap is not None else auto_s
+        lg = o.line_gap if o.line_gap is not None else (li["auto"] if li else None)
+
+        def ms_txt(x):
+            if x is None:
+                return "자동 (레벨을 열면 계산)"
+            bt = A.beat_text(x, bpm)
+            return f"{x:.0f}ms" + (f" ≈ {bt}" if bt else "")
+        self.sgap_lbl.configure(text=("자동: " if o.stream_gap is None else "") + ms_txt(sg)
+                                + " 이하로 7개 이상 이어지면 연타 (작을수록 빡셈)")
+        if lg is not None and lg <= 0:
+            self.lgap_lbl.configure(text="끔 (ㅡ ㅣ 한 노트 어디든 허용)")
+        else:
+            self.lgap_lbl.configure(text=("자동: " if o.line_gap is None else "") + ms_txt(lg)
+                                    + " 이하 간격은 같은 간격끼리 도형 (짝 없을 때만 ㅡ ㅣ)")
+        if ch is None:
+            self.stats_lbl.configure(text="")
+            self.line_stats_lbl.configure(text="")
+            return
+        if li["total"]:
+            n = li["notes"] if o.line_gap is None or o.line_gap > 0 else 0
+            main = f" · 이 난이도 기본 간격 {li['main']:.0f}ms" if li["main"] else ""
+            self.line_stats_lbl.configure(
+                text=f"{self.cur_name}: 직선 금지 {n}노트 / 전체 {li['total']}노트 ({n * 100 // li['total']}%){main}")
         secs = self._stream_secs()
         if secs is None:
             self.stats_lbl.configure(text="")
             return
-        st = A.stream_summary(secs, strict)
-        a, lo, sp = st["all"], st["long"], st["split"]
-        if not a["sections"]:
+        st = A.stream_summary(secs, o.stream_gap)
+        lo, sp = st["long"], st["split"]
+        if not lo["sections"] and not sp["sections"]:
             self.stats_lbl.configure(text=f"{self.cur_name}: 연타 구간 없음")
             return
-        self.stats_lbl.configure(text=(
-            f"{self.cur_name}: 연타 {a['sections']}구간 · {a['notes']}노트 · 총 {_dur(a['ms'])}   →   "
-            f"롱노트 {lo['sections']}구간 {lo['notes']}노트 ({_dur(lo['ms'])})  /  "
-            f"쪼갬 {sp['sections']}구간 {sp['notes']}노트 ({_dur(sp['ms'])})"))
+        txt = f"{self.cur_name}: 연타 {lo['sections']}구간 · {lo['notes']}노트 · 총 {_dur(lo['ms'])} → 롱노트"
+        if sp["sections"]:
+            txt += f"   /   판정 밖 {sp['sections']}구간 {sp['notes']}노트 ({_dur(sp['ms'])}) → 도형으로 쪼갬"
+        self.stats_lbl.configure(text=txt)
+
+    def _line(self, ch, o):
+        key = (self.cur_name, id(ch), o.line_gap)
+        if key != self._line_key:
+            self._line_info, self._line_key = A.line_info(ch, o), key
+        return self._line_info
 
     def _stream_secs(self):
         """지금 난이도의 연타 구간 (설정이 바뀔 때만 다시 계산)."""
@@ -238,20 +346,13 @@ class AutoTab(ttk.Frame):
             self.rebuild_cands()
         o = self.opt()
         key = (self.cur_name, id(self.orig[self.cur_name]), frozenset(o.stream_long), frozenset(o.stream_short),
-               frozenset(o.stream_off), o.streams, o.build, o.wind, o.clusters, o.cluster_first, o.tri_only,
+               frozenset(o.stream_off), o.streams, o.build, o.wind, o.clusters, o.cluster_first, o.tri_only, o.tri_keys,
                o.slow_build_shapes, tuple(sorted({c.notes for c in self.cands if c.enabled})))
         if key != self._secs_key:
             bpm, beat0 = self.bpm_beat0(self.cur_name)
             self._secs = A.stream_sections(self.orig[self.cur_name], self.cands, bpm, beat0, o)
             self._secs_key = key
         return self._secs
-
-    def save_strict(self):
-        self.app.settings.stream_strict = round(float(self.strict_v.get()), 3)
-        try:
-            self.app.settings.save()
-        except OSError:
-            pass
 
     def toggle_section(self):
         s = self.sel()
@@ -399,6 +500,8 @@ class AutoTab(ttk.Frame):
         if hasattr(self, "cands_lbl"):
             n = sum(1 for c in self.cands if c.enabled)
             self.cands_lbl.config(text=f"쓰는 도형 {n}개 / {len(self.cands)}개")
+        if hasattr(self, "tri_lbl"):
+            self.show_tri()
 
     def open(self):
         if self.saved and not messagebox.askyesno(
@@ -458,7 +561,7 @@ class AutoTab(ttk.Frame):
         else:
             st = ""
         self.state_lbl.configure(text=st + (f"   저장한 난이도 {len(self.saved)}개" if self.saved else ""))
-        self.show_strict()
+        self.show_strict(set_auto=True)
 
     def confirm_discard(self) -> bool:
         if not self.groups:
@@ -562,7 +665,7 @@ class AutoTab(ttk.Frame):
                 tag = "warn"
             elif g.stream and tag == "":
                 tag = "stream"
-            elif g.strict_sid is not None and tag == "":
+            elif (g.strict_sid is not None or g.yellow) and tag == "":
                 tag = "strict"
             why = f"{g.warn} · {g.reason}" if g.warn else g.reason
             self.tree.insert("", "end", iid=str(i), tags=(tag,),
@@ -724,7 +827,8 @@ class AutoTab(ttk.Frame):
 
 
 class CandPicker(tk.Toplevel):
-    def __init__(self, parent, cands: list[A.Cand], title: str, single: bool):
+    def __init__(self, parent, cands: list[A.Cand], title: str, single: bool, checked: set | None = None,
+                 weights: bool = True):
         super().__init__(parent)
         self.title(title)
         self.transient(parent.winfo_toplevel())
@@ -750,12 +854,15 @@ class CandPicker(tk.Toplevel):
             cc = tk.Canvas(f, width=96, height=96, bg=BG, highlightthickness=0)
             cc.pack()
             draw_shape(cc, c.shape_points(), 96, pad=10)
-            v = tk.BooleanVar(value=c.enabled and not single)
+            v = tk.BooleanVar(value=(c.key in checked) if checked is not None else (c.enabled and not single))
             txt = f"{c.label[:14]}\n노트 {c.notes}"
             if single:
                 ttk.Button(f, text=txt, command=lambda c=c: self.pick(c)).pack(fill="x")
             else:
                 ttk.Checkbutton(f, text=txt, variable=v).pack()
+                if not weights:
+                    self.vars.append((v, c))
+                    continue
                 wf = ttk.Frame(f)
                 wf.pack()
                 ttk.Label(wf, text="비율").pack(side="left")
@@ -772,7 +879,9 @@ class CandPicker(tk.Toplevel):
             ttk.Button(bf, text="모두 켜기", command=lambda: [v.set(True) for v, _ in self.vars]).pack(side="left")
             ttk.Button(bf, text="모두 끄기", command=lambda: [v.set(False) for v, _ in self.vars]).pack(
                 side="left", padx=4)
-            ttk.Button(bf, text="비율 모두 1로", command=lambda: [w.set("1") for w, _ in self.wvars]).pack(side="left")
+            if weights:
+                ttk.Button(bf, text="비율 모두 1로", command=lambda: [w.set("1") for w, _ in self.wvars]).pack(
+                    side="left")
         self.grab_set()
 
     def pick(self, c):

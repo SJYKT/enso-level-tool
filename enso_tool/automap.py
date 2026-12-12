@@ -265,13 +265,22 @@ class Options:
     tri_only: bool = True       # 모인 3개는 △ ▽ Z S 만 (U·∩·내 도형 안 씀)
     group_seed: int | None = None  # 묶음 나누기 난수 (None = seed). 전체 다시 뽑기는 seed 만 바꿔 묶음은 유지
     slow_build_shapes: bool = True  # 연타보다 느린 빌드업·마무리는 ㅡ 대신 같은 노트 수 도형
-    stream_strict: float = 0.0  # 연타 판정: 0 편하게(7개 이상 롱노트) ~ 1 빡세게(롱노트 안 함, 2~6개 도형으로 쪼갬)
+    stream_gap: float | None = None  # 연타 판정 (ms): 이 간격 이하로 7개 이상 이어져야 연타(롱노트). None = 자동
+    line_gap: float | None = None    # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
+    tri_keys: tuple | None = None    # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
 
     @property
-    def long_min(self) -> float:
-        """연타가 롱노트가 되는 최소 노트 수 (빡셀수록 커지고, 1이면 안 됨)."""
-        s = min(1.0, max(0.0, self.stream_strict))
-        return float("inf") if s >= 0.999 else STREAM_MIN / (1 - s)
+    def tri_pool(self) -> dict | None:
+        """모인 3개 도형 (tri_only 를 끄면 None = 모든 3노트 도형)."""
+        if not self.tri_only:
+            return None
+        keys = TRI_ONLY_POOL if self.tri_keys is None else self.tri_keys
+        return {k: 1.0 for k in keys} or None
+
+    @property
+    def tri_allows_u(self) -> bool:
+        p = self.tri_pool
+        return bool(p) and any(k in p for k in ("b:U", "b:UInv"))
 
     @property
     def prof(self) -> dict:
@@ -317,7 +326,8 @@ class Group:
     why0: str = ""               # 묶을 때 정해진 이유 (모인 노트 등)
     long_sid: int | None = None  # 롱노트로 바꾼 연타 구간 번호
     no_u: bool = False           # 빠른 구간 3노트: U·∩ 안 씀 (△ ▽ Z S 등만)
-    strict_sid: int | None = None  # 빡센 연타 판정으로 롱노트 대신 쪼갠 연타 구간 번호
+    strict_sid: int | None = None  # 연타 판정 밖이라 롱노트 대신 쪼갠 연타 구간 번호
+    yellow: bool = False         # 노란 글씨로 알려 줄 판정 (직선 판정 등)
 
     @property
     def start(self) -> int:
@@ -382,39 +392,38 @@ def lim_runs(times: list[int], lim: float | None) -> list[tuple[int, int]]:
     return out
 
 
-def gap_pieces(times: list[int], fast: float | None = None) -> list[tuple[int, int]]:
+def gap_pieces(times: list[int], limit: float | None = None) -> list[tuple[int, int]]:
     """모든 노트를 같은 간격끼리 조각낸다 [(i, j)] (j 포함).
     간격이 SAME_GAP 배 넘게 바뀌면 끊고, 두 간격 사이의 경계 노트는 간격이 좁은 쪽에 붙는다
     (예: 218 218 109 109 → [0, 1] + [2, 3, 4] = ㄴ + 세모).
-    fast: 난이도의 빠른 간격 기준. 혼자 남은 노트가 이웃 조각과 빠른 간격이면 그 조각에 붙인다
-    (빠른 간격은 ㅡ/ㅣ 한 노트로 나누지 않는다)."""
+    limit: 느린 간격 기준. 혼자 남은 노트끼리 이 간격 안이면 같은 간격끼리 다시 묶는다."""
     out = _gap_pieces(times)
-    if fast:
-        out = _join_fast_singles(times, out, fast)
+    if limit:
+        out = _join_fast_singles(times, out, limit)
     return out
 
 
-def _join_fast_singles(times, pieces, fast):
-    pieces = [list(p) for p in pieces]
+def _join_fast_singles(times, pieces, limit):
+    """좁은 간격부터 묶고 남은 노트(혼자 남은 조각)끼리 다시 같은 간격으로 묶는다.
+    간격이 다르면 절대 한 도형으로 묶지 않는다 (가장 위 규칙). limit 보다 먼 노트는 잇지 않는다 (느린 간격).
+    그래도 짝이 없는 노트만 ㅡ ㅣ 한 노트."""
+    out: list = []
     k = 0
     while k < len(pieces):
         i, j = pieces[k]
-        if i != j or len(pieces) == 1:
+        if i != j:
+            out.append((i, j))
             k += 1
             continue
-        left = times[i] - times[i - 1] if k > 0 else None
-        right = times[i + 1] - times[i] if k + 1 < len(pieces) else None
-        opts = [(g, d) for g, d in ((left, -1), (right, +1)) if g is not None and g < fast]
-        if not opts:
-            k += 1
-            continue
-        _, d = min(opts)
-        q = k + d
-        pieces[q] = [min(pieces[q][0], i), max(pieces[q][1], j)]
-        del pieces[k]
-        if d < 0:
-            continue
-    return [tuple(p) for p in pieces]
+        q = k       # 이어진 '혼자 남은 노트'들
+        while q + 1 < len(pieces) and pieces[q + 1][0] == pieces[q + 1][1] and \
+                times[pieces[q + 1][0]] - times[pieces[q][0]] <= limit:
+            q += 1
+        idx = [pieces[r][0] for r in range(k, q + 1)]
+        sub = _gap_pieces([times[x] for x in idx]) if len(idx) > 1 else [(0, 0)]
+        out += [(idx[a], idx[b]) for a, b in sub]
+        k = q + 1
+    return out
 
 
 def _gap_pieces(times: list[int]) -> list[tuple[int, int]]:
@@ -458,8 +467,9 @@ def is_long_section(opt: Options, sid) -> bool:
 @dataclass
 class GapLevels:
     main: float     # 난이도에서 가장 많이 나오는 간격 (연타 안 간격 제외)
-    fast: float     # 이보다 빠르면 '빠른 간격' (절대 안 나눈다)
+    fast: float     # 직선 판정: 이보다 가까운 같은 간격 노트가 있으면 ㅡ ㅣ 한 노트 금지 (자동 = 느린 간격 기준)
     slow: float     # 이보다 느리면 '느린 간격' (항상 나눈다)
+    fast_auto: float = 0.0   # 자동 직선 판정 값 (기본 간격 ÷ 1.25). 연타·스피드 구간 판단은 이걸 쓴다
 
 
 def gap_levels(times: list[int], opt: Options) -> GapLevels | None:
@@ -468,6 +478,8 @@ def gap_levels(times: list[int], opt: Options) -> GapLevels | None:
     inside = {k for a, b in stream_pieces(ts, opt) for k in range(a, b)}
     gaps = sorted(ts[k + 1] - ts[k] for k in range(len(ts) - 1) if k not in inside and 0 < ts[k + 1] - ts[k] < 4000)
     if len(gaps) < 8:
+        if opt.line_gap:
+            return GapLevels(0.0, opt.line_gap + 0.5, float("inf"), 0.0)
         return None
     import bisect
     best, best_n = None, 0
@@ -476,7 +488,27 @@ def gap_levels(times: list[int], opt: Options) -> GapLevels | None:
         if hi - lo > best_n:
             best, best_n = gaps[lo:hi], hi - lo
     main = float(best[len(best) // 2])
-    return GapLevels(main, main / SAME_GAP, main * SAME_GAP)
+    # 직선 판정 자동 = 느린 간격 기준까지: 이어 줄 같은 간격 노트가 있으면 ㅡ ㅣ 한 노트로 떼지 않는다
+    lv = GapLevels(main, main * SAME_GAP, main * SAME_GAP, main / SAME_GAP)
+    if opt.line_gap is not None:
+        lv.fast = opt.line_gap + 0.5 if opt.line_gap > 0 else 0.0
+        lv.slow = max(lv.slow, lv.fast)
+    return lv
+
+
+def auto_stream_ok(g: float, opt: Options, lv: GapLevels | None) -> bool:
+    """자동 연타 판정: 연타 기준 간격 이하 또는 난이도 기준으로 빠른 간격."""
+    return g <= opt.stream_ms or bool(lv and g < lv.fast_auto)
+
+
+def stream_gap_ok(g: float, opt: Options, lv: GapLevels | None) -> bool:
+    """연타(7개 이상 → 롱노트/ㅡ) 후보인가: 자동 기준 또는 사용자 연타 판정 이하."""
+    return auto_stream_ok(g, opt, lv) or (opt.stream_gap is not None and g <= opt.stream_gap)
+
+
+def strict_out(g: float, opt: Options) -> bool:
+    """사용자 연타 판정보다 느려서 롱노트 대신 도형으로 쪼갤 연타인가."""
+    return opt.stream_gap is not None and g > opt.stream_gap
 
 
 def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = None,
@@ -496,7 +528,7 @@ def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = 
         return tag, sid, off, pid, bw, clusters
     beat = _beat(bpm)
     near = beat * 1.1
-    pieces = gap_pieces(times, lv.fast if lv else None)
+    pieces = gap_pieces(times, lv.slow if lv else None)
     for p, (i, j) in enumerate(pieces):
         for k in range(i, j + 1):
             pid[k] = p
@@ -504,7 +536,7 @@ def analyze_run(times: list[int], bpm: float, opt: Options, lim: float | None = 
     # ① 연타
     for p, (i, j) in enumerate(pieces):
         g = _piece_gap(times, i, j)
-        if j - i + 1 >= STREAM_MIN and (g <= opt.stream_ms or (lv and g < lv.fast)):
+        if j - i + 1 >= STREAM_MIN and stream_gap_ok(g, opt, lv):
             role[p] = "stream"      # 빠른 간격 7개 이상: 롱노트(기본) 또는 ㅡ 연타
     # ② 모인 노트
     if opt.clusters:
@@ -658,7 +690,7 @@ def is_speed(times: list[int], bpm: float, lv: "GapLevels | None" = None) -> boo
     if len(times) < 2:
         return False
     g = max(b - a for a, b in zip(times, times[1:]))
-    return g <= _beat(bpm) / 2 * 1.12 or bool(lv and g < lv.fast)
+    return g <= _beat(bpm) / 2 * 1.12 or bool(lv and g < lv.fast_auto)
 
 
 LINE1_POOL = {"b:HLine": 1.0, "b:VLine": 1.0, "b:Diag": 0.5, "b:DiagInv": 0.5}
@@ -674,7 +706,7 @@ def is_cluster_piece(times: list[int], i: int, j: int, bpm: float, opt: Options,
     if not 2 <= size <= MAX_NOTES:
         return False
     g = _piece_gap(times, i, j)
-    if lv and g < lv.fast:
+    if lv and g < lv.fast_auto:
         return True
     if lv and g > lv.slow:
         return False
@@ -694,14 +726,14 @@ def cluster_release(longs: list[Shape], solo: list[int], fixed: list[int], bpm: 
     fixed_set = set(fixed)
     ts = sorted(set(solo) | set(owner) | fixed_set)
     out: set = set()
-    for i, j in gap_pieces(ts, lv.fast if lv else None):
+    for i, j in gap_pieces(ts, lv.slow if lv else None):
         part = ts[i:j + 1]
         if not any(t in owner for t in part) or any(t in fixed_set for t in part):
             continue
         if len({owner.get(t) for t in part}) == 1:      # 한 슬라이더 안에서만
             continue
         g = _piece_gap(ts, i, j)
-        fast_run = len(part) >= STREAM_MIN and (g <= opt.stream_ms or (lv and g < lv.fast))
+        fast_run = len(part) >= STREAM_MIN and stream_gap_ok(g, opt, lv)
         if fast_run or is_cluster_piece(ts, i, j, bpm, opt, lim, lv):
             out.update(t for t in part if t in owner)
     return out
@@ -773,10 +805,10 @@ def _chunks(n: int) -> list[int]:
 TRI_ONLY_POOL = {"b:Triangle": 1, "p:TriInv": 1, "b:ZigZag": 1, "p:S": 1}
 
 
-def cluster_pool(n: int, tri_only: bool = False) -> dict:
-    """모인 노트 n개에 쓸 도형과 가중치 (사용자 지정 규칙)."""
-    if n == 3 and tri_only:
-        return dict(TRI_ONLY_POOL)
+def cluster_pool(n: int, tri: dict | bool | None = None) -> dict:
+    """모인 노트 n개에 쓸 도형과 가중치 (사용자 지정 규칙). tri = 모인 3개 도형 (True = △ ▽ Z S)."""
+    if n == 3 and tri:
+        return dict(TRI_ONLY_POOL) if tri is True else dict(tri)
     if n == 1:
         return {"b:HLine": 1, "b:VLine": 1, "b:Diag": 0.3, "b:DiagInv": 0.3, "mine": 0.5}
     if n == 2:
@@ -819,7 +851,7 @@ def long_pool(groups: list[Group], gi: int, opt: Options) -> dict:
     if p <= 0:
         return g.pool
     lt = sum(g.pool.values()) or 1.0
-    shapes = {k: w for k, w in cluster_pool(len(g.times), opt.tri_only).items() if not k.startswith("long:")}
+    shapes = {k: w for k, w in cluster_pool(len(g.times), opt.tri_pool).items() if not k.startswith("long:")}
     st = sum(shapes.values()) or 1.0
     out = {k: w / lt * (1 - p) for k, w in g.pool.items()}
     out.update({k: w / st * p for k, w in shapes.items()})
@@ -843,7 +875,7 @@ def strict_sizes(n: int, rng: random.Random) -> list[int]:
     return out
 
 
-def cluster_groups(ts: list[int], rng: random.Random, why: str, tri_only: bool = False) -> list[Group]:
+def cluster_groups(ts: list[int], rng: random.Random, why: str, tri: dict | bool | None = None) -> list[Group]:
     """모인 노트 → 노트 수와 같은 도형 하나 (가끔 나누기)."""
     n = len(ts)
     gaps = [b - a for a, b in zip(ts, ts[1:])]
@@ -860,7 +892,7 @@ def cluster_groups(ts: list[int], rng: random.Random, why: str, tri_only: bool =
         part = ts[k:k + sz]
         k += sz
         label = why if len(sizes) == 1 else f"모인 {n}개 → {'+'.join(map(str, sizes))}로 나눔"
-        out.append(Group(part, pool=cluster_pool(sz, tri_only), reason=label, why0=label))
+        out.append(Group(part, pool=cluster_pool(sz, tri), reason=label, why0=label))
     return out
 
 
@@ -881,7 +913,7 @@ def _phase_cost(t: int, bpm: float, beat0: int) -> float:
 
 
 def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: Options,
-                rng: random.Random) -> list[list[int]]:
+                rng: random.Random, no_single: bool = False) -> list[list[int]]:
     """연속된 solo 노트를 도형 단위로 묶는다 (가장 그럴듯한 끊김 위치)."""
     n = len(times)
     if n == 0:
@@ -921,7 +953,7 @@ def segment_run(times: list[int], sizes: set[int], bpm: float, beat0: int, opt: 
                 if gaps[j - 2] < opt.min_inner:
                     break                      # 이보다 길게 묶을 수 없다
                 inner += -math.log(1 - pb(j - 2))
-            if k not in size_cost:
+            if k not in size_cost or (no_single and k == 1 and n > 1):
                 continue
             c = size_cost[k] + inner
             if j < n:
@@ -997,7 +1029,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
     # 슬라이더 점까지 모든 노트를 같은 간격 조각으로: 롱노트는 한 조각 안에서만 (넓은 간격을 롱노트로 묶지 않는다)
     full = sorted(set(solo) | set(fixed_t) | {t for sh in longs for t in sh.times})
     pid = {}
-    for k, (a, b) in enumerate(gap_pieces(full, lv.fast if lv else None)):
+    for k, (a, b) in enumerate(gap_pieces(full, lv.slow if lv else None)):
         for t in full[a:b + 1]:
             pid[t] = k
     rel_set = set(released)
@@ -1032,12 +1064,17 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
 
     def free_part(ts, _was=None):
         slow = lv and len(ts) > 1 and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow
-        parts = [[t] for t in ts] if slow else (segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0]))
-                                                if ts else [])
+        # 직선 판정 안 간격으로만 이어진 조각은 한 노트(ㅡ ㅣ)로 떼지 않는다
+        no1 = bool(lv and len(ts) > 1 and max(b - a for a, b in zip(ts, ts[1:])) < lv.fast)
+        parts = [[t] for t in ts] if slow else (segment_run(ts, dp_sizes, bpm, beat0, opt, _seg_rng(opt, ts[0]),
+                                                            no_single=no1) if ts else [])
         for g in parts:
             g2 = Group(g)
+            if no1 and len(parts) > 1 and opt.line_gap is not None:
+                g2.why0 = g2.reason = f"직선 판정 안 ({ts[1] - ts[0]}ms) → ㅡ ㅣ 한 노트 없이 도형"
+                g2.yellow = True
             g2.was_sid = next((off_of[t] for t in g if off_of.get(t) is not None), None)
-            g2.no_u = opt.tri_only and len(g) == 3 and is_speed(g, bpm, lv)
+            g2.no_u = opt.tri_only and len(g) == 3 and is_speed(g, bpm, lv) and not opt.tri_allows_u
             out.append(g2)
 
     def flush():
@@ -1059,7 +1096,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                 ts = run[i:j + 1]
                 gap = f", {ts[1] - ts[0]}ms" if len(ts) > 1 else ""
                 for g in cluster_groups(ts, _seg_rng(opt, ts[0]), f"느린 {name} {len(ts)}개{gap} → 도형",
-                                        opt.tri_only):
+                                        opt.tri_pool):
                     out.append(g)
                 i = j + 1
                 continue
@@ -1069,16 +1106,16 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                     j += 1
                 ts = run[i:j + 1]
                 n = len(ts)
-                if sids[i] not in opt.stream_long and n < opt.long_min:
-                    # 빡센 연타 판정: 롱노트 대신 2~6개 도형으로 쪼갠다
+                gap = sorted(b - a for a, b in zip(ts, ts[1:]))[(n - 1) // 2]
+                if sids[i] not in opt.stream_long and strict_out(gap, opt):
+                    # 연타 판정(ms)보다 느린 연타: 롱노트 대신 2~6개 도형으로 쪼갠다
                     sizes = strict_sizes(n, _seg_rng(opt, ts[0]))
-                    gap = sorted(b - a for a, b in zip(ts, ts[1:]))[(n - 1) // 2]
-                    why = f"빡센 연타 {n}개 ({gap}ms) → {'+'.join(map(str, sizes))} 도형"
+                    why = f"연타 판정 밖 {n}개 ({gap}ms > {opt.stream_gap:g}ms) → {'+'.join(map(str, sizes))} 도형"
                     k = 0
                     for sz in sizes:
-                        g2 = Group(ts[k:k + sz], pool=cluster_pool(sz, opt.tri_only), reason=why, why0=why,
+                        g2 = Group(ts[k:k + sz], pool=cluster_pool(sz, opt.tri_pool), reason=why, why0=why,
                                    strict_sid=sids[i])
-                        g2.no_u = opt.tri_only and sz == 3
+                        g2.no_u = opt.tri_only and sz == 3 and not opt.tri_allows_u
                         out.append(g2)
                         k += sz
                     i = j + 1
@@ -1095,7 +1132,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                 j = cl_at[i]
                 ts = run[i:j + 1]
                 why = f"모인 {len(ts)}개 → 한 도형" + (" (슬라이더 끊음)" if rel_set.intersection(ts) else "")
-                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why, opt.tri_only):
+                for g in cluster_groups(ts, _seg_rng(opt, ts[0]), why, opt.tri_pool):
                     g.was_sid = next((o for o in offs[i:j + 1] if o is not None), None)
                     out.append(g)
                 i = j + 1
@@ -1120,9 +1157,26 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
         p = slider_shape_share(out, gi, opt)
         if p > 0 and len(g.times) in sizes and random.Random(opt.seed * 7919 + g.start).random() < p:
             g.long = False
-            g.pool = {k: w for k, w in cluster_pool(len(g.times), opt.tri_only).items() if not k.startswith("long:")}
+            g.pool = {k: w for k, w in cluster_pool(len(g.times), opt.tri_pool).items() if not k.startswith("long:")}
             g.why0 = f"슬라이더 많음 → 도형 ({len(g.times)}칸)"
-    return split_unavailable(out, sizes)
+    if lv and lv.fast > 0:
+        mark_lone_lines(out, lv.fast, opt.line_gap is not None)
+    return split_unavailable(out, sizes, opt.tri_pool)
+
+
+def mark_lone_lines(groups: list[Group], fast: float, yellow: bool = True) -> None:
+    """직선 판정 안 간격인데 같은 간격 짝이 없어 한 노트로 남은 곳을 표시한다."""
+    allt = sorted(t for g in groups for t in g.times)
+    import bisect
+    for g in groups:
+        if len(g.times) != 1 or g.fixed or g.stream or g.long or g.pool is not None:
+            continue
+        t = g.times[0]
+        k = bisect.bisect_left(allt, t)
+        near = [abs(allt[q] - t) for q in (k - 1, k + 1) if 0 <= q < len(allt)]
+        if near and min(near) < fast:
+            g.why0 = g.reason = f"같은 간격 짝 없음 ({min(near)}ms) → 선 한 노트"
+            g.yellow = yellow
 
 
 def _split_sizes(n: int, sizes: set[int]) -> list[int] | None:
@@ -1136,7 +1190,7 @@ def _split_sizes(n: int, sizes: set[int]) -> list[int] | None:
     return sorted(p, reverse=True) if p else None
 
 
-def split_unavailable(groups: list[Group], sizes: set[int]) -> list[Group]:
+def split_unavailable(groups: list[Group], sizes: set[int], tri: dict | None = None) -> list[Group]:
     """켜 둔 도형 중에 그 노트 수가 없으면 쓸 수 있는 노트 수로 나눈다 (예: 6노트 도형을 다 끄면 3+3)."""
     if not sizes:
         return groups
@@ -1158,8 +1212,8 @@ def split_unavailable(groups: list[Group], sizes: set[int]) -> list[Group]:
             ng = Group(ts, reason=why, why0=why, was_sid=g.was_sid, no_u=g.no_u and sz == 3)
             if g.pool is not None:
                 ng.pool = {k2: w for k2, w in cluster_pool(sz, False).items() if not k2.startswith("long:")} \
-                    if sz != 3 else dict(TRI_ONLY_POOL) if any(x in g.pool for x in TRI_ONLY_POOL) else \
-                    cluster_pool(sz, False)
+                    if sz != 3 else dict(tri) if tri and any(x in g.pool for x in tri) else \
+                    cluster_pool(sz, None)
             out.append(ng)
     return out
 
@@ -1303,7 +1357,7 @@ def choose(groups: list[Group], cands: list[Cand], bpm: float, opt: Options, rng
         if has_shape and not any(c.kind != "long" for c, _ in res):
             # 규칙에 있는 도형을 모두 껐으면 켜 둔 같은 노트 수 도형으로
             alt = by_n.get(n, [])
-            if opt.tri_only and n == 3:
+            if opt.tri_only and n == 3 and not opt.tri_allows_u:
                 alt = [c for c in alt if c.family not in NO_U_FAMILIES] or alt
             res += [(c, 1.0 / len(alt)) for c in alt]
         tot = sum(w for _, w in res) or 1.0
@@ -1469,33 +1523,88 @@ class StreamSection:
     start: int
     end: int
     forced: bool = False     # '이 연타 롱노트로'로 직접 롱노트로 정한 구간
+    gap: float = 0.0         # 구간 안 간격 (중앙값, ms)
+    auto: bool = True        # 자동 연타 판정으로도 연타인가
 
     @property
     def ms(self) -> int:
         return self.end - self.start
 
 
+STREAM_GAP_MAX = 400     # 연타·직선 판정 막대 최대 (ms)
+
+
+def chart_times(chart: EnsoChart, opt: Options) -> list[int]:
+    """난이도 기준 간격을 잴 노트 시간 (solo + 기존 도형 + 다시 고를 롱노트)."""
+    return sorted({t for s in chart.shapes for t in s.times})
+
+
+def chart_levels(chart: EnsoChart, opt: Options) -> GapLevels | None:
+    return gap_levels(chart_times(chart, opt), opt)
+
+
 def stream_sections(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[StreamSection]:
-    """롱노트 후보 연타 구간 (판정 세기와 상관없이 전부). ㅡ 로 둔 구간은 뺀다."""
+    """롱노트 후보 연타 구간 (연타 판정 막대 끝까지 전부). ㅡ 로 둔 구간은 뺀다."""
     o = copy.copy(opt)
-    o.stream_strict = 0.0
+    o.stream_gap = STREAM_GAP_MAX
+    lv = chart_levels(chart, opt)
     sizes = {c.notes for c in cands if c.enabled}
     out = []
     for g in make_groups(chart, sizes, bpm, beat0, o, None, hline_cand(cands)):
         if g.long_sid is not None:
-            out.append(StreamSection(g.long_sid, len(g.times), g.times[0], g.times[-1], g.long_sid in opt.stream_long))
+            gap = _piece_gap(g.times, 0, len(g.times) - 1)
+            out.append(StreamSection(g.long_sid, len(g.times), g.times[0], g.times[-1], g.long_sid in opt.stream_long,
+                                     gap, auto_stream_ok(gap, opt, lv)))
     return out
 
 
-def stream_summary(secs: list[StreamSection], strict: float) -> dict:
-    """판정 세기 strict 에서 롱노트가 될 구간 / 쪼갤 구간 통계."""
-    m = Options(stream_strict=strict).long_min
-    long = [x for x in secs if x.forced or x.notes >= m]
-    split = [x for x in secs if not (x.forced or x.notes >= m)]
+def stream_summary(secs: list[StreamSection], stream_gap: float | None) -> dict:
+    """연타 판정 stream_gap(ms, None = 자동)에서 롱노트가 될 구간 / 판정 밖이라 도형으로 쪼갤 구간 통계."""
+    if stream_gap is None:
+        long = [x for x in secs if x.forced or x.auto]
+        split: list = []
+    else:
+        long = [x for x in secs if x.forced or x.gap <= stream_gap]
+        split = [x for x in secs if x.auto and not (x.forced or x.gap <= stream_gap)]
 
     def agg(xs):
         return {"sections": len(xs), "notes": sum(x.notes for x in xs), "ms": sum(x.ms for x in xs)}
-    return {"all": agg(secs), "long": agg(long), "split": agg(split), "long_min": m}
+    return {"all": agg(long + split), "long": agg(long), "split": agg(split)}
+
+
+def auto_stream_gap(chart: EnsoChart, opt: Options) -> float:
+    """자동 연타 판정 값 (ms): 이 간격 이하로 7개 이상이면 연타."""
+    lv = chart_levels(chart, opt)
+    return max(opt.stream_ms, (lv.fast_auto - 0.5) if lv else 0.0)
+
+
+def line_info(chart: EnsoChart, opt: Options) -> dict:
+    """직선 판정 정보: 자동 값, 기본 간격, 판정 안에 드는 노트 수 (이웃 노트와 간격이 판정 이하)."""
+    ts = chart_times(chart, opt)
+    o = copy.copy(opt)
+    o.line_gap = None
+    lv = gap_levels(ts, o)
+    auto = lv.fast - 0.5 if lv else 0.0
+    thr = auto if opt.line_gap is None else opt.line_gap
+    n = 0
+    for k, t in enumerate(ts):
+        near = [abs(ts[q] - t) for q in (k - 1, k + 1) if 0 <= q < len(ts)]
+        if thr > 0 and near and min(near) <= thr:
+            n += 1
+    return {"auto": auto, "main": lv.main if lv else 0.0, "thr": thr, "notes": n, "total": len(ts)}
+
+
+def beat_text(ms: float, bpm: float) -> str:
+    """ms 를 박자로 (예: 136ms @110bpm → '1/4박')."""
+    if bpm <= 0 or ms <= 0:
+        return ""
+    b = ms / _beat(bpm)
+    best = min(((abs(b - n / d) / (n / d), n, d) for d in (1, 2, 3, 4, 6, 8, 16) for n in range(1, 2 * d + 1)),
+               key=lambda x: (x[0], x[2]))
+    if best[0] > 0.06:
+        return f"{b:.2f}박"
+    _, n, d = best
+    return f"{n}박" if d == 1 else f"{n}/{d}박"
 
 
 def auto_map(chart: EnsoChart, cands: list[Cand], bpm: float, beat0: int, opt: Options) -> list[Group]:
@@ -1583,8 +1692,8 @@ def toggle_stream_long(chart: EnsoChart, groups: list[Group], gi: int, cands: li
     if g.strict_sid is not None and sid not in opt.stream_long:     # 빡세게 쪼갠 연타 → 롱노트
         opt.stream_short.discard(sid)
         opt.stream_long.add(sid)
-    elif g.long_sid is not None and sid in opt.stream_long and len(g.times) < opt.long_min:
-        opt.stream_long.discard(sid)        # 빡센 판정으로 되돌리기 (다시 도형으로 쪼갬)
+    elif g.long_sid is not None and sid in opt.stream_long and strict_out(_piece_gap(g.times, 0, len(g.times) - 1), opt):
+        opt.stream_long.discard(sid)        # 연타 판정 밖으로 되돌리기 (다시 도형으로 쪼갬)
     elif is_long_section(opt, sid):
         opt.stream_long.discard(sid)
         opt.stream_short.add(sid)

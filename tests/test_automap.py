@@ -490,17 +490,19 @@ def test_gap_levels_main_fast_slow():
     # 반박(250) 이 가장 많고, 연타(110 × 10) 안 간격은 세지 않는다
     times = [250 * k for k in range(20)] + [6000 + 110 * k for k in range(10)] + [8000, 8500, 9000]
     lv = A.gap_levels(times, A.Options())
-    assert lv.main == 250 and lv.fast == 200 and lv.slow == 312.5
+    assert lv.main == 250 and lv.fast_auto == 200 and lv.fast == lv.slow == 312.5
 
 
 def test_fast_gap_never_cut_into_single():
-    # 기본 간격 500 (한 박). 375 → 250 은 둘 다 빠른 간격 → 혼자 ㅡ/ㅣ 로 떼지 않고 한 도형
+    # 기본 간격 500 (한 박). 375 → 250: 간격이 달라 한 도형으로 묶지 않는다 (v0.7.5 사용자 규칙).
+    # 3000 은 직선 판정 안이지만 같은 간격 짝이 없어 한 노트 + 노란 표시
     times = [500 * k for k in range(6)] + [3000, 3375, 3625] + [4500 + 500 * k for k in range(6)]
     times = sorted(set(times))
     for seed in range(4):
         groups = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=seed))
         g = next(g for g in groups if 3375 in g.times)
-        assert 3000 in g.times and 3625 in g.times and g.cand.notes == len(g.times)
+        assert g.times == [3375, 3625] and g.cand.notes == 2
+        assert "같은 간격 짝" in next(x for x in groups if x.times == [3000]).reason
     off = A.auto_map(_chart(times), A.candidates(), 120, 0, A.Options(seed=1, gap_rules=False))
     assert [3000] in [g.times for g in off]
 

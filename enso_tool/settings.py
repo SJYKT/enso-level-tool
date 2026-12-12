@@ -51,7 +51,9 @@ class Settings:
     shape_off: list = field(default_factory=list)        # 자동 도형에 안 쓰는 도형 키 (쓸 도형 고르기)
     shape_weight: dict = field(default_factory=dict)     # 도형 키 → 사용 비율 (기본 1)
     spinner_flicks_per_sec: float = 2.0   # 스피너 → 플리커: 1초에 몇 번 플릭
-    stream_strict: float = 0.0            # 연타 판정 0 편하게(7개 이상 롱노트) ~ 1 빡세게(롱노트 안 함, 도형으로 쪼갬)
+    stream_gap: float | None = None       # 연타 판정 (ms): 이 간격 이하 7개 이상 = 연타. None = 자동
+    line_gap: float | None = None         # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
+    tri_keys: list | None = None          # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
 
     @classmethod
     def load(cls) -> "Settings":
