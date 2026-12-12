@@ -54,6 +54,7 @@ class Settings:
     stream_gap: float | None = None       # 연타 판정 (ms): 이 간격 이하 7개 이상 = 연타. None = 자동
     line_gap: float | None = None         # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
     tri_keys: list | None = None          # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
+    long_gap: float = 300.0               # 롱노트 판정 (ms): 이보다 느린 슬라이더는 도형 (800 = 모두 롱노트)
 
     @classmethod
     def load(cls) -> "Settings":

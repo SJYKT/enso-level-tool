@@ -136,6 +136,23 @@ class AutoTab(ttk.Frame):
                 self.stats_lbl = stl
             else:
                 self.line_stats_lbl = stl
+        self.lng_v = tk.DoubleVar(value=float(getattr(st, "long_gap", A.LONG_GAP_DEFAULT) or A.LONG_GAP_DEFAULT))
+        self.lng_lbl = self.lng_stats_lbl = None
+        if self.embedded:
+            row = ttk.Frame(top)
+            row.pack(anchor="w", pady=(2, 0))
+            ttk.Label(row, text="롱노트 판정:", width=9).pack(side="left")
+            ttk.Label(row, text="", width=5).pack(side="left")
+            sc = ttk.Scale(row, from_=100, to=A.LONG_GAP_MAX, variable=self.lng_v, length=220,
+                           command=lambda v: self.show_strict())
+            sc.pack(side="left", padx=4)
+            sc.bind("<ButtonRelease-1>", lambda e: self.save_gaps())
+            self.lng_lbl = ttk.Label(row, text="", style="Hint.TLabel")
+            self.lng_lbl.pack(side="left", padx=6)
+            sub = ttk.Frame(top)
+            sub.pack(anchor="w", pady=(0, 2))
+            self.lng_stats_lbl = ttk.Label(sub, text="", style="Warn.TLabel")
+            self.lng_stats_lbl.pack(side="left", padx=(70, 0))
         r4b = ttk.Frame(top)
         r4b.pack(anchor="w", pady=2)
         ttk.Checkbutton(r4b, text="모인 노트는 노트 수와 같은 도형으로", variable=self.clusters).pack(side="left")
@@ -235,7 +252,11 @@ class AutoTab(ttk.Frame):
                          tri_only=bool(self.tri_only.get()), tri_keys=self.tri_keys(),
                          slow_build_shapes=bool(self.slow_bw.get()), group_seed=self.group_seed,
                          stream_gap=self.stream_gap(), line_gap=self.line_gap(),
-                         split_long=bool(self.split_long.get()))
+                         split_long=bool(self.split_long.get()), long_gap=self.long_gap())
+
+    def long_gap(self):
+        v = float(round(self.lng_v.get()))
+        return A.LONG_GAP_MAX if v >= A.LONG_GAP_MAX - 5 else v
 
     def stream_gap(self):
         return None if self.sgap_auto.get() else float(round(self.sgap_v.get()))
@@ -258,6 +279,7 @@ class AutoTab(ttk.Frame):
     def save_gaps(self):
         st = self.app.settings
         st.stream_gap, st.line_gap = self.stream_gap(), self.line_gap()
+        st.long_gap = self.long_gap()
         try:
             st.save()
         except OSError:
@@ -314,6 +336,17 @@ class AutoTab(ttk.Frame):
         else:
             self.lgap_lbl.configure(text=("자동: " if o.line_gap is None else "") + ms_txt(lg)
                                     + " 이하 간격은 같은 간격끼리 도형 (짝 없을 때만 ㅡ ㅣ)")
+        if self.lng_lbl is not None:
+            lg2 = o.long_gap
+            self.lng_lbl.configure(text="모든 슬라이더 롱노트" if lg2 >= A.LONG_GAP_MAX else
+                                   ms_txt(lg2) + " 이하 간격 슬라이더만 롱노트 (더 느리면 일반 노트처럼 도형)")
+            if ch is not None:
+                inf = A.long_info(ch, lg2)
+                self.lng_stats_lbl.configure(
+                    text=f"{self.cur_name}: 슬라이더 {inf['sliders']}개 중 {inf['slow']}개({inf['slow_notes']}노트) → 도형"
+                    if inf["sliders"] else f"{self.cur_name}: 슬라이더 없음")
+            else:
+                self.lng_stats_lbl.configure(text="")
         if ch is None:
             self.stats_lbl.configure(text="")
             self.line_stats_lbl.configure(text="")
@@ -352,7 +385,7 @@ class AutoTab(ttk.Frame):
         o = self.opt()
         key = (self.cur_name, id(self.orig[self.cur_name]), frozenset(o.stream_long), frozenset(o.stream_short),
                frozenset(o.stream_off), o.streams, o.build, o.wind, o.clusters, o.cluster_first, o.tri_only, o.tri_keys,
-               o.split_long, o.slider_shape,
+               o.split_long, o.slider_shape, o.long_gap,
                o.slow_build_shapes, tuple(sorted({c.notes for c in self.cands if c.enabled})))
         if key != self._secs_key:
             bpm, beat0 = self.bpm_beat0(self.cur_name)

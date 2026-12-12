@@ -242,6 +242,8 @@ SAME_GAP = 1.25    # 간격이 이 배 넘게 바뀌면 '다른 박자' (1/4↔1
 # 참고 맵 6개를 solo 로 바꿔 다시 배치했을 때 크기 비율이 원래 맵과 같아지도록 맞춘 값
 SIZE_ADJ: dict[int, float] = {1: -0.16, 2: -0.03, 3: 0.08, 4: 0.29, 5: 1.5, 6: 2.5}
 TAG_STREAM, TAG_BUILD, TAG_WIND = "ㅡ 연타", "ㅡ 빌드업", "ㅡ 마무리"
+LONG_GAP_DEFAULT = 300.0   # 이보다 느린 슬라이더(쉬운 맵의 한 박 슬라이더 등)는 롱노트가 지루하니 도형으로
+LONG_GAP_MAX = 800.0       # 막대 끝 = 모든 슬라이더 롱노트
 
 
 @dataclass
@@ -269,6 +271,7 @@ class Options:
     line_gap: float | None = None    # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
     tri_keys: tuple | None = None    # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
     split_long: bool = True          # 7점 이상 긴 슬라이더도 연타 판정보다 느리면 롱노트 대신 쪼개서 도형
+    long_gap: float = LONG_GAP_MAX  # 롱노트 판정 (GUI 기본 300) (ms): 점 간격이 이보다 넓은 슬라이더는 롱노트 대신 일반 노트처럼 도형
 
     @property
     def tri_pool(self) -> dict | None:
@@ -1035,6 +1038,7 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
             pid[t] = k
     rel_set = set(released)
     long_split: set = set()
+    slow_slider: set = set()
     for s, rest, why in parts:
         cuts, a = [], 0
         for k in range(1, len(rest) + 1):
@@ -1046,6 +1050,10 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
             how = ", ".join(x for x in (why, "간격 달라 나눔" if len(cuts) > 1 else "") if x)
             if n >= 2 and lv and min(b - a for a, b in zip(ts, ts[1:])) > lv.slow:
                 rel_set.update(ts)      # 느린 간격 슬라이더는 롱노트로 묶지 않는다 (한 노트씩)
+                continue
+            if n >= 2 and opt.long_gap < LONG_GAP_MAX and _piece_gap(ts, 0, n - 1) > opt.long_gap:
+                rel_set.update(ts)      # 느린 슬라이더 → 롱노트 대신 일반 노트처럼 묶어서 도형
+                slow_slider.update(ts)
                 continue
             if n >= STREAM_MIN and opt.split_long and not stream_gap_ok(_piece_gap(ts, 0, n - 1), opt, lv):
                 rel_set.update(ts)      # 칠 수 있는 속도의 긴 슬라이더 → 롱노트 대신 쪼개서 도형
@@ -1077,6 +1085,8 @@ def make_groups(chart: EnsoChart, sizes: set[int], bpm: float, beat0: int, opt: 
                                                             no_single=no1, extra={5: 0.43}) if ts else [])
         for g in parts:
             g2 = Group(g)
+            if slow_slider.intersection(g):
+                g2.why0 = g2.reason = "느린 슬라이더 → 롱노트 대신 도형"
             if long_split.issuperset(g):
                 g2.why0 = g2.reason = f"긴 슬라이더 ({g[1] - g[0] if len(g) > 1 else ''}ms) → 쪼개서 도형".replace(" (ms)", "")
             if no1 and len(parts) > 1 and opt.line_gap is not None:
@@ -1601,6 +1611,15 @@ def line_info(chart: EnsoChart, opt: Options) -> dict:
         if thr > 0 and near and min(near) <= thr:
             n += 1
     return {"auto": auto, "main": lv.main if lv else 0.0, "thr": thr, "notes": n, "total": len(ts)}
+
+
+def long_info(chart: EnsoChart, long_gap: float) -> dict:
+    """롱노트 판정 정보: 슬라이더(롱노트) 수, 그중 점 간격이 판정보다 넓어 도형이 될 것."""
+    longs = [sh for sh in chart.shapes if is_long_shape(sh)]
+    slow = [sh for sh in longs if len(sh.times) >= 2 and long_gap < LONG_GAP_MAX
+            and _piece_gap(sorted(sh.times), 0, len(sh.times) - 1) > long_gap]
+    return {"sliders": len(longs), "notes": sum(len(sh.times) for sh in longs),
+            "slow": len(slow), "slow_notes": sum(len(sh.times) for sh in slow)}
 
 
 def beat_text(ms: float, bpm: float) -> str:

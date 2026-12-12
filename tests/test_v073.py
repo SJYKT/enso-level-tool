@@ -188,3 +188,19 @@ def test_long_slow_slider_split_into_shapes():
     assert any(g.long and len(g.times) == 17 for g in off)
     fast = A.auto_map(ch, A.candidates(), 140, 0, A.Options(seed=1, relong=True, stream_gap=200))
     assert any(g.long and len(g.times) == 17 for g in fast)     # 연타 판정 안이면 롱노트 그대로
+
+
+def test_slow_sliders_become_shapes():
+    # 쉬운 맵: 한 박(435ms) 슬라이더 + 서클 → 롱노트 대신 일반 노트처럼 2~4노트 도형 (Bad Apple easy)
+    from enso_tool.chart import Point, Shape
+    ch = _chart([1000, 3175])
+    ch.shapes += [Shape(name=f"vline_{k}", closed=False, spam=len(ts) - 1,
+                        points=[Point(0.5, float(i % 2), t) for i, t in enumerate(ts)])
+                  for k, ts in enumerate([[1435, 1870, 2305, 2740], [3610, 4045, 4480]])]
+    keep = A.auto_map(ch, A.candidates(), 138, 0, A.Options(seed=1, relong=True))
+    assert sum(g.long for g in keep) == 2
+    on = A.auto_map(ch, A.candidates(), 138, 0, A.Options(seed=1, relong=True, long_gap=300))
+    assert not any(g.long for g in on)
+    assert all(2 <= len(g.times) <= 4 for g in on)
+    assert A.long_info(ch, 300) == {"sliders": 2, "notes": 7, "slow": 2, "slow_notes": 7}
+    assert A.long_info(ch, 500)["slow"] == 0
