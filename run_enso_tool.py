@@ -1,4 +1,4 @@
-"""PyInstaller 진입점. --selftest 는 빌드 확인용."""
+"""PyInstaller entry point. --selftest checks the build."""
 import sys
 
 
@@ -14,10 +14,9 @@ def selftest() -> int:
         import numpy  # noqa: F401
         import PIL  # noqa: F401
         import tkinter  # noqa: F401
-        from enso_tool import winput
-        import enso_tool.gui.shapes_tab  # noqa: F401
-        winput.cursor_pos()
-        winput.client_rect(winput.user32.GetDesktopWindow())
+        import enso_tool.gui.app  # noqa: F401
+        import enso_tool.gui.merge_dialog  # noqa: F401
+        import enso_tool.gui.intro_dialog  # noqa: F401
         msg = f"{'OK' if ok else 'MISSING ENCODER'} {ff}"
     except Exception as e:  # noqa: BLE001
         ok, msg = False, f"FAIL {e!r}"

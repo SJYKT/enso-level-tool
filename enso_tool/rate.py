@@ -118,10 +118,10 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
     """level 에 배속 난이도를 추가(같은 이름이 있으면 새로 만듦)하고 만든 이름 목록을 돌려준다.
     커버처럼 자기 음원·영상이 있는 난이도는 그 음원·영상으로 만든다."""
     if level.audio is None:
-        raise ValueError("음원이 없는 레벨이에요")
+        raise ValueError("This level has no audio")
     for j in jobs:
         if not (MIN_RATE <= j.rate <= MAX_RATE) or abs(j.rate - 1) < 1e-6:
-            raise ValueError(f"배속은 {MIN_RATE}~{MAX_RATE}x 사이, 1x가 아니어야 해요: {j.rate}")
+            raise ValueError(f"Rates must be between {MIN_RATE}x and {MAX_RATE}x and not 1x: {j.rate}")
     # 같은 음원·영상·메타를 쓰는 난이도끼리 묶는다 (기본 음원 묶음이 먼저)
     groups: dict[tuple, dict] = {}
     for b in bases:
@@ -172,7 +172,7 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
             vstem = "video" if g["main"] else os.path.splitext(video0.name)[0] if video0 else ""
             for j in jobs:
                 lab = label(j.rate)
-                report(0, f"{lab} 음원 만드는 중 ({song0.name})")
+                report(0, f"{lab}: making audio ({song0.name})")
                 a_name = fresh(f"{stem}_{lab}{'' if j.keep_pitch else '_nc'}.mp3", g["main"])
                 out_a = os.path.join(d, a_name)
                 media.rate_audio(src_a, out_a, j.rate, j.keep_pitch)
@@ -181,7 +181,7 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                 done += 1
                 video = None
                 if src_v:
-                    report(0, f"{lab} 영상 만드는 중 ({video0.name})")
+                    report(0, f"{lab}: making video ({video0.name})")
                     v_name = fresh(f"{vstem}_{lab}.ogv", g["main"])
                     out_v = os.path.join(d, v_name)
                     media.rate_video(src_v, out_v, j.rate, max_fps=max_fps,
@@ -195,5 +195,5 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                     level.diffs[name] = scale_chart(level.diffs[b], j.rate)
                     level.diff_media[name] = {"song": song, "video": video, "meta": dict(meta)}
                     made.append(name)
-    report(0, "완료")
+    report(0, "Done")
     return made

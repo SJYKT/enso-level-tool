@@ -72,8 +72,7 @@ def test_split_and_merge_back(tmp_path):
     base.diffs["easy"] = base.diffs["insane"].copy()
     path = merge.export_split(base, str(tmp_path))
     files = sorted(os.listdir(path))
-    assert files == ["Test Song [easy].ensz", "Test Song [easy].olz", "Test Song [insane].ensz",
-                     "Test Song [insane].olz", "Test Song.mp3"]
+    assert files == ["Test Song [easy].ensz", "Test Song [insane].ensz", "Test Song.mp3"]
     parts = [Level.from_ensz(open(os.path.join(path, f), "rb").read()) for f in files if f.endswith(".ensz")]
     assert [list(p.diffs) for p in parts] == [["easy"], ["insane"]]
     joined, rest = parts[1], parts[0]
@@ -130,11 +129,6 @@ def test_merge_cover_keeps_own_song_video_and_meta():
     assert dm["song"].data == b"ID3cover" and dm["video"].data == b"OGGcover"
     assert dm["meta"]["bpm"] == "150" and dm["meta"]["beat0"] == "320" and dm["meta"]["preview_start"] == "4000"
     assert "insane" not in again.diff_media
-    # olz: 커버 난이도는 자기 음원
-    maps, files = __import__("enso_tool.osu", fromlist=["x"]).load_osu_source(again.to_olz(), "x.olz")
-    by = {m.version: m for m in maps}
-    assert by["cover"].audio_filename == "song_2.mp3" and by["insane"].audio_filename == "song.mp3"
-    assert files["song_2.mp3"] == b"ID3cover"
 
 
 def test_reopen_does_not_take_cover_video_as_level_video():

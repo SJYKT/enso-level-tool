@@ -1,4 +1,4 @@
-"""레벨 정보 확인/수정 화면 (탭 1, 탭 2 공용)."""
+"""Level info review / edit form (shared by tabs 1 and 2)."""
 from __future__ import annotations
 
 import os
@@ -13,10 +13,10 @@ from ..level import AUDIO_EXT, IMAGE_EXT, MAX_COLORS, Level, MediaFile
 from .common import PAD, YELLOW, LabeledEntry, Task, ask_open
 
 DIFF_LABELS = {
-    "health_gain": "체력 회복",
-    "health_drain": "체력 감소",
-    "shape_accuracy": "도형 정확도",
-    "time_accuracy": "타이밍 정확도",
+    "health_gain": "HP gain",
+    "health_drain": "HP drain",
+    "shape_accuracy": "Shape acc.",
+    "time_accuracy": "Timing acc.",
 }
 
 
@@ -28,67 +28,67 @@ class LevelForm(ttk.Frame):
         self.allow_audio_change = allow_audio_change
         self.columnconfigure(0, weight=1)
 
-        info = ttk.LabelFrame(self, text="공통 정보", padding=PAD)
+        info = ttk.LabelFrame(self, text="Level info", padding=PAD)
         info.grid(row=0, column=0, sticky="nwe", padx=PAD, pady=PAD)
         info.columnconfigure(1, weight=1)
-        self.f_name = LabeledEntry(info, 0, "제목")
-        self.f_source = LabeledEntry(info, 1, "출처 (원곡자)")
-        self.f_mapper = LabeledEntry(info, 2, "제작자", hint="'enso'가 들어가면 안 돼요")
-        self.f_preview = LabeledEntry(info, 3, "미리듣기 시작 (ms)", width=12)
+        self.f_name = LabeledEntry(info, 0, "Title")
+        self.f_source = LabeledEntry(info, 1, "Source (artist)")
+        self.f_mapper = LabeledEntry(info, 2, "Mapper", hint="Must not contain 'enso'")
+        self.f_preview = LabeledEntry(info, 3, "Preview start (ms)", width=12)
         self.f_bpm = LabeledEntry(info, 4, "BPM", width=12)
-        self.f_beat0 = LabeledEntry(info, 5, "beat0 (ms)", width=12, hint="첫 박자 위치")
-        self.f_end = LabeledEntry(info, 6, "곡 끝 (ms)", width=12, hint="이 시간에 레벨이 끝나요. 비우거나 0 = 곡 끝까지")
+        self.f_beat0 = LabeledEntry(info, 5, "beat0 (ms)", width=12, hint="Position of the first beat")
+        self.f_end = LabeledEntry(info, 6, "Song end (ms)", width=12, hint="The level ends at this time. Empty or 0 = end of the song")
 
-        ttk.Label(info, text="도형 색").grid(row=7, column=0, sticky="w", padx=PAD, pady=3)
+        ttk.Label(info, text="Shape colors").grid(row=7, column=0, sticky="w", padx=PAD, pady=3)
         cf = ttk.Frame(info)
         cf.grid(row=7, column=1, columnspan=2, sticky="w", padx=PAD)
         self.color_row = ttk.Frame(cf)
         self.color_row.pack(side="left")
         self.color_btns = []
-        ttk.Button(cf, text="+ 색 추가", command=self._add_color).pack(side="left", padx=(0, 2))
-        ttk.Button(cf, text="− 마지막 색 빼기", command=self._remove_color).pack(side="left", padx=(0, 6))
-        ttk.Button(cf, text="배경에서 추천", command=self._suggest_colors).pack(side="left")
+        ttk.Button(cf, text="+ Add color", command=self._add_color).pack(side="left", padx=(0, 2))
+        ttk.Button(cf, text="− Remove last color", command=self._remove_color).pack(side="left", padx=(0, 6))
+        ttk.Button(cf, text="Suggest from background", command=self._suggest_colors).pack(side="left")
         self.color_hint = ttk.Label(cf, text="", style="Warn.TLabel")
         self.color_hint.pack(side="left", padx=8)
-        ttk.Label(info, text="도형마다 이 색이 차례로 돌아가며 칠해져요 (1개~12개).", style="Hint.TLabel").grid(
+        ttk.Label(info, text="Shapes are colored with these colors in turn (1 to 12 colors).", style="Hint.TLabel").grid(
             row=8, column=1, columnspan=2, sticky="w", padx=PAD)
 
-        mf = ttk.LabelFrame(self, text="파일", padding=PAD)
+        mf = ttk.LabelFrame(self, text="Files", padding=PAD)
         mf.grid(row=1, column=0, sticky="nwe", padx=PAD, pady=PAD)
         mf.columnconfigure(1, weight=1)
-        self.l_audio = self._media_row(mf, 0, "음원", [("바꾸기", self._change_audio)] if allow_audio_change else [])
-        self.l_bg = self._media_row(mf, 1, "배경 사진", [("바꾸기", self._change_bg), ("빼기", self._remove_bg)])
-        self.l_video = self._media_row(mf, 2, "영상", [("넣기 / 바꾸기", self._change_video), ("빼기", self._remove_video)])
+        self.l_audio = self._media_row(mf, 0, "Audio", [("Change", self._change_audio)] if allow_audio_change else [])
+        self.l_bg = self._media_row(mf, 1, "Background", [("Change", self._change_bg), ("Remove", self._remove_bg)])
+        self.l_video = self._media_row(mf, 2, "Video", [("Add / change", self._change_video), ("Remove", self._remove_video)])
         self.video_note = ttk.Label(mf, text="", style="Hint.TLabel")
         self.video_note.grid(row=3, column=1, columnspan=3, sticky="w", padx=PAD)
 
-        df = ttk.LabelFrame(self, text="난이도", padding=PAD)
+        df = ttk.LabelFrame(self, text="Difficulties", padding=PAD)
         df.grid(row=2, column=0, sticky="nsew", padx=PAD, pady=PAD)
         df.columnconfigure(0, weight=1)
         cols = ("game", "stars", "notes", "shapes", "solo") + tuple(DIFF_KEYS)
         self.tree = ttk.Treeview(df, columns=cols, height=5, selectmode="browse")
-        self.tree.heading("#0", text="이름")
-        self.tree.column("#0", width=140)
-        self.tree.heading("game", text="게임에 보이는 이름")
-        self.tree.column("game", width=140)
-        self.tree.heading("stars", text="난이도 ★")
-        self.tree.column("stars", width=70, anchor="center")
-        for c, t in (("notes", "타이밍"), ("shapes", "도형"), ("solo", "도형 없음")):
+        self.tree.heading("#0", text="Name")
+        self.tree.column("#0", width=110)
+        self.tree.heading("game", text="Name in game")
+        self.tree.column("game", width=120)
+        self.tree.heading("stars", text="★")
+        self.tree.column("stars", width=50, anchor="center")
+        for c, t in (("notes", "Timings"), ("shapes", "Shapes"), ("solo", "No shape")):
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=70, anchor="center")
+            self.tree.column(c, width=66, anchor="center")
         for k in DIFF_KEYS:
             self.tree.heading(k, text=DIFF_LABELS[k])
-            self.tree.column(k, width=90, anchor="center")
+            self.tree.column(k, width=82, anchor="center")
         self.tree.grid(row=0, column=0, sticky="nsew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._load_diff_editor())
         mv = ttk.Frame(df)
         mv.grid(row=0, column=1, sticky="ns", padx=(6, 0))
-        ttk.Button(mv, text="▲ 위로", command=lambda: self._move_diff(-1)).pack(fill="x")
-        ttk.Button(mv, text="▼ 아래로", command=lambda: self._move_diff(+1)).pack(fill="x", pady=(4, 0))
+        ttk.Button(mv, text="▲ Up", command=lambda: self._move_diff(-1)).pack(fill="x")
+        ttk.Button(mv, text="▼ Down", command=lambda: self._move_diff(+1)).pack(fill="x", pady=(4, 0))
 
         ed = ttk.Frame(df)
         ed.grid(row=1, column=0, sticky="we", pady=(6, 0))
-        ttk.Label(ed, text="이름").pack(side="left")
+        ttk.Label(ed, text="Name").pack(side="left")
         self.d_name = tk.StringVar()
         ttk.Entry(ed, textvariable=self.d_name, width=16).pack(side="left", padx=(4, 10))
         self.d_vals = {}
@@ -97,12 +97,12 @@ class LevelForm(ttk.Frame):
             v = tk.StringVar()
             ttk.Spinbox(ed, from_=0, to=10, increment=0.5, textvariable=v, width=5).pack(side="left", padx=(2, 8))
             self.d_vals[k] = v
-        ttk.Button(ed, text="적용", command=self._apply_diff).pack(side="left", padx=4)
-        ttk.Button(ed, text="삭제", command=self._delete_diff).pack(side="left")
+        ttk.Button(ed, text="Apply", command=self._apply_diff).pack(side="left", padx=4)
+        ttk.Button(ed, text="Delete", command=self._delete_diff).pack(side="left")
         self.diff_hint = ttk.Label(df, text="", style="Warn.TLabel")
         self.diff_hint.grid(row=2, column=0, sticky="w")
-        ttk.Label(df, text="수치는 0~10이에요. 전체 난이도(★)는 저장할 때 ENSO와 같은 방식으로 자동 계산돼요. "
-                           "게임 목록에도 위 순서대로 나와요.",
+        ttk.Label(df, text="Values are 0 to 10. The overall difficulty (★) is calculated on save the same way ENSO does. "
+                           "The game lists difficulties in this order.",
                   style="Hint.TLabel").grid(row=3, column=0, sticky="w")
         self.order_hint = ttk.Label(df, text="", style="Warn.TLabel")
         self.order_hint.grid(row=4, column=0, sticky="w")
@@ -110,7 +110,7 @@ class LevelForm(ttk.Frame):
     # ------------------------------------------------------------------ 표시
     def _media_row(self, parent, row, label, buttons):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=PAD, pady=3)
-        lab = ttk.Label(parent, text="없음")
+        lab = ttk.Label(parent, text="None")
         lab.grid(row=row, column=1, sticky="w", padx=PAD)
         bf = ttk.Frame(parent)
         bf.grid(row=row, column=2, sticky="e")
@@ -133,8 +133,8 @@ class LevelForm(ttk.Frame):
         self.f_preview.mark("preview_start" in nc)
         self.f_bpm.mark("bpm" in nc)
         self.f_beat0.mark("bpm" in nc)
-        self.color_hint.configure(text="확인해 주세요 (osu!에는 없는 항목)" if "colors" in nc else "")
-        self.diff_hint.configure(text="난이도 수치를 확인해 주세요 (osu!에는 없는 항목)" if "diff_values" in nc else "")
+        self.color_hint.configure(text="Please check (osu! does not have this)" if "colors" in nc else "")
+        self.diff_hint.configure(text="Please check the difficulty values (osu! does not have these)" if "diff_values" in nc else "")
         self._refresh_colors()
         self._refresh_media()
         self._refresh_diffs()
@@ -154,7 +154,7 @@ class LevelForm(ttk.Frame):
 
         def desc(mf, check_key):
             if not mf:
-                return "없음" + ("  (확인해 주세요)" if check_key in lv.needs_check else "")
+                return "None" + ("  (please check)" if check_key in lv.needs_check else "")
             return f"{mf.name}  ({len(mf.data) / 1048576:.1f}MB)"
         self.l_audio.configure(text=desc(lv.audio, "audio"))
         self.l_bg.configure(text=desc(lv.bg, "bg"), background=YELLOW if (not lv.bg and "bg" in lv.needs_check) else "")
@@ -199,15 +199,15 @@ class LevelForm(ttk.Frame):
         try:
             vals = {k: float(self.d_vals[k].get()) for k in DIFF_KEYS}
         except ValueError:
-            messagebox.showerror("입력 오류", "수치는 숫자로 적어 주세요.", parent=self)
+            messagebox.showerror("Input error", "Please enter numbers for the values.", parent=self)
             return
         if any(not 0 <= v <= 10 for v in vals.values()):
-            messagebox.showerror("입력 오류", "수치는 0~10 사이여야 해요.", parent=self)
+            messagebox.showerror("Input error", "Values must be between 0 and 10.", parent=self)
             return
         try:
             name = self.level.rename_diff(name, self.d_name.get())
         except ValueError as e:
-            messagebox.showerror("이름 오류", str(e), parent=self)
+            messagebox.showerror("Name error", str(e), parent=self)
             return
         for k, v in vals.items():
             self.level.diffs[name].set(k, fmt_number(v))
@@ -221,9 +221,9 @@ class LevelForm(ttk.Frame):
         if not sel:
             return
         if len(self.level.diffs) <= 1:
-            messagebox.showinfo("삭제", "난이도는 하나 이상 있어야 해요.", parent=self)
+            messagebox.showinfo("Delete", "A level needs at least one difficulty.", parent=self)
             return
-        if messagebox.askyesno("삭제", f"'{sel[0]}' 난이도를 이 레벨에서 뺄까요?\n원본 파일은 그대로 남아요.", parent=self):
+        if messagebox.askyesno("Delete", f"Remove the '{sel[0]}' difficulty from this level?\nYour original file is not changed.", parent=self):
             del self.level.diffs[sel[0]]
             self.level.osu_templates.pop(sel[0], None)
             self._refresh_diffs()
@@ -239,7 +239,7 @@ class LevelForm(ttk.Frame):
 
     def _add_color(self):
         if len(self.level.colors) >= MAX_COLORS:
-            messagebox.showinfo("색 추가", f"색은 {MAX_COLORS}개까지예요.", parent=self)
+            messagebox.showinfo("Add color", f"Up to {MAX_COLORS} colors.", parent=self)
             return
         c = colorchooser.askcolor(self.level.colors[-1] if self.level.colors else "#FFFFFF", parent=self)[1]
         if c:
@@ -250,30 +250,30 @@ class LevelForm(ttk.Frame):
 
     def _remove_color(self):
         if len(self.level.colors) <= 1:
-            messagebox.showinfo("색 빼기", "색은 하나 이상 있어야 해요.", parent=self)
+            messagebox.showinfo("Remove color", "At least one color is needed.", parent=self)
             return
         self.level.colors.pop()
         self._refresh_colors()
 
     def _suggest_colors(self):
         if not self.level.bg:
-            messagebox.showinfo("색 추천", "배경 사진이 없어요.", parent=self)
+            messagebox.showinfo("Suggest colors", "There is no background image.", parent=self)
             return
         self.level.colors = suggest_colors(self.level.bg.data, max(1, len(self.level.colors)))
         self._refresh_colors()
 
     # ------------------------------------------------------------------ 파일
     def _change_audio(self):
-        if not messagebox.askyesno("음원 바꾸기", "음원을 바꾸면 지금 채보의 타이밍과 영상이 어긋날 수 있어요.\n계속할까요?", parent=self):
+        if not messagebox.askyesno("Change audio", "Changing the audio may put the current timings and video out of sync.\nContinue?", parent=self):
             return
-        p = ask_open(self, "음원 선택", [("음원", "*.mp3 *.ogg *.wav *.opus")])
+        p = ask_open(self, "Choose audio", [("Audio", "*.mp3 *.ogg *.wav *.opus")])
         if p:
             with open(p, "rb") as f:
                 self.level.audio = MediaFile(os.path.basename(p), f.read())
             self._refresh_media()
 
     def _change_bg(self):
-        p = ask_open(self, "배경 사진 선택", [("이미지", "*.png *.jpg *.jpeg *.webp")])
+        p = ask_open(self, "Choose a background image", [("Image", "*.png *.jpg *.jpeg *.webp")])
         if p:
             with open(p, "rb") as f:
                 self.level.bg = MediaFile(os.path.basename(p), f.read())
@@ -291,9 +291,9 @@ class LevelForm(ttk.Frame):
 
     def _change_video(self):
         if not self.level.audio:
-            messagebox.showinfo("영상", "먼저 음원이 있어야 해요.", parent=self)
+            messagebox.showinfo("Video", "The level needs audio first.", parent=self)
             return
-        p = ask_open(self, "영상 선택", [("영상", "*.mp4 *.mov *.mkv *.webm *.avi *.ogv"), ("모든 파일", "*.*")])
+        p = ask_open(self, "Choose a video", [("Video", "*.mp4 *.mov *.mkv *.webm *.avi *.ogv"), ("All files", "*.*")])
         if p:
             add_video(self, self.level, p, self.app.settings, on_done=self._video_added)
 
@@ -311,7 +311,7 @@ class LevelForm(ttk.Frame):
             beat0 = int(float(self.f_beat0.get() or 0))
             end = int(float(self.f_end.get() or 0))
         except ValueError:
-            messagebox.showerror("입력 오류", "미리듣기, BPM, beat0, 곡 끝은 숫자로 적어 주세요.", parent=self)
+            messagebox.showerror("Input error", "Please enter numbers for preview, BPM, beat0 and song end.", parent=self)
             return False
         if end > 0:
             lv.extra_meta["end_song_position"] = str(end)
@@ -321,7 +321,7 @@ class LevelForm(ttk.Frame):
         lv.preview_start, lv.bpm, lv.beat0 = preview, bpm, beat0
         probs = lv.problems()
         if probs:
-            messagebox.showerror("확인해 주세요", "\n".join(probs), parent=self)
+            messagebox.showerror("Please check", "\n".join(probs), parent=self)
             return False
         return True
 
@@ -332,16 +332,16 @@ def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms:
     if path.lower().endswith(".ogv") and osu_offset_ms is None:
         with open(path, "rb") as f:
             level.video = MediaFile(name, f.read())
-        on_done("ogv 파일이라 그대로 넣었어요. (싱크 검사는 mp4를 넣을 때만 해요)")
+        on_done("Added the ogv as is. (Sync is only checked when you add an mp4)")
         return
 
     def check(task: Task):
         pr = media.probe(path)
         if not pr.has_video:
-            raise RuntimeError("영상 트랙이 없는 파일이에요.")
+            raise RuntimeError("This file has no video track.")
         sync = None
         if osu_offset_ms is None and pr.has_audio:
-            task.progress(None, "레벨 음원과 소리를 비교하는 중…")
+            task.progress(None, "Comparing the sound with the level audio…")
             with tempfile.TemporaryDirectory() as d:
                 ap = os.path.join(d, "level" + os.path.splitext(level.audio.name)[1])
                 with open(ap, "wb") as f:
@@ -354,34 +354,34 @@ def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms:
         shift = 0
         if osu_offset_ms is not None:
             shift = -osu_offset_ms
-            note = f"osu! 비트맵의 영상 오프셋({osu_offset_ms}ms)에 맞춰 변환했어요."
+            note = f"Converted using the beatmap's video offset ({osu_offset_ms}ms)."
         elif sync is None:
-            note = "영상에 소리가 없어서 싱크를 확인하지 못했어요. 영상 첫 프레임이 음원 0초라고 보고 넣었어요."
-            if not messagebox.askokcancel("싱크 확인 불가", note + "\n계속할까요?", parent=parent):
+            note = "The video has no sound, so sync could not be checked. Added it assuming the first frame is at 0s of the audio."
+            if not messagebox.askokcancel("Sync not checked", note + "\nContinue?", parent=parent):
                 return
         elif not sync.reliable:
             note = sync.describe()
-            if not messagebox.askokcancel("싱크 확인 불가", note + ".\n다른 곡의 영상이 아닌지 확인해 주세요. 그대로 넣을까요?", parent=parent):
+            if not messagebox.askokcancel("Sync not checked", note + ".\nPlease make sure it is the video for this song. Add it as is?", parent=parent):
                 return
         elif abs(sync.lag_ms) <= media.SYNC_FIX_THRESHOLD_MS:
             note = sync.describe()
         else:
             ans = messagebox.askyesnocancel(
-                "싱크 차이", f"{sync.describe()}.\n\n예: 자동으로 맞춰서 넣기 (추천)\n아니요: 그대로 넣기", parent=parent)
+                "Sync difference", f"{sync.describe()}.\n\nYes: fix it automatically (recommended)\nNo: add it as is", parent=parent)
             if ans is None:
                 return
             if ans:
                 shift = sync.lag_ms
-                note = f"{sync.describe()} → 자동으로 맞췄어요."
+                note = f"{sync.describe()} → fixed automatically."
             else:
-                note = f"{sync.describe()} → 그대로 넣었어요."
+                note = f"{sync.describe()} → added as is."
         big = pr.height > settings.max_height or pr.fps > settings.max_fps + 0.5
         if big:
-            note += f" 원본({pr.width}x{pr.height}, {pr.fps:.0f}fps)이 커서 {settings.max_height}p/{settings.max_fps}fps 이하로 줄였어요."
+            note += f" The original ({pr.width}x{pr.height}, {pr.fps:.0f}fps) was reduced to {settings.max_height}p/{settings.max_fps}fps or less."
         audio_len = media.audio_duration_ms_bytes(level.audio)
         vid_len = pr.duration_ms - shift
         if audio_len and vid_len < audio_len - 1000:
-            note += f" 영상이 음원보다 {(audio_len - vid_len) / 1000:.1f}초 짧아요."
+            note += f" The video is {(audio_len - vid_len) / 1000:.1f}s shorter than the audio."
 
         def convert(task: Task):
             with tempfile.TemporaryDirectory() as d:
@@ -395,9 +395,9 @@ def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms:
             level.video = MediaFile(name, data)
             level.needs_check.discard("video")
             on_done(note)
-        Task(parent, "영상을 ogv로 바꾸는 중", convert, converted, determinate=True)
+        Task(parent, "Converting the video to ogv", convert, converted, determinate=True)
 
-    Task(parent, "영상 확인 중", check, checked)
+    Task(parent, "Checking the video", check, checked)
 
 
 def ask_name(parent, title, prompt, initial="") -> str | None:

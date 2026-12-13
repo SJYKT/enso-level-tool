@@ -1,139 +1,64 @@
-# ENSO 레벨 도구
+# ENSO Level Tool en0.7.7v
 
-**한국어** | [English](README.en.md) | [Bahasa Indonesia](README.id.md)
+A Windows tool for making levels (.ensz) for the rhythm game **ENSO** from osu! beatmaps, audio files or videos.
+The notes of an osu! beatmap become ENSO timings. You then give those timings shapes in the ENSO level editor.
 
-리듬게임 **ENSO**의 레벨(.ensz)을 osu! 에디터와 오가며 편하게 만드는 윈도우 프로그램이에요.
-osu!mania 맵의 **1번 칸(맨 왼쪽)** 노트를 ENSO의 타이밍으로 쓰고, 도형은 ENSO 레벨 에디터에서 지정해요.
-osu! 스탠다드·태고·캐치 맵도 넣을 수 있어요. 서클과 슬라이더 시작점이 타이밍이 되고(설정에서 슬라이더 왕복점·끝 포함 가능), 스피너는 빼요.
+Any osu! mode works: **standard, taiko, catch and mania**. For each difficulty you choose how its notes convert
+(which mania columns, what sliders, hold notes and spinners become).
 
-## 받기
+For a step-by-step guide with pictures, see **TUTORIAL.pdf**.
 
-[Releases](../../releases)에서 `ENSO-Level-Tool-win64.zip`을 받아 압축을 풀고 `ENSO Level Tool.exe`를 실행하세요.
-처음 실행하면 **설정** 탭에서 저장 위치와 내 제작자 이름을 정해 주세요.
+## Install
 
-## 탭
+1. Unzip `ENSO-Level-Tool-en0.7.7v.zip` anywhere, for example to your Desktop.
+2. Open the `ENSO Level Tool` folder and run `ENSO Level Tool.exe`.
+   Keep the exe inside its folder: it needs the other files next to it (ffmpeg is included, nothing else to install).
+3. If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**. The exe is not code-signed.
+4. On first launch the **Settings** tab opens. Set your save folder and mapper name and press **Save settings**.
 
-| 탭 | 넣는 것 | 하는 일 |
+## Tabs
+
+| Tab | Input | What it does |
 | --- | --- | --- |
-| 1. 새 레벨 | osu! 비트맵(.olz/.osz), mp4, 음원 중 하나 | 제목·이미지·음원을 가져오고, osu!에 없는 항목(색, 난이도 수치 등)은 노란색으로 표시해 확인 후 생성 |
-| 2. 레벨 수정 | 기존 .ensz (+ 선택: .olz) | 제목·사진·난이도 수치·이름·**순서** 수정, 도형 색 여러 개, 곡 끝 위치, 영상 넣기/빼기 (싱크 자동 검사), 다른 레벨의 난이도 **합치기**·난이도 **나누기** |
-| 3. 한 번에 만들기 | osu! 스탠다드 비트맵(.olz/.osz) | 레벨 정보 확인 → 난이도마다 자동 도형 → 출력까지 한 탭에서. 슬라이더는 롱노트로 |
-| 4. 채보 넣기 | .ensz + osu!에서 편집한 .olz | 난이도별 1번 칸 타이밍을 넣고, 타이밍이 조금만 바뀐 도형은 유지 |
-| 5. 도형 | 직접 그리기, 또는 .ensz/.enso | 자주 쓰는 커스텀 도형 저장·변형(좌우/상하/90°/역순), ENSO 위에 뜨는 오버레이 |
-| 6. 배속 | 기존 .ensz | 1.2x·0.8x 같은 배속 난이도를 같은 레벨 안에 추가 (음원·영상·채보 모두, 배속마다 음 높이 선택) |
-| 7. 자동 도형 | 기존 .ensz | 도형이 없는 노트에 잘 만든 맵의 통계를 따라 도형을 자동 배치 (빠른 연타는 ㅡ, 스타일 배우기, 미리보기·다시 뽑기·고정) |
-| 8. 설정 | | 저장 위치, 제작자 이름, 기본 수치, 영상 최대 크기 |
+| 1. New level | An osu! beatmap (.osz/.olz), an mp4 video, or an audio file | Reads title, artist, background, audio and BPM, and turns the notes of the difficulties you pick into ENSO timings. Things osu! does not have (shape colors, difficulty values) are marked "Please check" |
+| 2. Edit level | An existing .ensz | Change title, colors, images, song end, difficulty names, values and order, add or remove the background video (sync is checked automatically), add difficulties from other levels, split difficulties into separate levels, make a description text |
+| 3. Rate | An existing .ensz | Adds faster or slower copies of difficulties inside the same level, such as 1.2x or 0.8x (audio, video and chart; pitch chosen per rate) |
+| 4. Settings | | Save folder, mapper name, default difficulty values, default note conversion, maximum video size and fps |
 
-모든 출력은 `저장 위치/제목_YYYY-MM-DD_HHmm/` 폴더에 `.ensz`(게임용), `.olz`(osu! 편집용), 음원(영상 작업용)이
-함께 저장돼요. 세 파일의 음원은 같은 파일이라 타이밍과 영상 싱크가 어긋나지 않아요.
+## How osu! notes become ENSO notes
 
-## 작업 흐름
+Press **Notes…** next to a difficulty in the "Choose difficulties" window. The result (note count) updates as you change things.
 
-1. **새 레벨**로 레벨을 만들어요.
-2. 출력 폴더의 `.olz`를 osu! lazer로 열어 1번 칸에 타이밍을 찍고, 편집용으로 내보내요(.olz).
-3. **채보 넣기**에서 출력 폴더의 `.ensz`와 방금 내보낸 `.olz`를 골라 넣어요.
-4. 새 폴더의 `.ensz`를 ENSO 레벨 에디터에서 불러와 도형을 지정하고 내보내요. 자주 쓰는 도형은 **도형** 탭의 오버레이로 넣을 수 있어요.
-   내보낸 뒤에는 게임 메인 화면의 **가져오기**로 그 .ensz를 다시 넣어야 게임 레벨 목록에 반영돼요.
-5. 영상은 출력 폴더의 음원을 타임라인 0초에 놓고 작업한 뒤, 소리를 포함한 mp4로 내보내 **레벨 수정**에서 넣어요.
+| osu! object | Choices |
+| --- | --- |
+| Circles, taiko hits, fruits, mania notes | one ENSO note each |
+| Sliders, drumrolls, juice streams | start only / start, ticks, repeats and end as separate notes / one ENSO long note |
+| mania hold notes | head only / head and tail as separate notes / one ENSO long note |
+| Spinners, swells, banana showers | flicker / one note at the start / leave out |
+| mania columns | use all columns or only the ones you tick |
 
-## 난이도 합치기 · 나누기 (레벨 수정 탭)
+- Notes closer together than the merge time (default 10 ms) become one note, so mania chords become a single ENSO note.
+- A long note with other notes inside it is split into separate notes, because ENSO plays one note at a time.
+- Set the defaults in **Settings**.
 
-- **다른 레벨에서 난이도 가져오기…**: 지금 연 레벨에 다른 .ensz의 난이도를 붙여요. 여러 파일을 한 번에 고를 수 있어요.
-  레벨 정보(제목, 배경, 영상, 색, BPM)와 음원은 지금 연 레벨 것을 써요. 가져온 난이도는 표 맨 아래에 붙고, ▲▼로 순서를 정한 뒤 출력해요.
-  - 이름이 겹치면 `hard_2`처럼 바꿔서 제안해요 (그 자리에서 고칠 수 있어요).
-  - 음원 파일이 다르면 두 소리를 비교해서 어긋난 만큼 노트·데드존·플리커를 옮겨 맞춰요. 다른 곡 같으면 경고해요.
-  - 배속 난이도처럼 자기 음원이 따로 있는 난이도는 그 음원도 같이 가져와요.
-- **난이도 나누기…**: 고른 난이도를 하나씩 따로 된 레벨로 저장해요 (`저장 폴더/제목_나누기_날짜/제목 [난이도].ensz` + .olz).
-  나눈 레벨은 제목이 같아서 게임에 하나씩 가져오면 서로 덮어써요. 에디터에서 고친 뒤 다시 합치는 용도예요.
+## Output
 
-## 도형 오버레이
+Every export makes a new folder `save folder/Title_YYYY-MM-DD_HHmm/` with:
 
-1. **도형** 탭에서 도형을 그리거나(점 순서 = 노트 순서), 기존 .ensz/.enso에서 가져와요.
-   열린 도형은 점 N개 = 노트 N-1개(마지막 점은 끝점), 닫힌 도형은 점 N개 = 노트 N개예요.
-2. **위치 맞추기**: ENSO 에디터에서 인스펙터 도형을 Custom으로 두고 노트 3개를 고른 뒤 D로 커스텀 도형 창을 열어요.
-   안내에 따라 그리기 칸 왼쪽 위/오른쪽 아래, '닫힘' 체크박스, 확인 버튼에 마우스를 올리고 F8을 눌러요.
-3. **오버레이 ON** → 항상 맨 앞에 뜨는 창이 생겨요. ENSO에서 노트를 고르고 오버레이의 도형을 누르면,
-   프로그램이 D 키와 마우스 클릭으로 커스텀 도형 창에 점을 대신 찍고 확인을 눌러요.
-- ENSO 창 크기를 바꾸면 위치 맞추기를 다시 해 주세요. 도형 목록은 `%APPDATA%\ENSO Level Tool\shapes.json`에 저장돼요.
+- `.ensz`: the level, for the ENSO level editor and the game.
+- `.mp3` (or the level's audio format): the level audio, for lining up a background video in a video editor.
 
-## 배속 난이도
+## Workflow
 
-- 난이도 이름은 `원래이름_1.2x`, 음원은 `audio_1.2x.mp3`(음 높이 변화는 `_nc`), 영상은 `video_1.2x.ogv`로 들어가요.
-  ENSO는 난이도마다 자기 음원과 영상을 따로 읽어요.
-- 노트·도형·데드존·플리커 시간과 지속 시간, 미리듣기 시작점, beat0은 ÷배속, BPM은 ×배속이 돼요. 도형 모양과 HP·판정 수치는 그대로예요.
-- ENSO 레벨 에디터는 내보낼 때 모든 난이도에 같은 음원을 넣어요. 배속 난이도가 든 ensz를 에디터에서 다시 내보냈다면,
-  **배속** 탭에서 그 ensz를 열어 다시 출력하세요. 배속 난이도가 기본 난이도에서 새로 만들어져요.
+1. Make a level in **New level** and export it.
+2. Open the `.ensz` in the ENSO level editor, give the timings shapes, and export.
+3. In the game, add the level with **Import** on the main screen.
+   Every time you change the .ensz, import it again: the game keeps its own copy and does not see changes to your file.
+4. Optional: add a background video in **Edit level**, or rate versions in **Rate**.
 
-## 자동 도형
+## Notes
 
-- **한 번에 만들기 (3번 탭)**: 서클은 노트, 슬라이더는 ENSO 롱노트가 돼요. 롱노트는 시작·틱(SliderTickRate)·왕복점·끝이 노트이고,
-  ㅡ ㅣ ↘ ↙ 중 하나의 선을 왔다 갔다 해요 (`spam = 노트 수`, 에디터에서 선 도형을 반복할 때와 같은 형식).
-- **모인 노트**: 앞뒤보다 촘촘하게 모인 노트는 노트 수와 같은 도형 하나로 넣어요.
-  2개 ㄴ 계열, 3개 △ ▽ Z (U·∩는 조금만), 4개 □ M 롱노트 (간격이 아주 짧지 않으면 ㄴ 두 개로 나누기도 해요),
-  5개 별·지그재그5, 6개 육각별·육각형 (또는 3+3), 7개 이상은 ㅡ 연타나 4·3개씩 나눠요.
-  ▽, M, 별, 지그재그5, 육각별, 육각형은 5번 탭 내 도형에도 들어가요.
-- **모인 노트가 슬라이더보다 먼저** (3번 탭, 기본 켜짐): 난이도마다 모인 노트 안 간격 중 가장 많은 값을 "모인 간격"으로 정해요.
-  점 사이가 모두 모인 간격인 슬라이더는 롱노트 대신 앞뒤 노트와 합쳐 같은 노트 수 도형이 돼요.
-  슬라이더 시작(끝)과 앞(뒤) 노트가 모인 간격이면 그 칸(모인 간격으로 이어진 틱까지)을 떼어 모인 노트 도형에 넣고, 남은 2칸 이상은 롱노트, 1칸만 남으면 ㅡ ㅣ 대각선 한 노트로 넣어요.
-  모인 노트(2~6개)는 ㅡ 빌드업·마무리로 가져가지 않아서, 모인 3개는 항상 3노트 도형 하나가 돼요.
-- **슬라이더를 도형으로** (3번 탭 조절 막대, 0~100%, 기본 30%): 슬라이더가 몰린 곳(주변 6개 묶음 중 롱노트 3개 이상)에서
-  일부 롱노트를 칸 수와 같은 노트 수 도형으로 바꿔요 (3칸 △ ▽ Z, 4칸 □ M …). 연달아 이어질수록 잘 바뀌고, 7칸 이상은 롱노트로 남아요.
-- **연타 → 롱노트**: 표에서 연타 줄을 고르고 **이 연타 구간 롱노트로 / ㅡ로**를 누르면 빌드업·연타·마무리 전체가 롱노트 하나(선 왕복, `spam = 노트 수`)가 돼요.
-  **모든 연타 롱노트로 / ㅡ로**는 모든 구간을 한 번에 바꿔요. 다른 구간 도형은 그대로고, 다시 뽑아도 롱노트로 남아요.
-- **모인 3개는 △ ▽ Z S만** (기본 켜짐): 모인 3개에 U·∩·내 도형을 쓰지 않아요. S는 Z를 좌우로 뒤집은 모양이고 5번 탭 내 도형에도 들어가요. 켜 두면 반 박 이하의 빠른 구간에서 나오는 3노트 도형도 U·∩를 쓰지 않아요(v0.6.8).
-- **연타는 같은 간격끼리** (v0.6.6): 연타 구간 안에서 간격이 15% 넘게 바뀌면 끊어요. 같은 간격 7개 이상은 각각 ㅡ 연타 구간, 6개 이하는 모인 노트 도형이에요.
-  빌드업·마무리는 연타로 들어가는(나오는) 간격과 같은 간격의 노트만 묶고, 연타보다 느리면 **(느리면 도형)** 체크(기본 켜짐)로 같은 노트 수 도형 하나가 돼요.
-  연타 → 롱노트도 같은 간격인 연타 부분만 롱노트가 돼요.
-- **같은 간격끼리 묶기** (v0.6.7): 먼저 모든 노트를 간격이 25% 넘게 바뀌는 곳에서 조각내요. 두 간격 사이의 경계 노트는 간격이 좁은 쪽에 붙어요
-  (218 218 109 109 → ㄴ + 세모). 어떤 도형도 조각을 넘지 않아서 한 도형 안의 간격은 항상 같아요. 조각마다 ① 모인 노트 ② ㅡ 연타 ③ 빌드업·마무리 ④ 나머지 순서로 정해요.
-  슬라이더 롱노트도 간격이 다르면 나눠요(1칸만 남으면 선 한 노트). **전체 다시 뽑기**는 어떤 슬라이더를 도형으로 바꿀지도 다시 골라요.
-- **슬라이더도 같은 간격 조각으로** (v0.6.8): 슬라이더 점까지 넣고 조각을 나눠서, 앞뒤보다 넓은 간격의 슬라이더(예: 1/2박 리듬 사이의 1박 슬라이더)는 롱노트로 묶지 않아요.
-  그 점들은 같은 간격 이웃과 같이 묶여요. 슬라이더가 걸친 모인 노트 조각도 하나의 도형이 돼요.
-- **난이도별 간격 규칙** (v0.6.8, 항상 켜짐): 난이도마다 가장 많이 나오는 간격(연타 안 간격 제외, 오차 12%)을 기본 간격으로 잡아요.
-  기본보다 25% 넘게 **빠른 간격**은 ㅡ/ㅣ 한 노트로 떼지 않고 반드시 도형(2~6개)이나 롱노트(7개 이상) 안에 넣어요.
-  25% 넘게 **느린 간격**은 도형도 롱노트도 건너지 않고 항상 나눠요(느린 슬라이더는 한 노트씩).
-- **연타는 기본 롱노트** (v0.6.8): 빠른 7개 이상 연타는 ㅡ·ㅣ·대각선 롱노트 하나가 돼요. **이 연타 구간 롱노트로 / ㅡ로**로 구간마다 ㅡ 연타로 바꿀 수 있어요.
-- **ㅡ 연타 / 빌드업 / 마무리**는 각각 켜고 끌 수 있고, 표에서 연타 줄을 고르고 **이 연타 구간 ㅡ 끄기/켜기**로 구간마다 바꿀 수 있어요.
-- **소개 글** 버튼: Map Name / Mapped By / BPM / Length / Difficulty 양식을 만들어 복사해요. 2·3·7번 탭에 있어요.
-  난이도는 게임 목록과 같은 순서·이름(예: sj's_insane → Sj's Insane)이고, 별점은 게임처럼 소수 둘째 자리까지예요(v0.7.0).
-- 잘 만든 ENSO 맵 6개(도형 1,246개)의 통계를 기본 스타일로 써요: 간격별로 도형이 끊기는 확률, 도형당 노트 수 비율
-  (1개 약 46%, 2개 23%, 3개 18%, 4개 12%), 노트 수별 도형 빈도, 같은 도형이 연달아 나오는 비율(약 16%).
-- 한 도형 안 노트 간격은 최소 약 100ms 이상이에요. **편하게↔빡세게**는 마우스 속도 한계(1.6~3.0px/ms), 이 최소 간격,
-  날카로운 꺾임 비율을 바꿔요. 너무 빠르거나 빽빽한 곳은 ⚠로 표시해요.
-- **아주 빠른 연타**(7노트 이상)는 ㅡ 1노트 도형으로 넣어요. 마우스를 한쪽으로 밀면서 Z를 연타하면 그려져요.
-  연타 앞 2~3노트는 ㅡ 빌드업, 뒤 2노트는 ㅡ 마무리로 넣어서 연타가 오고 끝나는 게 보여요. 체크를 끄면 일반 도형으로 넣어요.
-- 빠른 3연타에는 삼각형·Z처럼 날리듯 그리는 도형을, 같은 리듬이 반복되는 곳에는 같은 도형을 우선 써요.
-- **쓸 도형·비율 고르기…** (v0.6.9): 게임 기본 도형과 5번 탭 내 도형이 모두 나와요. 체크한 도형만 쓰고, 도형마다 비율(기본 1, 0.1~3)을 정해요. 0.1이면 약 10분의 1만 나와요.
-  ▽·육각별 같은 추천 도형도 5번 탭 내 도형에 있을 때만 써요. 어떤 노트 수의 도형을 모두 끄면 그 묶음은 쓸 수 있는 노트 수로 나눠요(예: 6노트를 다 끄면 3+3). 고른 것은 저장되고 3번·7번 탭이 같이 써요.
-  뒤집기/회전 변형은 체크하면 목록에 같이 나와요. 롱노트 방향도 켜 둔 선(ㅡ ㅣ ↘ ↙)과 비율을 따라요.
-- **스타일 배우기**: 내 맵(.ensz, 여러 개 가능)을 고르면 그 맵의 통계를 배워서 다음 배치부터 그 스타일로 넣어요.
-  표본이 적으면 기본 스타일과 섞어요. **기본 스타일로**를 누르면 되돌아가요.
-- **여러 난이도**: 난이도를 골라 자동 배치 → **이 난이도 저장** → 다른 난이도를 고르면 표가 비워져요 → 다시 배치·저장 →
-  마지막에 **출력**을 한 번 누르면 저장한 난이도 모두가 ensz 하나에 들어가요. **저장 취소**로 그 난이도를 원래대로 되돌릴 수 있어요.
-- **주의**: ENSO 레벨 에디터는 ensz를 불러올 때 노트 1~4개짜리 커스텀 도형을 비슷한 기본 도형으로 바꿔요
-  (4노트는 □, 3노트는 맞는 게 없으면 U, 2노트는 ㄴ, 1노트는 ㅡ/ㅣ). 게임은 파일의 점을 그대로 읽으니,
-  출력한 ensz는 게임의 **가져오기**로 바로 넣어 주세요.
-- **도형 복구** (5번 탭): 에디터에서 열어서 바뀌었다면, 에디터에 넣기 전 ensz와 에디터에서 내보낸 ensz를 골라요.
-  에디터가 자동으로 바꾼 도형만 원래 커스텀으로 되돌려 새 폴더에 출력해요. 에디터에서 직접 고친 도형이나 타이밍을 옮긴 도형은 그대로 둬요.
-
-## 알아둘 것
-
-- 도형이 없는 타이밍은 `[[solo_N]]`으로 저장돼요. ENSO 에디터에서는 열리지만 게임의 레벨 가져오기는 "미완성"으로 거부해요.
-- ENSO는 음악과 영상을 0초에 같이 재생하고 영상 오프셋 설정이 없어요. 그래서 영상의 첫 프레임이 음원 0초와 맞아야 해요.
-  영상을 넣을 때 mp4의 소리와 레벨 음원을 비교해서 어긋난 만큼 앞을 자르거나 검은 화면을 덧붙여요.
-- 영상은 Theora(.ogv, 소리 없음)로 바꿔요. 1080p/60fps보다 크면 줄여요 (설정에서 변경).
-- 제작자 이름에 `enso`가 들어가면 게임이 레벨을 거부해요.
-- **난이도 순서** (v0.7.0): 게임은 난이도를 .enso 파일 이름 순서로 보여 줘요. 2번 탭의 ▲ 위로 / ▼ 아래로로 순서를 정하면,
-  그 순서가 되게 파일 이름 앞에 `_`를 필요한 만큼 붙여요. 게임은 이름의 `_`를 빈칸으로 바꾸고 앞 빈칸을 지워서 화면에는 안 보여요.
-  ENSO 에디터에서 내보내면 `_`가 하나로 줄어 순서가 풀릴 수 있으니, 그때는 2번 탭에서 다시 정해 주세요. 숫자나 기호로 시작하는 이름은 순서를 못 맞춰요.
-- **도형 색**: 색 개수 제한이 없어요(도구에서는 12개까지). 도형마다 차례로 돌아가며 칠해져요.
-
-## 개발
-
-```
-pip install -r requirements.txt pytest
-python -m pytest
-python -m enso_tool        # 화면 실행 (ffmpeg가 PATH에 있어야 함)
-```
-
-`main`에 올리면 GitHub Actions가 테스트 후 윈도우 exe를 만들고, `enso_tool/__init__.py`의 버전으로 Releases에 올려요. 새 릴리스를 내려면 버전을 올리세요.
+- The game refuses levels that still have timings without shapes, and mapper names that contain `enso`.
+- When the ENSO editor opens a file, it turns custom shapes with 1 to 4 notes into its own built-in shapes.
+- Settings are saved in `%APPDATA%\ENSO Level Tool EN\settings.json`.
+- Third-party licenses: see `THIRD_PARTY.md`.

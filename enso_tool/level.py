@@ -1,4 +1,4 @@
-"""ENSO 레벨(.ensz) 모델: 불러오기, osu!에서 만들기, ensz/olz/폴더로 내보내기."""
+"""ENSO level (.ensz) model: load, make from osu!, export to .ensz / folder."""
 from __future__ import annotations
 
 import datetime as _dt
@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 from .chart import (DEFAULT_DIFF_VALUE, DIFF_KEYS, EnsoChart, fmt_number, sanitize_difficulty_filename,
                     sanitize_folder_name, solo_shapes)
-from .osu import OsuMap, find_file, new_mania_map
+from . import convert
+from .osu import OsuMap, find_file
 
 AUDIO_EXT = (".mp3", ".ogg", ".wav", ".opus")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -65,7 +66,7 @@ class Level:
             files = {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
         charts = sorted(k for k in files if k.lower().endswith(".enso"))
         if not charts:
-            raise ValueError(".ensz 안에 .enso 채보가 없어요")
+            raise ValueError("There is no .enso chart inside the .ensz")
         base = posixpath.dirname(charts[0])
         first = None
         parsed = {}
@@ -143,21 +144,20 @@ class Level:
             self.extra_meta["end_song_position"] = c.get("end_song_position")
 
     @classmethod
-    def from_osu(cls, selected: list[tuple[OsuMap, str]], files: dict[str, bytes], *, mapper: str,
+    def from_osu(cls, selected: list, files: dict[str, bytes], *, mapper: str,
                  all_maps: list[OsuMap] | None = None, default_values: dict | None = None,
-                 audio_duration_ms: int | None = None, long_notes: bool = False,
-                 flicks_per_sec: float = 2.0) -> "Level":
+                 audio_duration_ms: int | None = None) -> "Level":
         """selected: [(osu 맵, ENSO 난이도 이름)] — 비어 있으면 빈 난이도 하나.
         long_notes: 스탠다드 맵의 슬라이더를 ENSO 롱노트(선 왕복, spam)로 (시작·틱·왕복점·끝이 노트)."""
         ref = selected[0][0] if selected else (all_maps or [None])[0]
         if ref is None:
-            raise ValueError("osu! 맵이 없어요")
+            raise ValueError("There is no osu! map")
         lv = cls(name=ref.title, source=ref.artist, mapper=mapper)
         if not mapper.strip():
             lv.needs_check.add("mapper")
         ak = find_file(files, ref.audio_filename)
         if not ak:
-            raise ValueError(f"비트맵 안에서 음원({ref.audio_filename})을 찾지 못했어요")
+            raise ValueError(f"Could not find the audio ({ref.audio_filename}) in the beatmap")
         lv.audio = MediaFile(posixpath.basename(ak), files[ak])
         bk = find_file(files, ref.background or "")
         if bk and bk.lower().endswith(IMAGE_EXT):
@@ -176,20 +176,12 @@ class Level:
             lv.needs_check.add("preview_start")
         lv.needs_check.update({"colors", "diff_values"})
         values = default_values or {k: DEFAULT_DIFF_VALUE for k in DIFF_KEYS}
-        for m, name in selected:
+        for m, name, opt in selected:
             c = EnsoChart()
             for k in DIFF_KEYS:
                 c.set(k, fmt_number(values.get(k, DEFAULT_DIFF_VALUE)))
-            if long_notes and m.mode != 3:
-                from .automap import cand_shape, long_cand
-                circles, sliders, _ = m.std_objects()
-                c.shapes = solo_shapes(circles) + [cand_shape(long_cand("HLine", len(ts)), ts) for ts in sliders]
-                c.shapes.sort(key=lambda sh: sh.first_time())
-            else:
-                c.shapes = solo_shapes(m.timing_times())
-            c.add_flickers(m.spinner_flickers(flicks_per_sec))     # 스피너 → 플리커 (자동)
+            convert.apply(c, convert.convert(m, opt))
             lv.diffs[name] = c
-            lv.osu_templates[name] = m
         if not selected:
             lv.add_empty_diff("normal", values)
         return lv
@@ -242,15 +234,15 @@ class Level:
         if got == list(self.diffs):
             return ""
         bad = [n for n in self.diffs if n and n[0] < "_"]
-        return ("숫자나 기호로 시작하는 난이도 이름은 게임에서 순서를 맞출 수 없어요: " + ", ".join(bad)
-                + ". 이름 앞에 글자를 붙여 주세요.") if bad else "게임에서 이 순서로 나오지 않을 수 있어요."
+        return ("Difficulty names that start with a number or symbol cannot be ordered in the game: " + ", ".join(bad)
+                + ". Please start them with a letter.") if bad else "The game may not show them in this order."
 
     def rename_diff(self, old: str, new: str) -> str:
         new = sanitize_difficulty_filename(new).lstrip("_") or "difficulty"     # 앞 _ 는 순서용
         if new == old:
             return old
         if new in self.diffs:
-            raise ValueError(f"'{new}' 난이도가 이미 있어요")
+            raise ValueError(f"A difficulty named '{new}' already exists")
         self.diffs = {(new if k == old else k): v for k, v in self.diffs.items()}
         if old in self.diff_media:
             self.diff_media[new] = self.diff_media.pop(old)
@@ -262,23 +254,23 @@ class Level:
     def problems(self) -> list[str]:
         out = []
         if not self.name.strip():
-            out.append("제목이 비어 있어요")
+            out.append("The title is empty")
         if "enso" in self.mapper.lower():
-            out.append("제작자 이름에 'enso'가 들어가면 게임이 레벨을 거부해요")
+            out.append("The game rejects levels whose mapper name contains 'enso'")
         if not self.mapper.strip():
-            out.append("제작자 이름이 비어 있어요")
+            out.append("The mapper name is empty")
         if self.audio is None:
-            out.append("음원이 없어요")
+            out.append("There is no audio")
         elif not self.audio.name.lower().endswith(AUDIO_EXT):
-            out.append(f"ENSO가 재생하지 못하는 음원 형식이에요: {self.audio.name}")
+            out.append(f"ENSO cannot play this audio format: {self.audio.name}")
         if self.bg and not self.bg.name.lower().endswith(IMAGE_EXT):
-            out.append(f"ENSO가 쓰지 못하는 이미지 형식이에요: {self.bg.name}")
+            out.append(f"ENSO cannot use this image format: {self.bg.name}")
         if self.video and not self.video.name.lower().endswith(".ogv"):
-            out.append("영상은 .ogv 여야 해요 (mp4는 영상 넣기로 변환)")
+            out.append("The video must be .ogv (add an mp4 with Add video to convert it)")
         if not self.diffs:
-            out.append("난이도가 하나도 없어요")
+            out.append("There are no difficulties")
         if self.bpm <= 0:
-            out.append("BPM은 0보다 커야 해요")
+            out.append("BPM must be greater than 0")
         return out
 
     # ------------------------------------------------------------ 내보내기
@@ -328,9 +320,9 @@ class Level:
         return out
 
     def to_ensz(self) -> bytes:
-        probs = [p for p in self.problems() if "비어" not in p or "제목" in p]
+        probs = [p for p in self.problems() if "empty" not in p or "title" in p]
         if self.audio is None:
-            raise ValueError("음원이 없어요")
+            raise ValueError("There is no audio")
         buf = io.BytesIO()
         folder = self.folder_name
         with zipfile.ZipFile(buf, "w") as z:
@@ -344,49 +336,6 @@ class Level:
         del probs
         return buf.getvalue()
 
-    def osu_maps(self) -> dict[str, OsuMap]:
-        out = {}
-        for name, chart in self.diffs.items():
-            times = chart.all_times
-            tpl = self.osu_templates.get(name)
-            if tpl is not None and tpl.mode != 3:
-                tpl = None      # 스탠다드/태고 원본은 편집용 4K mania 로 새로 만든다
-            dm = self.diff_media.get(name)
-            if dm:
-                meta = dm.get("meta") or {}
-                song = dm.get("song") or self.audio
-                out[name] = new_mania_map(
-                    title=self.name, artist=self.source, creator=self.mapper, version=name,
-                    audio=song.name if song else "audio.mp3", background=self.bg.name if self.bg else None,
-                    bpm=float(meta.get("bpm", self.bpm)), beat0=int(float(meta.get("beat0", self.beat0))),
-                    preview=int(float(meta["preview_start"])) if meta.get("preview_start") else None, times=times)
-                continue
-            if tpl is not None:
-                m = tpl.with_changes(version=name, audio=self.audio.name if self.audio else None,
-                                     background=self.bg.name if self.bg else None, column_times=times)
-            else:
-                m = new_mania_map(title=self.name, artist=self.source, creator=self.mapper, version=name,
-                                  audio=self.audio.name if self.audio else "audio.mp3",
-                                  background=self.bg.name if self.bg else None, bpm=self.bpm,
-                                  beat0=self.beat0, preview=self.preview_start or None, times=times)
-            out[name] = m
-        return out
-
-    def to_olz(self) -> bytes:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as z:
-            for mf in self.media_files():
-                if mf is not self.video and not mf.name.lower().endswith(".ogv"):
-                    z.writestr(mf.name, mf.data, compress_type=zipfile.ZIP_STORED)
-            used = set()
-            for name, m in self.osu_maps().items():
-                fn = m.file_name_for()
-                if fn in used:
-                    fn = fn[:-4] + f" ({name}).osu"
-                used.add(fn)
-                z.writestr(fn, m.to_text().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
-        return buf.getvalue()
-
     def export_folder(self, root: str, now: _dt.datetime | None = None) -> str:
         """root/<제목_YYYY-MM-DD_HHmm>/ 에 ensz, olz, 음원을 저장하고 폴더 경로를 돌려준다."""
         now = now or _dt.datetime.now()
@@ -398,11 +347,8 @@ class Level:
             path = f"{base}_{n}"
         os.makedirs(path)
         ensz = self.to_ensz()
-        olz = self.to_olz()
         with open(os.path.join(path, f"{title}.ensz"), "wb") as f:
             f.write(ensz)
-        with open(os.path.join(path, f"{title}.olz"), "wb") as f:
-            f.write(olz)
         if self.audio:
             ext = os.path.splitext(self.audio.name)[1].lower() or ".mp3"
             with open(os.path.join(path, f"{title}{ext}"), "wb") as f:

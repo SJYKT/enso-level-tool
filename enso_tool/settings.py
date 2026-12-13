@@ -1,4 +1,4 @@
-"""사용자 설정 (저장 위치, 제작자 이름 등)."""
+"""User settings (save folder, mapper name, ...)."""
 from __future__ import annotations
 
 import json
@@ -14,20 +14,16 @@ def _config_dir() -> str:
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "ENSO Level Tool")
+    return os.path.join(base, "ENSO Level Tool EN")
 
 
 def config_dir() -> str:
     return _config_dir()
 
 
-def shapes_path() -> str:
-    return os.path.join(_config_dir(), "shapes.json")
-
-
 def default_save_dir() -> str:
     docs = os.path.join(os.path.expanduser("~"), "Documents")
-    return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "ENSO 레벨")
+    return os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "ENSO Levels")
 
 
 @dataclass
@@ -35,26 +31,16 @@ class Settings:
     save_dir: str = field(default_factory=default_save_dir)
     mapper: str = ""
     diff_values: dict = field(default_factory=lambda: {k: DEFAULT_DIFF_VALUE for k in DIFF_KEYS})
-    tolerance_ms: int = 50
     max_height: int = 1080
     max_fps: int = 60
     open_folder: bool = True
     first_run: bool = True
-    overlay_geometry: str = ""
-    calibration: dict = field(default_factory=dict)   # ENSO 커스텀 도형 창 위치 (창 안 비율)
-    click_delay_ms: int = 45
-    osu_slider_ends: bool = False
-    style_profile: dict = field(default_factory=dict)    # 자동 도형 '스타일 배우기' 결과 (비면 기본값)
-    intro_handle: str = ""         # 소개 글 Mapped By (@아이디)
-    presets_added: bool = False    # 추천 도형을 내 도형에 넣었는지
-    presets_seeded: list = field(default_factory=list)   # 내 도형에 넣은 추천 도형 이름 (지운 건 다시 안 넣음)
-    shape_off: list = field(default_factory=list)        # 자동 도형에 안 쓰는 도형 키 (쓸 도형 고르기)
-    shape_weight: dict = field(default_factory=dict)     # 도형 키 → 사용 비율 (기본 1)
-    spinner_flicks_per_sec: float = 2.0   # 스피너 → 플리커: 1초에 몇 번 플릭
-    stream_gap: float | None = None       # 연타 판정 (ms): 이 간격 이하 7개 이상 = 연타. None = 자동
-    line_gap: float | None = None         # 직선 판정 (ms): 이 간격 이하로 붙은 노트는 ㅡ ㅣ 한 노트 금지. None = 자동, 0 = 끔
-    tri_keys: list | None = None          # 모인 3개에 쓸 도형 키 (None = △ ▽ Z S)
-    long_gap: float = 300.0               # 롱노트 판정 (ms): 이보다 느린 슬라이더는 도형 (800 = 모두 롱노트)
+    intro_handle: str = ""                # description text: Mapped By (@handle)
+    spinner_flicks_per_sec: float = 2.0   # spinner -> flicker: flicks per second
+    slider_mode: str = "head"             # default conversion (enso_tool.convert): head / points / long
+    hold_mode: str = "head"
+    spinner_mode: str = "flicker"         # flicker / note / skip
+    merge_ms: int = 10
 
     @classmethod
     def load(cls) -> "Settings":

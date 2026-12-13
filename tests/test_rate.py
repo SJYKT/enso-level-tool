@@ -95,11 +95,6 @@ def test_make_rate_versions_roundtrip(tmp_path):
     assert set(again.diff_media) == {"hyper_1.5x", "hyper_0.8x"}
     assert again.chart_text("hyper_0.8x") == lv.chart_text("hyper_0.8x")
     assert again.chart_text("hyper") == lv.chart_text("hyper")
-    olz = again.to_olz()
-    import io
-    import zipfile
-    names = zipfile.ZipFile(io.BytesIO(olz)).namelist()
-    assert "audio_1.5x_nc.mp3" in names and "audio.mp3" in names
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 없음")

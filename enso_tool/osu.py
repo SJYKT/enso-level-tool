@@ -285,7 +285,7 @@ class OsuMap:
 
     @property
     def mode_name(self) -> str:
-        return {0: "스탠다드", 1: "태고", 2: "캐치", 3: "mania"}.get(self.mode, "?")
+        return {0: "standard", 1: "taiko", 2: "catch", 3: "mania"}.get(self.mode, "?")
 
     # ----- 쓰기 -----
     def with_changes(self, *, version=None, audio=None, background=None,
@@ -415,7 +415,7 @@ def load_osu_source(path_or_bytes, file_name: str = "") -> tuple[list[OsuMap], d
                 files[info.filename] = z.read(info)
     maps = [parse_osu(v.decode("utf-8", "replace"), k) for k, v in files.items() if k.lower().endswith(".osu")]
     if not maps:
-        raise ValueError(".osu 파일을 찾지 못했어요")
+        raise ValueError("No .osu file was found")
     return maps, files
 
 

@@ -20,7 +20,7 @@ def setup_style(root: tk.Tk) -> None:
         style.theme_use("vista")
     elif "clam" in style.theme_names():
         style.theme_use("clam")
-    family = "Malgun Gothic" if sys.platform == "win32" else "TkDefaultFont"
+    family = "Segoe UI" if sys.platform == "win32" else "TkDefaultFont"
     root.option_add("*Font", (family, 10))
     style.configure("Title.TLabel", font=(family, 13, "bold"))
     style.configure("Hint.TLabel", foreground="#666666")
@@ -76,7 +76,7 @@ class Task:
                 self.win.grab_release()
                 self.win.destroy()
                 if kind == "error":
-                    messagebox.showerror("오류", str(a), parent=self.root)
+                    messagebox.showerror("Error", str(a), parent=self.root)
                 elif self.on_done:
                     self.on_done(a)
                 return

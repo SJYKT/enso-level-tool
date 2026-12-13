@@ -1,63 +1,70 @@
-"""메인 창: 탭 4개."""
+"""Main window: 4 tabs (New level, Edit level, Rate, Settings)."""
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .. import __version__, media
+from .. import __version__, convert, media
 from ..chart import DIFF_KEYS, sanitize_difficulty_filename
-from ..insert import NEW, SKIP, Row, apply as insert_apply, audio_matches, default_rows, preview as insert_preview
 from ..level import Level, MediaFile
-from ..osu import OPTIONS as OSU_OPTIONS, find_file, load_osu_source
+from ..osu import find_file, load_osu_source
 from ..settings import Settings
 from .common import PAD, Task, ask_open, open_folder, setup_style
 from .level_form import DIFF_LABELS, LevelForm, add_video
-from .auto_tab import AutoTab
 from .rate_tab import RateTab
-from .shapes_tab import ShapesTab
 
-OSU_TYPES = [("osu! 비트맵", "*.olz *.osz *.osu")]
-ENSZ_TYPES = [("ENSO 레벨", "*.ensz")]
+OSU_TYPES = [("osu! beatmap", "*.olz *.osz *.osu")]
+ENSZ_TYPES = [("ENSO level", "*.ensz")]
+
+SLIDER_CHOICES = [(convert.HEAD, "Start only"),
+                  (convert.POINTS, "Start, ticks, repeats and end as separate notes"),
+                  (convert.LONG, "One long note (line back and forth)")]
+HOLD_CHOICES = [(convert.HEAD, "Head only"),
+                (convert.POINTS, "Head and tail as separate notes"),
+                (convert.LONG, "One long note (head to tail)")]
+SPINNER_CHOICES = [(convert.FLICKER, "Flicker"), (convert.NOTE, "One note at the start"), (convert.SKIP, "Leave out")]
+# what the mode calls its sliders / spinners
+SLIDER_NAME = {0: "Sliders", 1: "Drumrolls", 2: "Juice streams"}
+SPINNER_NAME = {0: "Spinners", 1: "Swells (denden)", 2: "Banana showers"}
+MODE_NAME = {0: "standard", 1: "taiko", 2: "catch", 3: "mania"}
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"ENSO 레벨 도구 {__version__}")
-        self.geometry("1060x880")
+        self.title(f"ENSO Level Tool {__version__}")
+        self.geometry("1000x820")
         self.minsize(860, 620)
         setup_style(self)
         self.settings = Settings.load()
-        OSU_OPTIONS["slider_ends"] = bool(self.settings.osu_slider_ends)
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=PAD, pady=PAD)
         self.nb = nb
         self.tab_new = NewLevelTab(nb, self)
         self.tab_edit = EditLevelTab(nb, self)
-        self.tab_oneshot = OneShotTab(nb, self)
-        self.tab_insert = InsertTab(nb, self)
-        self.tab_shapes = ShapesTab(nb, self)
         self.tab_rate = RateTab(nb, self)
-        self.tab_auto = AutoTab(nb, self)
         self.tab_settings = SettingsTab(nb, self)
-        nb.add(self.tab_new, text=" 1. 새 레벨 ")
-        nb.add(self.tab_edit, text=" 2. 레벨 수정 ")
-        nb.add(self.tab_oneshot, text=" 3. 한 번에 만들기 ")
-        nb.add(self.tab_insert, text=" 4. 채보 넣기 ")
-        nb.add(self.tab_shapes, text=" 5. 도형 ")
-        nb.add(self.tab_rate, text=" 6. 배속 ")
-        nb.add(self.tab_auto, text=" 7. 자동 도형 ")
-        nb.add(self.tab_settings, text=" 8. 설정 ")
+        nb.add(self.tab_new, text="  1. New level  ")
+        nb.add(self.tab_edit, text="  2. Edit level  ")
+        nb.add(self.tab_rate, text="  3. Rate  ")
+        nb.add(self.tab_settings, text="  4. Settings  ")
         if self.settings.first_run:
             nb.select(self.tab_settings)
             self.after(300, lambda: messagebox.showinfo(
-                "처음 실행", "저장 위치와 내 제작자 이름을 먼저 확인하고 '설정 저장'을 눌러 주세요.", parent=self))
+                "First run", "Please check the save folder and your mapper name first, then press 'Save settings'.",
+                parent=self))
+
+    def default_options(self) -> convert.ConvertOptions:
+        s = self.settings
+        return convert.ConvertOptions(hold=s.hold_mode, slider=s.slider_mode, spinner=s.spinner_mode,
+                                      merge_ms=s.merge_ms, flicks_per_sec=s.spinner_flicks_per_sec)
 
     def export(self, level: Level, parent) -> None:
         if not self.settings.save_dir:
-            messagebox.showerror("저장 위치", "설정 탭에서 저장 위치를 정해 주세요.", parent=parent)
+            messagebox.showerror("Save folder", "Please choose a save folder in the Settings tab.", parent=parent)
             return
 
         def work(task):
@@ -65,13 +72,14 @@ class App(tk.Tk):
             return level.export_folder(self.settings.save_dir)
 
         def done(path):
-            msg = f"저장했어요:\n{path}\n\n.ensz는 ENSO 레벨 에디터에서, .olz는 osu!에서 열면 돼요."
+            msg = f"Saved:\n{path}\n\nOpen the .ensz in the ENSO level editor."
             if any(c.solo_count for c in level.diffs.values()):
-                msg += "\n\n도형이 없는 타이밍이 있어서, 게임에서 플레이하려면 ENSO 레벨 에디터에서 도형을 지정해 내보내야 해요."
-            messagebox.showinfo("출력 완료", msg, parent=parent)
+                msg += ("\n\nSome timings have no shape yet. To play it in the game, give them shapes "
+                        "in the ENSO level editor and export from there.")
+            messagebox.showinfo("Export done", msg, parent=parent)
             if self.settings.open_folder:
                 open_folder(path)
-        Task(parent, "출력하는 중", work, done)
+        Task(parent, "Exporting", work, done)
 
 
 def _read(path: str) -> bytes:
@@ -96,31 +104,32 @@ def _scrollable(parent):
     return inner
 
 
-# ====================================================================== 탭 1
+# ====================================================================== tab 1
 class NewLevelTab(ttk.Frame):
     def __init__(self, nb, app: App):
         super().__init__(nb)
         self.app = app
         top = ttk.Frame(self, padding=PAD)
         top.pack(fill="x")
-        ttk.Label(top, text="무엇으로 시작할까요?", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(top, text="What do you want to start from?", style="Title.TLabel").pack(anchor="w")
         bf = ttk.Frame(top)
         bf.pack(anchor="w", pady=6)
-        ttk.Button(bf, text="osu! 비트맵 (.olz / .osz)", command=self.from_osu).pack(side="left", padx=(0, 6))
-        ttk.Button(bf, text="mp4 영상", command=self.from_mp4).pack(side="left", padx=6)
-        ttk.Button(bf, text="음원 파일", command=self.from_audio).pack(side="left", padx=6)
+        ttk.Button(bf, text="osu! beatmap (.osz / .olz)", command=self.from_osu).pack(side="left", padx=(0, 6))
+        ttk.Button(bf, text="mp4 video", command=self.from_mp4).pack(side="left", padx=6)
+        ttk.Button(bf, text="Audio file", command=self.from_audio).pack(side="left", padx=6)
+        ttk.Label(top, text="osu! beatmaps of any mode work: standard, taiko, catch and mania.",
+                  style="Hint.TLabel").pack(anchor="w")
         self.src_label = ttk.Label(top, text="", style="Hint.TLabel")
         self.src_label.pack(anchor="w")
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
         self.form = LevelForm(_scrollable(body), app, allow_audio_change=True)
         self.form.pack(fill="both", expand=True)
-        self.form_visible = False
         bottom = ttk.Frame(self, padding=PAD)
         bottom.pack(fill="x")
-        self.out_btn = ttk.Button(bottom, text="출력", style="Accent.TButton", command=self.output, state="disabled")
+        self.out_btn = ttk.Button(bottom, text="Export", style="Accent.TButton", command=self.output, state="disabled")
         self.out_btn.pack(side="right")
-        ttk.Label(bottom, text="출력하면 저장 위치에 '제목_날짜_시간' 폴더가 생기고 .ensz, .olz, 음원이 들어가요.",
+        ttk.Label(bottom, text="Export creates a 'Title_date_time' folder in the save folder with the .ensz and the audio.",
                   style="Hint.TLabel").pack(side="left")
 
     def _show(self, level: Level, src: str):
@@ -129,18 +138,22 @@ class NewLevelTab(ttk.Frame):
         self.out_btn.configure(state="normal")
 
     def from_osu(self):
-        p = ask_open(self, "osu! 비트맵 선택", OSU_TYPES)
+        p = ask_open(self, "Choose an osu! beatmap", OSU_TYPES)
         if not p:
             return
         try:
             maps, files = load_osu_source(p)
         except Exception as e:  # noqa: BLE001
-            messagebox.showerror("읽기 실패", str(e), parent=self)
+            messagebox.showerror("Could not read", str(e), parent=self)
             return
         if not files:
-            messagebox.showerror("읽기 실패", "음원과 사진이 필요해서 .osu 하나가 아닌 .olz/.osz 파일을 골라 주세요.", parent=self)
+            messagebox.showerror("Could not read", "The audio and background are needed, so please choose an "
+                                 ".osz/.olz file instead of a single .osu.", parent=self)
             return
-        dlg = DiffPicker(self, maps)
+        if not maps:
+            messagebox.showerror("Could not read", "No difficulties (.osu) were found in this file.", parent=self)
+            return
+        dlg = DiffPicker(self, maps, self.app)
         self.wait_window(dlg)
         if dlg.result is None:
             return
@@ -151,26 +164,26 @@ class NewLevelTab(ttk.Frame):
             ak = find_file(files, ref.audio_filename)
             dur = media.audio_duration_ms_bytes(MediaFile(ref.audio_filename, files[ak])) if ak else 0
             return Level.from_osu(selected, files, mapper=self.app.settings.mapper, all_maps=maps,
-                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur,
-                                  flicks_per_sec=self.app.settings.spinner_flicks_per_sec)
+                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur)
 
         def done(level: Level):
             if level.bg and "colors" in level.needs_check:
                 from ..colors import suggest_colors
                 level.colors = suggest_colors(level.bg.data)
-            self._show(level, f"시작 파일: {os.path.basename(p)}")
+            self._show(level, f"Source: {os.path.basename(p)}")
             vid = (selected[0][0] if selected else maps[0]).video
             if vid:
                 vk = find_file(files, vid[0])
-                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. ogv로 바꿔서 넣을까요?", parent=self):
+                if vk and messagebox.askyesno("Video", f"The beatmap has a video ({vid[0]}). Convert it to ogv and add it?",
+                                              parent=self):
                     tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(vk))
                     with open(tmp, "wb") as f:
                         f.write(files[vk])
                     add_video(self, level, tmp, self.app.settings, on_done=self.form._video_added, osu_offset_ms=vid[1])
-        Task(self, "비트맵 읽는 중", work, done)
+        Task(self, "Reading the beatmap", work, done)
 
     def from_mp4(self):
-        p = ask_open(self, "mp4 영상 선택", [("영상", "*.mp4 *.mov *.mkv *.webm *.avi")])
+        p = ask_open(self, "Choose an mp4 video", [("Video", "*.mp4 *.mov *.mkv *.webm *.avi")])
         if not p:
             return
         st = self.app.settings
@@ -179,9 +192,9 @@ class NewLevelTab(ttk.Frame):
         def work(task):
             pr = media.probe(p)
             if not pr.has_audio:
-                raise RuntimeError("이 영상에는 소리가 없어요. 음원 파일로 시작해 주세요.")
+                raise RuntimeError("This video has no sound. Please start from an audio file.")
             with tempfile.TemporaryDirectory() as d:
-                task.progress(None, "소리를 mp3로 뽑는 중…")
+                task.progress(None, "Extracting the sound to mp3…")
                 mp3 = os.path.join(d, "audio.mp3")
                 media.extract_mp3(p, mp3)
                 audio = MediaFile(sanitize_audio_name(title) + ".mp3", _read(mp3))
@@ -189,22 +202,23 @@ class NewLevelTab(ttk.Frame):
                 if pr.has_video:
                     out = os.path.join(d, "video.ogv")
                     media.convert_ogv(p, out, max_height=st.max_height, max_fps=st.max_fps,
-                                      progress=lambda f: task.progress(f, f"영상 변환 {f * 100:.0f}%"))
+                                      progress=lambda f: task.progress(f, f"Converting video {f * 100:.0f}%"))
                     video = MediaFile(sanitize_audio_name(title) + ".ogv", _read(out))
             return Level.from_audio(audio, title=title, mapper=st.mapper, default_values=st.diff_values,
                                     video=video, audio_duration_ms=pr.duration_ms)
-        Task(self, "mp4 처리 중", work, lambda lv: self._show(lv, f"시작 파일: {os.path.basename(p)} (소리 → mp3, 화면 → ogv)"),
+        Task(self, "Processing the mp4", work,
+             lambda lv: self._show(lv, f"Source: {os.path.basename(p)} (sound → mp3, picture → ogv)"),
              determinate=True)
 
     def from_audio(self):
-        p = ask_open(self, "음원 선택", [("음원", "*.mp3 *.ogg *.wav *.opus")])
+        p = ask_open(self, "Choose an audio file", [("Audio", "*.mp3 *.ogg *.wav *.opus")])
         if not p:
             return
         st = self.app.settings
         audio = MediaFile(os.path.basename(p), _read(p))
         lv = Level.from_audio(audio, title=os.path.splitext(os.path.basename(p))[0], mapper=st.mapper,
                               default_values=st.diff_values, audio_duration_ms=media.audio_duration_ms(p))
-        self._show(lv, f"시작 파일: {os.path.basename(p)}")
+        self._show(lv, f"Source: {os.path.basename(p)}")
 
     def output(self):
         if self.form.collect():
@@ -216,161 +230,200 @@ def sanitize_audio_name(s: str) -> str:
     return out[:60] or "audio"
 
 
-class DiffPicker(tk.Toplevel):
-    """osu! 비트맵에서 ENSO로 가져올 난이도 고르기 + 이름 정하기."""
+def describe(m, opt: convert.ConvertOptions) -> str:
+    """Short text of the conversion choices for one difficulty."""
+    if m.mode == 3:
+        cols = "all columns" if opt.columns is None else \
+            ("columns " + ", ".join(str(c + 1) for c in sorted(opt.columns)) if opt.columns else "no columns")
+        hold = {convert.HEAD: "holds: head", convert.POINTS: "holds: head + tail", convert.LONG: "holds: long note"}[opt.hold]
+        return f"{cols}; {hold}"
+    sl = {convert.HEAD: "start", convert.POINTS: "all points", convert.LONG: "long note"}[opt.slider]
+    sp = {convert.FLICKER: "flicker", convert.NOTE: "note", convert.SKIP: "skip"}[opt.spinner]
+    return f"{SLIDER_NAME.get(m.mode, 'Sliders').lower()}: {sl}; {SPINNER_NAME.get(m.mode, 'Spinners').split()[0].lower()}: {sp}"
 
-    def __init__(self, parent, maps, long_mode: bool = False):
+
+class DiffPicker(tk.Toplevel):
+    """Choose the osu! difficulties to bring into ENSO, how their notes convert, and their names."""
+
+    def __init__(self, parent, maps, app: App):
         super().__init__(parent)
-        self.title("가져올 난이도 고르기")
+        self.title("Choose difficulties")
         self.transient(parent.winfo_toplevel())
+        self.app = app
         self.result = None
         f = ttk.Frame(self, padding=12)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text="ENSO로 가져올 난이도만 체크하고 이름을 정해 주세요.", style="Title.TLabel").grid(row=0, column=0, columnspan=4, sticky="w")
-        ttk.Label(f, text="체크한 난이도의 노트(mania는 1번 칸, 스탠다드/태고는 서클·슬라이더 시작)가 도형 없는 타이밍으로 들어가요. 하나도 안 고르면 빈 난이도가 하나 생겨요.",
-                  style="Hint.TLabel").grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 8))
-        for c, t in enumerate(("가져오기", "osu! 난이도", "타이밍 노트", "ENSO 난이도 이름")):
+        ttk.Label(f, text="Tick the difficulties to bring into ENSO, set how notes convert, and name them.",
+                  style="Title.TLabel").grid(row=0, column=0, columnspan=6, sticky="w")
+        ttk.Label(f, text="Notes become ENSO timings without shapes (long notes and flickers are made for you). "
+                          "Press 'Notes…' to change how a difficulty converts. If you tick none, one empty difficulty is made.",
+                  style="Hint.TLabel", wraplength=860).grid(row=1, column=0, columnspan=6, sticky="w", pady=(0, 8))
+        for c, t in enumerate(("Use", "osu! difficulty", "Mode", "ENSO notes", "", "ENSO difficulty name")):
             ttk.Label(f, text=t).grid(row=2, column=c, sticky="w", padx=4)
         self.rows = []
         for i, m in enumerate(maps):
+            r = 3 + i
             v = tk.BooleanVar(value=False)
             n = tk.StringVar(value=sanitize_difficulty_filename(m.version))
-            ttk.Checkbutton(f, variable=v).grid(row=3 + i, column=0)
-            mode = "" if m.mode == 3 else f"  ({m.mode_name})"
-            ttk.Label(f, text=f"{m.version}{mode}  [{m.metadata.get('Creator', '')}]").grid(row=3 + i, column=1, sticky="w", padx=4)
-            if long_mode and m.mode != 3:
-                circ, sl, merged = m.std_objects()
-                txt = f"{len(circ) + sum(len(x) for x in sl)} (롱노트 {len(sl)}개)"
-            else:
-                times, merged = m.timing_info(OSU_OPTIONS["slider_ends"])
-                txt = str(len(times))
-            ttk.Label(f, text=txt + (f" (겹친 {merged}개 합침)" if merged else "")).grid(
-                row=3 + i, column=2, padx=4)
-            ttk.Entry(f, textvariable=n, width=22).grid(row=3 + i, column=3, padx=4, pady=2)
-            self.rows.append((m, v, n))
+            opt = app.default_options()
+            ttk.Checkbutton(f, variable=v).grid(row=r, column=0)
+            ttk.Label(f, text=f"{m.version}  [{m.metadata.get('Creator', '')}]").grid(row=r, column=1, sticky="w", padx=4)
+            mode = MODE_NAME.get(m.mode, "?") + (f" {m.keys}K" if m.mode == 3 else "")
+            ttk.Label(f, text=mode).grid(row=r, column=2, sticky="w", padx=4)
+            info = ttk.Label(f, text="", style="Hint.TLabel")
+            info.grid(row=r, column=3, sticky="w", padx=4)
+            row = {"map": m, "use": v, "name": n, "opt": opt, "info": info}
+            ttk.Button(f, text="Notes…", command=lambda row=row: self.edit(row)).grid(row=r, column=4, padx=4)
+            ttk.Entry(f, textvariable=n, width=22).grid(row=r, column=5, padx=4, pady=2)
+            self.rows.append(row)
+            self._update(row)
         bf = ttk.Frame(f)
-        bf.grid(row=4 + len(maps), column=0, columnspan=4, sticky="e", pady=(10, 0))
-        ttk.Button(bf, text="취소", command=self.destroy).pack(side="right")
-        ttk.Button(bf, text="다음", style="Accent.TButton", command=self.ok).pack(side="right", padx=6)
+        bf.grid(row=4 + len(maps), column=0, columnspan=6, sticky="e", pady=(10, 0))
+        ttk.Button(bf, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(bf, text="Next", style="Accent.TButton", command=self.ok).pack(side="right", padx=6)
         self.grab_set()
 
+    def _update(self, row):
+        res = convert.convert(row["map"], row["opt"])
+        row["info"].configure(text=f"{res.summary()}\n{describe(row['map'], row['opt'])}")
+
+    def edit(self, row):
+        same = [r for r in self.rows if r["map"].mode == row["map"].mode
+                and (row["map"].mode != 3 or r["map"].keys == row["map"].keys)]
+        dlg = NoteOptions(self, row["map"], row["opt"], len(same) > 1)
+        self.wait_window(dlg)
+        if dlg.result is None:
+            return
+        opt, to_all = dlg.result
+        for r in (same if to_all else [row]):
+            r["opt"] = convert.ConvertOptions(**vars(opt))
+            self._update(r)
+
     def ok(self):
-        sel = [(m, sanitize_difficulty_filename(n.get())) for m, v, n in self.rows if v.get()]
-        names = [n for _, n in sel]
+        sel = [(r["map"], sanitize_difficulty_filename(r["name"].get()), r["opt"]) for r in self.rows if r["use"].get()]
+        names = [n for _, n, _ in sel]
         if len(set(names)) != len(names):
-            messagebox.showerror("이름 중복", "난이도 이름이 겹쳐요. 다르게 정해 주세요.", parent=self)
+            messagebox.showerror("Duplicate name", "Two difficulties have the same name. Please make them different.",
+                                 parent=self)
             return
         self.result = sel
         self.destroy()
 
 
-# ====================================================================== 탭 3 한 번에 만들기
-class OneShotTab(ttk.Frame):
-    """osu! 스탠다드 비트맵 → 레벨 정보 확인 → 난이도별 자동 도형 → 출력까지 한 탭에서."""
+class NoteOptions(tk.Toplevel):
+    """How one osu! difficulty's notes become ENSO notes. Shows the note count live."""
 
-    def __init__(self, nb, app: App):
-        super().__init__(nb)
-        self.app = app
-        top = ttk.Frame(self, padding=PAD)
-        top.pack(fill="x")
-        ttk.Label(top, text="osu! 비트맵으로 도형까지 한 번에", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(top, text="서클은 노트, 슬라이더는 롱노트(시작·틱·왕복점·끝이 노트, 선을 왔다 갔다)가 돼요. "
-                            "① 레벨 정보를 확인하고 ② 도형에서 난이도마다 자동 배치 → 저장 → 출력하세요.",
-                  style="Hint.TLabel", wraplength=900).pack(anchor="w")
-        r = ttk.Frame(top)
-        r.pack(anchor="w", pady=4)
-        ttk.Button(r, text="osu! 비트맵 (.olz / .osz)", command=self.open).pack(side="left")
-        self.src = ttk.Label(r, text="", style="Hint.TLabel")
-        self.src.pack(side="left", padx=8)
-        self.sub = ttk.Notebook(self)
-        self.sub.pack(fill="both", expand=True, padx=PAD, pady=(0, PAD))
-        info = ttk.Frame(self.sub)
-        self.form = LevelForm(_scrollable(info), app, allow_audio_change=True)
-        self.form.pack(fill="both", expand=True)
-        self.auto = AutoTab(self.sub, app, embedded=True, before_output=self.before_output)
-        self.sub.add(info, text=" ① 레벨 정보 ")
-        self.sub.add(self.auto, text=" ② 도형 ")
-        self.sub.bind("<<NotebookTabChanged>>", lambda e: self.auto.sync_from_level())
-        self.level: Level | None = None
+    def __init__(self, parent, m, opt: convert.ConvertOptions, can_apply_all: bool):
+        super().__init__(parent)
+        self.title(f"Notes: {m.version}")
+        self.transient(parent)
+        self.m = m
+        self.result = None
+        f = ttk.Frame(self, padding=12)
+        f.pack(fill="both", expand=True)
+        mode = MODE_NAME.get(m.mode, "?")
+        ttk.Label(f, text=f"{m.version}  ({mode}{f' {m.keys}K' if m.mode == 3 else ''})",
+                  style="Title.TLabel").pack(anchor="w")
+        self.cols: list[tk.BooleanVar] = []
+        self.hold = tk.StringVar(value=opt.hold)
+        self.slider = tk.StringVar(value=opt.slider)
+        self.spinner = tk.StringVar(value=opt.spinner)
+        if m.mode == 3:
+            cf = ttk.LabelFrame(f, text="Columns to use (1 = leftmost)", padding=PAD)
+            cf.pack(fill="x", pady=(8, 0))
+            for k in range(m.keys):
+                v = tk.BooleanVar(value=opt.columns is None or k in opt.columns)
+                n = sum(1 for h in m.hit_objects if h.column(m.keys) == k)
+                ttk.Checkbutton(cf, text=f"{k + 1} ({n})", variable=v, command=self.refresh).grid(
+                    row=k // 7, column=k % 7, sticky="w", padx=(0, 10))
+                self.cols.append(v)
+            bf = ttk.Frame(cf)
+            bf.grid(row=99, column=0, columnspan=7, sticky="w", pady=(4, 0))
+            ttk.Button(bf, text="All", command=lambda: self._set_cols(True)).pack(side="left")
+            ttk.Button(bf, text="None", command=lambda: self._set_cols(False)).pack(side="left", padx=6)
+            ttk.Label(cf, text="Notes from different columns at the same time become one ENSO note.",
+                      style="Hint.TLabel").grid(row=100, column=0, columnspan=7, sticky="w")
+            self._radios(f, "Hold notes", self.hold, HOLD_CHOICES)
+        else:
+            self._radios(f, SLIDER_NAME.get(m.mode, "Sliders"), self.slider, SLIDER_CHOICES)
+            self._radios(f, SPINNER_NAME.get(m.mode, "Spinners"), self.spinner, SPINNER_CHOICES)
+        mf = ttk.Frame(f)
+        mf.pack(fill="x", pady=(8, 0))
+        ttk.Label(mf, text="Merge notes closer than (ms)").pack(side="left")
+        self.merge = tk.StringVar(value=str(opt.merge_ms))
+        sb = ttk.Spinbox(mf, from_=0, to=200, increment=5, textvariable=self.merge, width=6, command=self.refresh)
+        sb.pack(side="left", padx=6)
+        sb.bind("<KeyRelease>", lambda e: self.refresh())
+        self.flicks = opt.flicks_per_sec
+        self.count = ttk.Label(f, text="", style="Ok.TLabel")
+        self.count.pack(anchor="w", pady=(10, 0))
+        self.all = tk.BooleanVar(value=False)
+        if can_apply_all:
+            same = f"{mode} {m.keys}K" if m.mode == 3 else mode
+            ttk.Checkbutton(f, text=f"Use these settings for every {same} difficulty in this beatmap",
+                            variable=self.all).pack(anchor="w", pady=(6, 0))
+        bf = ttk.Frame(f)
+        bf.pack(fill="x", pady=(10, 0))
+        ttk.Button(bf, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(bf, text="OK", style="Accent.TButton", command=self.ok).pack(side="right", padx=6)
+        self.refresh()
+        self.grab_set()
 
-    def before_output(self) -> bool:
-        if not self.form.collect():
-            self.sub.select(0)
-            return False
-        left = [n for n, c in self.level.diffs.items() if c.solo_count and n not in self.auto.saved]
-        if left and not messagebox.askokcancel(
-                "출력", "도형을 안 넣은 난이도가 있어요: " + ", ".join(left)
-                + "\n그 난이도는 게임에서 가져오기가 안 돼요. 그래도 출력할까요?", parent=self):
-            return False
-        return True
+    def _radios(self, parent, title, var, choices):
+        lf = ttk.LabelFrame(parent, text=title, padding=PAD)
+        lf.pack(fill="x", pady=(8, 0))
+        for val, label in choices:
+            ttk.Radiobutton(lf, text=label, value=val, variable=var, command=self.refresh).pack(anchor="w")
 
-    def open(self):
-        if self.level is not None and (self.auto.saved or self.auto.groups) and not messagebox.askyesno(
-                "새 비트맵", "지금 만들던 레벨을 버리고 새로 열까요?", parent=self):
-            return
-        p = ask_open(self, "osu! 비트맵 선택", OSU_TYPES)
-        if not p:
-            return
+    def _set_cols(self, on: bool):
+        for v in self.cols:
+            v.set(on)
+        self.refresh()
+
+    def options(self) -> convert.ConvertOptions | None:
         try:
-            maps, files = load_osu_source(p)
-        except Exception as e:  # noqa: BLE001
-            messagebox.showerror("읽기 실패", str(e), parent=self)
+            merge = max(0, int(float(self.merge.get())))
+        except ValueError:
+            return None
+        cols = None
+        if self.cols:
+            picked = [k for k, v in enumerate(self.cols) if v.get()]
+            cols = None if len(picked) == len(self.cols) else picked
+        return convert.ConvertOptions(columns=cols, hold=self.hold.get(), slider=self.slider.get(),
+                                      spinner=self.spinner.get(), merge_ms=merge, flicks_per_sec=self.flicks)
+
+    def refresh(self):
+        opt = self.options()
+        if opt is None:
+            self.count.configure(text="Please enter a number of ms.", style="Warn.TLabel")
             return
-        if not files:
-            messagebox.showerror("읽기 실패", "음원과 사진이 필요해서 .olz/.osz 파일을 골라 주세요.", parent=self)
+        self.count.configure(text="Result: " + convert.convert(self.m, opt).summary(), style="Ok.TLabel")
+
+    def ok(self):
+        opt = self.options()
+        if opt is None:
+            messagebox.showerror("Input error", "Please check the ms value.", parent=self)
             return
-        dlg = DiffPicker(self, maps, long_mode=True)
-        self.wait_window(dlg)
-        if not dlg.result:
-            return
-        selected = dlg.result
-
-        def work(task):
-            ref = selected[0][0]
-            ak = find_file(files, ref.audio_filename)
-            dur = media.audio_duration_ms_bytes(MediaFile(ref.audio_filename, files[ak])) if ak else 0
-            return Level.from_osu(selected, files, mapper=self.app.settings.mapper, all_maps=maps,
-                                  default_values=self.app.settings.diff_values, audio_duration_ms=dur,
-                                  long_notes=True, flicks_per_sec=self.app.settings.spinner_flicks_per_sec)
-
-        def done(level: Level):
-            if level.bg and "colors" in level.needs_check:
-                from ..colors import suggest_colors
-                level.colors = suggest_colors(level.bg.data)
-            self.level = level
-            self.form.load(level)
-            self.auto.load_level(level, os.path.basename(p))
-            self.src.configure(text=f"시작 파일: {os.path.basename(p)}")
-            self.sub.select(0)
-            vid = selected[0][0].video
-            if vid:
-                vk = find_file(files, vid[0])
-                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. ogv로 바꿔서 넣을까요?", parent=self):
-                    tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(vk))
-                    with open(tmp, "wb") as f:
-                        f.write(files[vk])
-                    add_video(self, level, tmp, self.app.settings, on_done=self.form._video_added, osu_offset_ms=vid[1])
-        Task(self, "비트맵 읽는 중", work, done)
+        self.result = (opt, self.all.get())
+        self.destroy()
 
 
-# ====================================================================== 탭 2
+# ====================================================================== tab 2
 class EditLevelTab(ttk.Frame):
     def __init__(self, nb, app: App):
         super().__init__(nb)
         self.app = app
         top = ttk.Frame(self, padding=PAD)
         top.pack(fill="x")
-        ttk.Label(top, text="기존 레벨 고치기", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(top, text="Edit an existing level", style="Title.TLabel").pack(anchor="w")
         bf = ttk.Frame(top)
         bf.pack(anchor="w", pady=6)
-        ttk.Button(bf, text=".ensz 열기", command=self.open_ensz).pack(side="left")
-        self.olz_btn = ttk.Button(bf, text="같은 폴더의 .olz도 열기 (선택)", command=self.open_olz, state="disabled")
-        self.olz_btn.pack(side="left", padx=6)
-        self.merge_btn = ttk.Button(bf, text="다른 레벨에서 난이도 가져오기…", command=self.merge, state="disabled")
+        ttk.Button(bf, text="Open .ensz", command=self.open_ensz).pack(side="left")
+        self.merge_btn = ttk.Button(bf, text="Add difficulties from another level…", command=self.merge, state="disabled")
         self.merge_btn.pack(side="left", padx=6)
-        self.split_btn = ttk.Button(bf, text="난이도 나누기…", command=self.split, state="disabled")
+        self.split_btn = ttk.Button(bf, text="Split difficulties…", command=self.split, state="disabled")
         self.split_btn.pack(side="left")
-        self.src_label = ttk.Label(top, text="채보(타이밍과 도형)는 여기서 바뀌지 않아요. .olz를 같이 열면 osu!의 타이밍 포인트(BPM 변화 등)가 출력 .olz에 유지돼요.",
+        self.src_label = ttk.Label(top, text="Charts (timings and shapes) are not changed here.",
                                    style="Hint.TLabel", wraplength=900)
         self.src_label.pack(anchor="w")
         body = ttk.Frame(self)
@@ -379,9 +432,9 @@ class EditLevelTab(ttk.Frame):
         self.form.pack(fill="both", expand=True)
         bottom = ttk.Frame(self, padding=PAD)
         bottom.pack(fill="x")
-        self.out_btn = ttk.Button(bottom, text="출력", style="Accent.TButton", command=self.output, state="disabled")
+        self.out_btn = ttk.Button(bottom, text="Export", style="Accent.TButton", command=self.output, state="disabled")
         self.out_btn.pack(side="right")
-        self.intro_btn = ttk.Button(bottom, text="소개 글", command=self.show_intro, state="disabled")
+        self.intro_btn = ttk.Button(bottom, text="Description text", command=self.show_intro, state="disabled")
         self.intro_btn.pack(side="right", padx=6)
 
     def show_intro(self):
@@ -391,21 +444,18 @@ class EditLevelTab(ttk.Frame):
         IntroDialog(self, self.app, self.form.level)
 
     def open_ensz(self):
-        p = ask_open(self, ".ensz 선택", ENSZ_TYPES)
+        p = ask_open(self, "Choose an .ensz", ENSZ_TYPES)
         if not p:
             return
         try:
             lv = Level.from_ensz(_read(p))
         except Exception as e:  # noqa: BLE001
-            messagebox.showerror("읽기 실패", str(e), parent=self)
+            messagebox.showerror("Could not read", str(e), parent=self)
             return
         self.form.load(lv)
-        self.src_label.configure(text=f"연 파일: {os.path.basename(p)}")
-        self.out_btn.configure(state="normal")
-        self.olz_btn.configure(state="normal")
-        self.intro_btn.configure(state="normal")
-        self.merge_btn.configure(state="normal")
-        self.split_btn.configure(state="normal")
+        self.src_label.configure(text=f"Opened: {os.path.basename(p)}  (charts are not changed here)")
+        for b in (self.out_btn, self.intro_btn, self.merge_btn, self.split_btn):
+            b.configure(state="normal")
 
     def merge(self):
         from .merge_dialog import start_merge
@@ -414,181 +464,20 @@ class EditLevelTab(ttk.Frame):
             self.form._refresh_diffs()
             self.form.tree.selection_set(added[-1])
             self.form.tree.see(added[-1])
-            messagebox.showinfo("가져오기", f"난이도 {len(added)}개를 붙였어요: {', '.join(added)}\n"
-                                "▲▼로 순서를 정하고 출력하세요.", parent=self)
+            messagebox.showinfo("Add difficulties", f"Added {len(added)} difficulties: {', '.join(added)}\n"
+                                "Set the order with ▲▼ and export.", parent=self)
         start_merge(self, self.form, merged)
 
     def split(self):
         from .merge_dialog import start_split
         start_split(self, self.form, self.app)
 
-    def open_olz(self):
-        p = ask_open(self, ".olz 선택", OSU_TYPES)
-        if not p:
-            return
-        try:
-            maps, _ = load_osu_source(p)
-        except Exception as e:  # noqa: BLE001
-            messagebox.showerror("읽기 실패", str(e), parent=self)
-            return
-        lv = self.form.level
-        n = 0
-        for m in maps:
-            name = sanitize_difficulty_filename(m.version)
-            if name in lv.diffs:
-                lv.osu_templates[name] = m
-                n += 1
-        messagebox.showinfo(".olz", f"{n}개 난이도의 osu! 설정을 유지할게요. (채보는 .ensz 기준)", parent=self)
-
     def output(self):
         if self.form.collect():
             self.app.export(self.form.level, self)
 
 
-# ====================================================================== 탭 3
-class InsertTab(ttk.Frame):
-    def __init__(self, nb, app: App):
-        super().__init__(nb)
-        self.app = app
-        self.level: Level | None = None
-        self.maps = []
-        self.files = {}
-        f = ttk.Frame(self, padding=PAD)
-        f.pack(fill="both", expand=True)
-        ttk.Label(f, text="osu!에서 편집한 채보를 레벨에 넣기", style="Title.TLabel").pack(anchor="w")
-        pf = ttk.Frame(f)
-        pf.pack(fill="x", pady=6)
-        ttk.Button(pf, text="1) .ensz 고르기", command=self.pick_ensz).grid(row=0, column=0, sticky="w")
-        self.ensz_label = ttk.Label(pf, text="", style="Hint.TLabel")
-        self.ensz_label.grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Button(pf, text="2) .olz 고르기", command=self.pick_olz).grid(row=1, column=0, sticky="w", pady=4)
-        self.olz_label = ttk.Label(pf, text="", style="Hint.TLabel")
-        self.olz_label.grid(row=1, column=1, sticky="w", padx=8)
-        self.audio_label = ttk.Label(f, text="", style="Warn.TLabel")
-        self.audio_label.pack(anchor="w")
-
-        self.grid_frame = ttk.LabelFrame(f, text="난이도 짝짓기", padding=PAD)
-        self.grid_frame.pack(fill="x", pady=6)
-        ttk.Label(self.grid_frame, text="파일 두 개를 고르면 여기에 osu! 난이도가 한 줄씩 나와요.", style="Hint.TLabel").grid(row=0, column=0)
-        self.row_widgets = []
-
-        rf = ttk.LabelFrame(f, text="미리보기", padding=PAD)
-        rf.pack(fill="both", expand=True)
-        self.report = tk.Text(rf, height=10, wrap="word", relief="flat")
-        self.report.pack(fill="both", expand=True)
-        self.report.configure(state="disabled")
-        bf = ttk.Frame(f)
-        bf.pack(fill="x", pady=(6, 0))
-        self.out_btn = ttk.Button(bf, text="출력", style="Accent.TButton", command=self.output, state="disabled")
-        self.out_btn.pack(side="right")
-        self.prev_btn = ttk.Button(bf, text="미리보기", command=self.do_preview, state="disabled")
-        self.prev_btn.pack(side="right", padx=6)
-        ttk.Label(bf, text="타이밍이 조금만 바뀐 도형은 유지되고, 바뀐 도형만 풀려서 '도형 없는 타이밍'이 돼요.",
-                  style="Hint.TLabel").pack(side="left")
-        self.ensz_path = self.olz_path = ""
-
-    def pick_ensz(self):
-        p = ask_open(self, ".ensz 선택", ENSZ_TYPES)
-        if p:
-            try:
-                self.level = Level.from_ensz(_read(p))
-            except Exception as e:  # noqa: BLE001
-                messagebox.showerror("읽기 실패", str(e), parent=self)
-                return
-            self.ensz_path = p
-            names = ", ".join(self.level.diffs)
-            self.ensz_label.configure(text=f"{os.path.basename(p)}  (난이도: {names})")
-            self._rebuild()
-
-    def pick_olz(self):
-        p = ask_open(self, ".olz 선택", OSU_TYPES)
-        if p:
-            try:
-                self.maps, self.files = load_osu_source(p)
-            except Exception as e:  # noqa: BLE001
-                messagebox.showerror("읽기 실패", str(e), parent=self)
-                return
-            self.olz_path = p
-            self.olz_label.configure(text=f"{os.path.basename(p)}  (osu! 난이도 {len(self.maps)}개)")
-            self._rebuild()
-
-    def _rebuild(self):
-        for w in self.grid_frame.winfo_children():
-            w.destroy()
-        self.row_widgets = []
-        if not (self.level and self.maps):
-            return
-        same = audio_matches(self.level, self.files, self.maps)
-        self.audio_label.configure(
-            text="" if same in (True, None) else "주의: .olz의 음원이 .ensz의 음원과 달라요. 다른 곡이거나 음원이 바뀐 것 같아요. 타이밍이 어긋날 수 있어요.")
-        for c, t in enumerate(("osu! 난이도", "1번 칸 노트", "ENSO 난이도 이름", "넣을 곳", "도형 전부 새로")):
-            ttk.Label(self.grid_frame, text=t).grid(row=0, column=c, sticky="w", padx=4)
-        options = [f"기존: {n}" for n in self.level.diffs] + ["새 난이도", "넣지 않음"]
-        for i, r in enumerate(default_rows(self.level, self.maps)):
-            name = tk.StringVar(value=r.name)
-            target = tk.StringVar(value=f"기존: {r.target}" if r.target != NEW else "새 난이도")
-            fresh = tk.BooleanVar(value=False)
-            ttk.Label(self.grid_frame, text=r.osu.version).grid(row=i + 1, column=0, sticky="w", padx=4)
-            ttk.Label(self.grid_frame, text=str(len(r.osu.timing_times()))).grid(row=i + 1, column=1, padx=4)
-            ttk.Entry(self.grid_frame, textvariable=name, width=20).grid(row=i + 1, column=2, padx=4, pady=2)
-            ttk.Combobox(self.grid_frame, textvariable=target, values=options, state="readonly", width=22).grid(row=i + 1, column=3, padx=4)
-            ttk.Checkbutton(self.grid_frame, variable=fresh).grid(row=i + 1, column=4)
-            self.row_widgets.append((r.osu, name, target, fresh))
-        self.prev_btn.configure(state="normal")
-        self.out_btn.configure(state="normal")
-        self.do_preview()
-
-    def _rows(self) -> list[Row]:
-        rows = []
-        for osu, name, target, fresh in self.row_widgets:
-            t = target.get()
-            tgt = SKIP if t == "넣지 않음" else NEW if t == "새 난이도" else t.split(": ", 1)[1]
-            rows.append(Row(osu, sanitize_difficulty_filename(name.get()), tgt, fresh.get()))
-        return rows
-
-    def do_preview(self):
-        rows = self._rows()
-        reps = insert_preview(self.level, rows, self.app.settings.tolerance_ms)
-        lines = []
-        for r in rows:
-            if r.target == SKIP:
-                lines.append(f"• {r.osu.version}: 넣지 않음")
-                continue
-            rep = reps[r.name]
-            where = "새 난이도" if r.target == NEW else f"기존 '{r.target}'"
-            lines.append(f"• {r.osu.version} → {r.name} ({where}): {rep.summary()}")
-            if rep.many_changes and not r.fresh:
-                lines.append("    많이 바뀌었어요. 남길 수 있는 도형만 남겨요. 전부 새로 하려면 '도형 전부 새로'를 체크하세요.")
-        untouched = [n for n in self.level.diffs if n not in {r.target for r in rows}]
-        if untouched:
-            lines.append(f"• 그대로 두는 ENSO 난이도: {', '.join(untouched)}")
-        self.report.configure(state="normal")
-        self.report.delete("1.0", "end")
-        self.report.insert("1.0", "\n".join(lines))
-        self.report.configure(state="disabled")
-
-    def output(self):
-        rows = self._rows()
-        if all(r.target == SKIP for r in rows):
-            messagebox.showinfo("채보 넣기", "넣을 난이도가 없어요.", parent=self)
-            return
-        try:
-            insert_apply(self.level, rows, self.app.settings.tolerance_ms, self.app.settings.diff_values,
-                         self.app.settings.spinner_flicks_per_sec)
-        except ValueError as e:
-            messagebox.showerror("확인해 주세요", str(e), parent=self)
-            return
-        level = self.level
-        self.app.export(level, self)
-        # 같은 레벨을 두 번 넣지 않도록 다시 고르게 한다
-        self.level = None
-        self.ensz_label.configure(text="(출력 후에는 새로 만든 폴더의 .ensz를 다시 골라 주세요)")
-        self._rebuild()
-        self.prev_btn.configure(state="disabled")
-        self.out_btn.configure(state="disabled")
-
-
-# ====================================================================== 탭 4
+# ====================================================================== tab 4
 class SettingsTab(ttk.Frame):
     def __init__(self, nb, app: App):
         super().__init__(nb)
@@ -598,53 +487,80 @@ class SettingsTab(ttk.Frame):
         f.pack(fill="both", expand=True)
         f.columnconfigure(1, weight=1)
         r = 0
-        ttk.Label(f, text="저장 위치").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="Save folder").grid(row=r, column=0, sticky="w", pady=4)
         self.save_dir = tk.StringVar(value=s.save_dir)
         ttk.Entry(f, textvariable=self.save_dir).grid(row=r, column=1, sticky="we", padx=6)
-        ttk.Button(f, text="찾아보기", command=self.browse).grid(row=r, column=2)
+        ttk.Button(f, text="Browse", command=self.browse).grid(row=r, column=2)
         r += 1
-        ttk.Label(f, text="내 제작자 이름").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="My mapper name").grid(row=r, column=0, sticky="w", pady=4)
         self.mapper = tk.StringVar(value=s.mapper)
         ttk.Entry(f, textvariable=self.mapper, width=24).grid(row=r, column=1, sticky="w", padx=6)
         r += 1
-        ttk.Label(f, text="새 난이도 기본 수치").grid(row=r, column=0, sticky="nw", pady=4)
+        ttk.Label(f, text="Default values for new difficulties").grid(row=r, column=0, sticky="nw", pady=4)
         vf = ttk.Frame(f)
         vf.grid(row=r, column=1, sticky="w", padx=6)
         self.vals = {}
-        for k in DIFF_KEYS:
-            ttk.Label(vf, text=DIFF_LABELS[k]).pack(side="left")
+        for i, k in enumerate(DIFF_KEYS):
+            ttk.Label(vf, text=DIFF_LABELS[k]).grid(row=i // 2, column=(i % 2) * 2, sticky="w", pady=1)
             v = tk.StringVar(value=str(s.diff_values.get(k, 5.0)))
-            ttk.Spinbox(vf, from_=0, to=10, increment=0.5, textvariable=v, width=5).pack(side="left", padx=(2, 10))
+            ttk.Spinbox(vf, from_=0, to=10, increment=0.5, textvariable=v, width=5).grid(
+                row=i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(4, 16), pady=1)
             self.vals[k] = v
         r += 1
-        ttk.Label(f, text="도형 유지 허용 범위 (ms)").grid(row=r, column=0, sticky="w", pady=4)
-        self.tol = tk.StringVar(value=str(s.tolerance_ms))
-        ttk.Spinbox(f, from_=5, to=300, increment=5, textvariable=self.tol, width=6).grid(row=r, column=1, sticky="w", padx=6)
-        r += 1
-        ttk.Label(f, text="영상 최대 크기").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="Max video size").grid(row=r, column=0, sticky="w", pady=4)
         self.maxh = tk.StringVar(value=str(s.max_height))
-        ttk.Combobox(f, textvariable=self.maxh, values=["720", "1080", "1440", "2160"], width=6, state="readonly").grid(row=r, column=1, sticky="w", padx=6)
+        ttk.Combobox(f, textvariable=self.maxh, values=["720", "1080", "1440", "2160"], width=6, state="readonly").grid(
+            row=r, column=1, sticky="w", padx=6)
         r += 1
-        ttk.Label(f, text="영상 최대 fps").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="Max video fps").grid(row=r, column=0, sticky="w", pady=4)
         self.maxfps = tk.StringVar(value=str(s.max_fps))
-        ttk.Combobox(f, textvariable=self.maxfps, values=["30", "60", "120"], width=6, state="readonly").grid(row=r, column=1, sticky="w", padx=6)
+        ttk.Combobox(f, textvariable=self.maxfps, values=["30", "60", "120"], width=6, state="readonly").grid(
+            row=r, column=1, sticky="w", padx=6)
         r += 1
-        ttk.Label(f, text="ENSO는 영상을 CPU로 재생해서, 1080p보다 크면 느린 PC에서 끊기거나 싱크가 밀릴 수 있어요.",
+        ttk.Label(f, text="ENSO plays video on the CPU. Above 1080p it may stutter or drift out of sync on slower PCs.",
                   style="Hint.TLabel").grid(row=r, column=1, sticky="w", padx=6)
         r += 1
         self.open_folder = tk.BooleanVar(value=s.open_folder)
-        ttk.Checkbutton(f, text="출력 후 폴더 열기", variable=self.open_folder).grid(row=r, column=1, sticky="w", padx=6, pady=4)
-        r += 1
-        self.slider_ends = tk.BooleanVar(value=s.osu_slider_ends)
-        ttk.Checkbutton(f, text="osu! 스탠다드 맵 (1·4번 탭): 슬라이더 틱·왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
+        ttk.Checkbutton(f, text="Open the folder after export", variable=self.open_folder).grid(
             row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
-        ttk.Label(f, text="스피너 → 플리커 (초당 플릭)").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Separator(f).grid(row=r, column=0, columnspan=3, sticky="we", pady=8)
+        r += 1
+        ttk.Label(f, text="Default note conversion for osu! beatmaps (you can change it per difficulty)",
+                  style="Title.TLabel").grid(row=r, column=0, columnspan=3, sticky="w")
+        r += 1
+        self.slider = self._combo(f, r, "Sliders, drumrolls, juice streams", SLIDER_CHOICES, s.slider_mode)
+        r += 1
+        self.hold = self._combo(f, r, "mania hold notes", HOLD_CHOICES, s.hold_mode)
+        r += 1
+        self.spinner = self._combo(f, r, "Spinners, swells, banana showers", SPINNER_CHOICES, s.spinner_mode)
+        r += 1
+        ttk.Label(f, text="Flicks per second (spinner → flicker)").grid(row=r, column=0, sticky="w", pady=4)
         self.flick_rate = tk.StringVar(value=f"{s.spinner_flicks_per_sec:g}")
         ttk.Spinbox(f, from_=0.5, to=12, increment=0.5, textvariable=self.flick_rate, width=6).grid(
             row=r, column=1, sticky="w", padx=6)
         r += 1
-        ttk.Button(f, text="설정 저장", style="Accent.TButton", command=self.save).grid(row=r, column=1, sticky="w", padx=6, pady=12)
+        ttk.Label(f, text="Merge notes closer than (ms)").grid(row=r, column=0, sticky="w", pady=4)
+        self.merge = tk.StringVar(value=str(s.merge_ms))
+        ttk.Spinbox(f, from_=0, to=200, increment=5, textvariable=self.merge, width=6).grid(
+            row=r, column=1, sticky="w", padx=6)
+        r += 1
+        ttk.Button(f, text="Save settings", style="Accent.TButton", command=self.save).grid(
+            row=r, column=1, sticky="w", padx=6, pady=12)
+
+    @staticmethod
+    def _combo(f, r, label, choices, value):
+        ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=4)
+        labels = [lab for _, lab in choices]
+        cur = next((lab for v, lab in choices if v == value), labels[0])
+        var = tk.StringVar(value=cur)
+        ttk.Combobox(f, textvariable=var, values=labels, width=48, state="readonly").grid(row=r, column=1, sticky="w", padx=6)
+        return var, choices
+
+    @staticmethod
+    def _value(pair):
+        var, choices = pair
+        return next(v for v, lab in choices if lab == var.get())
 
     def browse(self):
         d = filedialog.askdirectory(parent=self, initialdir=self.save_dir.get() or None)
@@ -655,34 +571,48 @@ class SettingsTab(ttk.Frame):
         s = self.app.settings
         try:
             vals = {k: float(v.get()) for k, v in self.vals.items()}
-            tol = int(self.tol.get())
             flick_rate = float(self.flick_rate.get())
+            merge = int(float(self.merge.get()))
         except ValueError:
-            messagebox.showerror("입력 오류", "숫자를 확인해 주세요.", parent=self)
+            messagebox.showerror("Input error", "Please check the numbers.", parent=self)
             return
         if "enso" in self.mapper.get().lower():
-            messagebox.showerror("제작자 이름", "'enso'가 들어간 이름은 게임이 거부해요.", parent=self)
+            messagebox.showerror("Mapper name", "The game rejects names that contain 'enso'.", parent=self)
             return
         s.save_dir = self.save_dir.get().strip()
         s.mapper = self.mapper.get().strip()
         s.diff_values = vals
-        s.tolerance_ms = tol
         s.spinner_flicks_per_sec = max(0.1, flick_rate)
+        s.merge_ms = max(0, merge)
+        s.slider_mode = self._value(self.slider)
+        s.hold_mode = self._value(self.hold)
+        s.spinner_mode = self._value(self.spinner)
         s.max_height = int(self.maxh.get())
         s.max_fps = int(self.maxfps.get())
         s.open_folder = self.open_folder.get()
-        s.osu_slider_ends = self.slider_ends.get()
-        OSU_OPTIONS["slider_ends"] = s.osu_slider_ends
         s.first_run = False
         try:
             s.save()
         except OSError as e:
-            messagebox.showerror("저장 실패", str(e), parent=self)
+            messagebox.showerror("Save failed", str(e), parent=self)
             return
-        messagebox.showinfo("설정", "저장했어요.", parent=self)
+        messagebox.showinfo("Settings", "Saved.", parent=self)
+
+
+def _dpi_aware() -> None:
+    """Sharp text on scaled Windows displays (125% etc.)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main():
-    from .. import winput
-    winput.set_dpi_aware()
+    _dpi_aware()
     App().mainloop()

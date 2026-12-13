@@ -1,11 +1,9 @@
 import io
 import zipfile
 
-from enso_tool import insert
 from enso_tool.chart import EnsoChart
 from enso_tool.level import Level, MediaFile
 from enso_tool.osu import load_osu_source, new_mania_map
-from enso_tool.timing import merge_timings
 
 SAMPLE = """[metadata]
 name = Test Song
@@ -69,29 +67,6 @@ def test_overall_difficulty_matches_game_formula():
     assert abs(c.overall_difficulty() - expected) < 1e-9
 
 
-def test_ensz_olz_roundtrip_keeps_shapes():
-    lv = make_level()
-    maps, files = load_osu_source(lv.to_olz(), "x.olz")
-    assert maps[0].column_times() == [1000, 1500, 2000, 2500, 3000, 3250]
-    reps = insert.apply(lv, insert.default_rows(lv, maps), 50)
-    assert reps["insane"].kept == 3 and reps["insane"].new_solo == 0
-
-
-def test_small_edit_keeps_most_shapes():
-    c = EnsoChart.parse(SAMPLE)
-    out, rep = merge_timings(c, [1000, 1500, 2020, 2500, 3000, 4000])
-    assert rep.kept == 1 and rep.moved == 1 and rep.dissolved == 1
-    assert sorted(out.all_times) == [1000, 1500, 2020, 2500, 3000, 4000]
-    assert out.solo_count == 2  # 3000 (풀린 l) + 4000 (새 타이밍)
-
-
-def test_global_shift_detected():
-    c = EnsoChart.parse(SAMPLE)
-    out, rep = merge_timings(c, [t + 40 for t in c.all_times])
-    assert rep.global_shift == 40 and rep.dissolved == 0
-    assert "#1240" in out.tail
-
-
 def test_new_map_and_other_columns_preserved():
     m = new_mania_map(title="t", artist="a", creator="c", version="v", audio="song.mp3", background=None,
                       bpm=120, beat0=0, preview=None, times=[100, 200])
@@ -103,10 +78,22 @@ def test_new_map_and_other_columns_preserved():
     assert any(h.column(4) == 3 for h in m2.hit_objects)
 
 
+def make_olz() -> bytes:
+    m = new_mania_map(title="Test Song", artist="Someone", creator="Me", version="insane", audio="song.mp3",
+                      background="bg.png", bpm=120, beat0=500, preview=1000,
+                      times=[1000, 1500, 2000, 2500, 3000, 3250])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("song.mp3", b"ID3fake")
+        z.writestr("bg.png", b"PNGfake")
+        z.writestr(m.file_name_for(), m.to_text())
+    return buf.getvalue()
+
+
 def test_from_osu_selected_difficulties():
-    lv0 = make_level()
-    maps, files = load_osu_source(lv0.to_olz(), "x.olz")
-    lv = Level.from_osu([(maps[0], "mine")], files, mapper="Me", audio_duration_ms=10000)
+    from enso_tool.convert import ConvertOptions
+    maps, files = load_osu_source(make_olz(), "x.olz")
+    lv = Level.from_osu([(maps[0], "mine", ConvertOptions())], files, mapper="Me", audio_duration_ms=10000)
     assert list(lv.diffs) == ["mine"]
     assert lv.diffs["mine"].solo_count == 6
     assert lv.bpm == 120 and lv.beat0 == 500
@@ -117,7 +104,7 @@ def test_export_folder(tmp_path):
     lv = make_level()
     path = lv.export_folder(str(tmp_path))
     names = sorted(p.name for p in __import__("pathlib").Path(path).iterdir())
-    assert names == ["Test Song.ensz", "Test Song.mp3", "Test Song.olz"]
+    assert names == ["Test Song.ensz", "Test Song.mp3"]
 
 
 def test_mapper_with_enso_rejected():

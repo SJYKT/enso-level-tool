@@ -30,12 +30,12 @@ class AudioCheck:
 
     def describe(self) -> str:
         if self.same_file:
-            return "같은 음원 파일"
+            return "Same audio file"
         if not self.reliable:
-            return "음원이 달라요 (커버나 다른 곡 같아요)"
+            return "Different audio (looks like a cover or another song)"
         if self.offset_ms == 0:
-            return "음원 파일은 다르지만 소리가 맞아요"
-        return f"음원이 {abs(self.offset_ms)}ms {'늦어요' if self.offset_ms < 0 else '빨라요'} → 노트를 {self.offset_ms:+d}ms 옮겨요"
+            return "Different audio file, but the sound matches"
+        return f"Audio is {abs(self.offset_ms)}ms {'late' if self.offset_ms < 0 else 'early'} → notes move {self.offset_ms:+d}ms"
 
 
 def check_audio(base: Level, other: Level) -> AudioCheck:
@@ -117,10 +117,10 @@ def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck,
     keep_own_media: 다른 곡/커버 — 난이도가 자기 음원·영상·BPM 등을 그대로 들고 온다 (노트는 안 옮김)."""
     names = [sanitize_difficulty_filename(p.new_name).lstrip("_") or "difficulty" for p in picks]
     if len(set(names)) != len(names):
-        raise ValueError("가져오는 난이도 이름이 서로 겹쳐요")
+        raise ValueError("Two incoming difficulties have the same name")
     clash = [n for n in names if n in base.diffs]
     if clash:
-        raise ValueError("이미 있는 난이도 이름이에요: " + ", ".join(clash))
+        raise ValueError("These difficulty names already exist: " + ", ".join(clash))
     res = MergeResult()
     for p, new in zip(picks, names):
         c = other.diffs[p.name].copy()
@@ -170,10 +170,10 @@ def split_level(level: Level, names: list[str] | None = None) -> dict[str, Level
 
 def export_split(level: Level, root: str, names: list[str] | None = None,
                  now: _dt.datetime | None = None) -> str:
-    """root/<제목_나누기_YYYY-MM-DD_HHmm>/ 에 난이도마다 '제목 [난이도].ensz/.olz' + 음원 하나."""
+    """root/<제목_split_YYYY-MM-DD_HHmm>/ 에 난이도마다 '제목 [난이도].ensz' + 음원 하나."""
     now = now or _dt.datetime.now()
     title = _win_safe(level.name) or "untitled"
-    base = os.path.join(root, f"{title}_나누기_{now:%Y-%m-%d_%H%M}")
+    base = os.path.join(root, f"{title}_split_{now:%Y-%m-%d_%H%M}")
     path, k = base, 1
     while os.path.exists(path):
         k += 1
@@ -184,8 +184,6 @@ def export_split(level: Level, root: str, names: list[str] | None = None,
         stem = _win_safe(f"{title} [{n}]")
         with open(os.path.join(path, stem + ".ensz"), "wb") as f:
             f.write(lv.to_ensz())
-        with open(os.path.join(path, stem + ".olz"), "wb") as f:
-            f.write(lv.to_olz())
     if level.audio:
         ext = os.path.splitext(level.audio.name)[1].lower() or ".mp3"
         with open(os.path.join(path, f"{title}{ext}"), "wb") as f:
