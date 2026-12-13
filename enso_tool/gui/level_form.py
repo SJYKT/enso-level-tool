@@ -103,8 +103,8 @@ class LevelForm(ttk.Frame):
         self.diff_hint.grid(row=2, column=0, sticky="w")
         ttk.Label(df, text="Values are 0 to 10. The overall difficulty (★) is calculated on save the same way ENSO does. "
                            "The game lists difficulties in this order.",
-                  style="Hint.TLabel").grid(row=3, column=0, sticky="w")
-        self.order_hint = ttk.Label(df, text="", style="Warn.TLabel")
+                  style="Hint.TLabel", wraplength=780, justify="left").grid(row=3, column=0, sticky="w")
+        self.order_hint = ttk.Label(df, text="", style="Warn.TLabel", wraplength=780, justify="left")
         self.order_hint.grid(row=4, column=0, sticky="w")
 
     # ------------------------------------------------------------------ 표시

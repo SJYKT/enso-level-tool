@@ -518,7 +518,7 @@ class SettingsTab(ttk.Frame):
             row=r, column=1, sticky="w", padx=6)
         r += 1
         ttk.Label(f, text="ENSO plays video on the CPU. Above 1080p it may stutter or drift out of sync on slower PCs.",
-                  style="Hint.TLabel").grid(row=r, column=1, sticky="w", padx=6)
+                  style="Hint.TLabel", wraplength=560, justify="left").grid(row=r, column=1, sticky="w", padx=6)
         r += 1
         self.open_folder = tk.BooleanVar(value=s.open_folder)
         ttk.Checkbutton(f, text="Open the folder after export", variable=self.open_folder).grid(
