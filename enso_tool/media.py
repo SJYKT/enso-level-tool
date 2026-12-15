@@ -83,6 +83,23 @@ def extract_mp3(src: str, dst: str) -> None:
         raise RuntimeError("음원 추출 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
 
 
+def to_mp3(mf):
+    """MediaFile 음원 → mp3 MediaFile (이미 mp3면 그대로)."""
+    import tempfile
+    from .level import MediaFile
+    if mf is None or mf.name.lower().endswith(".mp3"):
+        return mf
+    stem = os.path.splitext(mf.name)[0] or "audio"
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "in" + os.path.splitext(mf.name)[1])
+        dst = os.path.join(d, "out.mp3")
+        with open(src, "wb") as f:
+            f.write(mf.data)
+        extract_mp3(src, dst)
+        with open(dst, "rb") as f:
+            return MediaFile(stem + ".mp3", f.read())
+
+
 def _decode_mono(path: str, seconds: float = SYNC_SECONDS) -> np.ndarray:
     r = _run([_bin("ffmpeg"), "-v", "error", "-i", path, "-vn", "-map", "0:a:0",
               "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(SYNC_RATE), "-t", str(seconds), "-f", "f32le", "-"])

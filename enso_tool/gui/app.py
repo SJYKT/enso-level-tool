@@ -370,6 +370,9 @@ class EditLevelTab(ttk.Frame):
         self.merge_btn.pack(side="left", padx=6)
         self.split_btn = ttk.Button(bf, text="난이도 나누기…", command=self.split, state="disabled")
         self.split_btn.pack(side="left")
+        self.aep_btn = ttk.Button(bf, text="aep 넣기 (데드존)…", command=self.add_aep, state="disabled")
+        self.aep_btn.pack(side="left", padx=6)
+        self.ensz_path = None
         self.src_label = ttk.Label(top, text="채보(타이밍과 도형)는 여기서 바뀌지 않아요. .olz를 같이 열면 osu!의 타이밍 포인트(BPM 변화 등)가 출력 .olz에 유지돼요.",
                                    style="Hint.TLabel", wraplength=900)
         self.src_label.pack(anchor="w")
@@ -400,6 +403,8 @@ class EditLevelTab(ttk.Frame):
             messagebox.showerror("읽기 실패", str(e), parent=self)
             return
         self.form.load(lv)
+        self.ensz_path = p
+        self.aep_btn.configure(state="normal")
         self.src_label.configure(text=f"연 파일: {os.path.basename(p)}")
         self.out_btn.configure(state="normal")
         self.olz_btn.configure(state="normal")
@@ -417,6 +422,16 @@ class EditLevelTab(ttk.Frame):
             messagebox.showinfo("가져오기", f"난이도 {len(added)}개를 붙였어요: {', '.join(added)}\n"
                                 "▲▼로 순서를 정하고 출력하세요.", parent=self)
         start_merge(self, self.form, merged)
+
+    def add_aep(self):
+        from .aep_dialog import start_aep
+
+        def done(res):
+            comp, names, n = res
+            self.form._refresh_diffs()
+            messagebox.showinfo("aep 넣기", f"'{comp}' 데드존 {n}개를 {', '.join(names)}에 넣었어요. 출력하면 저장돼요.",
+                                parent=self)
+        start_aep(self, self.form, self.ensz_path, done)
 
     def split(self):
         from .merge_dialog import start_split

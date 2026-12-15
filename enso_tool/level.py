@@ -396,6 +396,9 @@ class Level:
         while os.path.exists(path):
             n += 1
             path = f"{base}_{n}"
+        if self.audio and not self.audio.name.lower().endswith(".mp3"):
+            from .media import to_mp3          # ensz·olz·mp3 모두 같은 mp3
+            self.audio = to_mp3(self.audio)
         os.makedirs(path)
         ensz = self.to_ensz()
         olz = self.to_olz()
