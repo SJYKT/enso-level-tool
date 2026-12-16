@@ -8,7 +8,7 @@
 .aep = RIFX(빅 엔디언) 청크. 직접 읽어 알아낸 구조:
   LIST Item → idta([0:2] 종류 4=컴포, 7=푸티지, [16:20] 아이템 id), Utf8(이름), cdta(컴포: [140:144] 폭·높이)
   솔리드: LIST Pin → sspc([32:34] 폭, [36:38] 높이), opti("Soli…", [26:] 이름)
-  컴포 안 LIST Layr → ldta([12:16]/[16:20] 시작, [20:24]/[24:28] 인, [28:32]/[32:36] 길이, [40:44] 소스 id), Utf8(레이어 이름)
+  컴포 안 LIST Layr → ldta([12:16]/[16:20] 시작, [20:24]/[24:28] 인, [28:32]/[32:36] 아웃 (둘 다 시작 기준), [40:44] 소스 id), Utf8(레이어 이름)
   속성: tdgp/tdbs 안 tdmn 이름 ("ADBE Position" 등), cdat(고정 값, double), LIST list → lhd3([10:12] 개수, [16:20] 크기) + ldat(키프레임)
   키프레임: [0:4] 시간(레이어 시작 기준), [4] 들어오는 보간 [5] 나가는 보간 (1 선형, 2 베지어, 3 정지)
     위치(공간): [16] 다음 키까지 경로 길이, [24] 들어오는 속도 [32] 영향 [40] 나가는 속도 [48] 영향, [56] x y z, [80] 들어오는 접선, [104] 나가는 접선
@@ -159,7 +159,7 @@ def read_aep(data: bytes) -> list[Comp]:
             den = _u32(ld, 16) or 30720
             start = _i32(ld, 12) / den
             t_in = start + _i32(ld, 20) / (_u32(ld, 24) or den)
-            t_out = t_in + _i32(ld, 28) / (_u32(ld, 32) or den)
+            t_out = start + _i32(ld, 28) / (_u32(ld, 32) or den)     # 아웃 포인트 (레이어 시작 기준)
             src = _u32(ld, 40)
             props: dict[str, dict] = {}
             _props(a, lp, le, props)

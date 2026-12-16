@@ -118,3 +118,6 @@ def test_nulls_skipped_and_parenting():
     assert sp[12] == (16133, (0, 0, 1, 0.2778))
     # 움직이는 널에 붙은 300px 상자: 오른쪽 화면 밖에서 세로 가운데로 시작
     assert sp[4] == (6133, (1, 0.3611, 0, 0.2778))
+    # 레이어를 자른 곳(아웃 포인트)에서 바로 지운다
+    de = {i: t for t, i in r.dele}
+    assert de[5] == 15333 and sp[6][0] == 15800 and de[6] == 21800
