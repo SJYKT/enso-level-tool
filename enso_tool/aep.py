@@ -105,7 +105,11 @@ class Layer:
     t_in: float
     t_out: float
     props: dict[str, dict] = field(default_factory=dict)
-    solid: tuple[str, int, int] | None = None     # (이름, 폭, 높이)
+    solid: tuple[str, int, int] | None = None     # (이름, 폭, 높이) — 데드존이 되는 솔리드
+    lid: int = 0                                   # 레이어 id
+    parent: int = 0                                # 부모 레이어 id (0 = 없음)
+    size: tuple[int, int] | None = None            # 소스 크기 (널 포함)
+    null: bool = False
 
 
 @dataclass
@@ -160,7 +164,10 @@ def read_aep(data: bytes) -> list[Comp]:
             props: dict[str, dict] = {}
             _props(a, lp, le, props)
             sol = solids.get(src)
-            L = Layer(_text(a.sub(lp, le, b"Utf8")) or (sol[0] if sol else ""), src, start, t_in, t_out, props, sol)
+            null = len(ld) > 38 and bool(ld[37] & 0x01 or ld[38] & 0x80)       # 널 오브젝트
+            L = Layer(_text(a.sub(lp, le, b"Utf8")) or (sol[0] if sol else ""), src, start, t_in, t_out, props,
+                      None if null else sol, _u32(ld, 0), _u32(ld, 132) if len(ld) >= 136 else 0,
+                      (sol[1], sol[2]) if sol else None, null)
             L.den = den  # type: ignore[attr-defined]
             L.kind = kinds.get(src, 0)  # type: ignore[attr-defined]  4 컴포, 7 푸티지, 0 셰이프·텍스트 등
             c.layers.append(L)
@@ -349,8 +356,10 @@ class LayerMotion:
     cw: int
     ch: int
     warnings: list[str] = field(default_factory=list)
+    parent: "LayerMotion | None" = None
 
-    def rect(self, t: float) -> tuple[float, float, float, float]:
+    def matrix(self, t: float):
+        """레이어 좌표 → 컴포 좌표 (a, b, c, d, e, f): x' = a x + c y + e, y' = b x + d y + f. 부모 포함."""
         L, tr = self.layer, self.tracks
         lt = t - L.start
         if self.sep:
@@ -360,18 +369,29 @@ class LayerMotion:
         ax, ay = _value(tr["anchor"], lt)[:2]
         sc = _value(tr["scale"], lt)
         sx, sy = sc[0], sc[1]
-        _, sw, sh = L.solid
         th = math.radians(_value(tr["rot"], lt)[0])
         co, si = math.cos(th), math.sin(th)
         if abs(co) < 1e-9:
             co = 0.0
         if abs(si) < 1e-9:
             si = 0.0
+        # T(pos) R S T(-anchor)
+        a, b, c, d = co * sx, si * sx, -si * sy, co * sy
+        m = (a, b, c, d, x - (a * ax + c * ay), y - (b * ax + d * ay))
+        if self.parent is not None:
+            p = self.parent.matrix(t)
+            m = (p[0] * m[0] + p[2] * m[1], p[1] * m[0] + p[3] * m[1],
+                 p[0] * m[2] + p[2] * m[3], p[1] * m[2] + p[3] * m[3],
+                 p[0] * m[4] + p[2] * m[5] + p[4], p[1] * m[4] + p[3] * m[5] + p[5])
+        return m
+
+    def rect(self, t: float) -> tuple[float, float, float, float]:
+        sw, sh = self.layer.size
+        a, b, c, d, e, f = self.matrix(t)
         xs, ys = [], []
-        for px, py in ((0, 0), (sw, 0), (0, sh), (sw, sh)):     # 기준점 둘레로 크기·회전
-            dx, dy = (px - ax) * sx, (py - ay) * sy
-            xs.append(x + dx * co - dy * si)
-            ys.append(y + dx * si + dy * co)
+        for px, py in ((0, 0), (sw, 0), (0, sh), (sw, sh)):
+            xs.append(a * px + c * py + e)
+            ys.append(b * px + d * py + f)
         # 화면 밖은 잘라낸다 (게임은 화면 안 부분만 의미 있음)
         def cl(v):
             return min(max(v, 0.0), 1.0)
@@ -379,30 +399,40 @@ class LayerMotion:
         t_, b = cl(min(ys) / self.ch), cl(max(ys) / self.ch)
         return (l, t_, r - l, b - t_)
 
+    def _chain(self):
+        m = self
+        while m is not None:
+            yield m
+            m = m.parent
+
     def key_times(self) -> list[float]:
         L = self.layer
         ts = {L.t_in, L.t_out}
-        for tr in self.tracks.values():
-            for k in tr.keys:
-                t = L.start + k.t
-                if L.t_in < t < L.t_out:
-                    ts.add(t)
+        for mo in self._chain():
+            for tr in mo.tracks.values():
+                for k in tr.keys:
+                    t = mo.layer.start + k.t
+                    if L.t_in < t < L.t_out:
+                        ts.add(t)
         return sorted(ts)
 
     def holds(self) -> set[float]:
         """정지 키 다음 키 시간 (값이 그때 바로 바뀜)."""
-        L, out = self.layer, set()
-        for tr in self.tracks.values():
-            for a, b in zip(tr.keys, tr.keys[1:]):
-                if a.out_type == HOLD:
-                    out.add(L.start + b.t)
+        out = set()
+        for mo in self._chain():
+            for tr in mo.tracks.values():
+                for a, b in zip(tr.keys, tr.keys[1:]):
+                    if a.out_type == HOLD:
+                        out.add(mo.layer.start + b.t)
         return out
 
 
-def motion(layer: Layer, cw: int, ch: int) -> LayerMotion:
+def motion(layer: Layer, cw: int, ch: int, comp: "Comp | None" = None, _depth: int = 0) -> LayerMotion:
     P = layer.props
     den = getattr(layer, "den", 30720)
-    _, sw, sh = layer.solid
+    if layer.size is None and layer.solid:
+        layer.size = (layer.solid[1], layer.solid[2])
+    sw, sh = layer.size or (100, 100)
     warn = []
     x0 = P.get("ADBE Position_0")
     y0 = P.get("ADBE Position_1")
@@ -412,7 +442,9 @@ def motion(layer: Layer, cw: int, ch: int) -> LayerMotion:
         "pos": _track(P.get("ADBE Position"), 3, (cw / 2, ch / 2, 0.0), spatial=True, den=den),
         "x": _track(x0, 1, (cw / 2,), spatial=False, den=den),
         "y": _track(y0, 1, (ch / 2,), spatial=False, den=den),
-        "anchor": _track(P.get("ADBE Anchor Point"), 3, (sw / 2, sh / 2, 0.0), spatial=True, den=den),
+        # 널은 기준점 기본값이 왼쪽 위 (0, 0)
+        "anchor": _track(P.get("ADBE Anchor Point"), 3, (0.0, 0.0, 0.0) if layer.null else (sw / 2, sh / 2, 0.0),
+                         spatial=True, den=den),
         "scale": _track(P.get("ADBE Scale"), 3, (1.0, 1.0, 1.0), spatial=False, den=den),
         "rot": _track(P.get("ADBE Rotate Z"), 1, (0.0,), spatial=False, den=den),
     }
@@ -425,7 +457,13 @@ def motion(layer: Layer, cw: int, ch: int) -> LayerMotion:
         if info and (info.get("ldat") or (info.get("cdat") and any(info["cdat"][:8]))):
             warn.append(f"'{layer.name}' 3D 회전은 게임에 없어서 뺐어요")
             break
-    return LayerMotion(layer, tracks, sep, cw, ch, warn)
+    mo = LayerMotion(layer, tracks, sep, cw, ch, warn)
+    if comp is not None and layer.parent and _depth < 20:
+        par = next((x for x in comp.layers if x.lid == layer.parent), None)
+        if par is not None:
+            mo.parent = motion(par, cw, ch, comp, _depth + 1)
+            mo.warnings += mo.parent.warnings
+    return mo
 
 
 def _simplify(samples: list[tuple[float, tuple]], tol: float) -> list[tuple[float, tuple]]:
@@ -483,13 +521,13 @@ def comp_deadzones(comp: Comp, *, first_id: int = 1, step: float = STEP, tol: fl
     """컴포지션의 솔리드 레이어 → 데드존 이벤트. 아래 레이어부터 번호를 붙인다."""
     res = Result()
     for L in comp.layers:
-        if not L.solid and getattr(L, "kind", 0) != 7:      # 음원·사진·영상 레이어는 말 안 함
+        if not L.solid and not L.null and getattr(L, "kind", 0) != 7:   # 널·음원·사진·영상 레이어는 말 안 함
             res.skipped.append(L.name or "이름 없는 레이어")
     zid = first_id
     for L in reversed(comp.layers):
         if not L.solid or L.t_out <= L.t_in:
             continue
-        mo = motion(L, comp.width, comp.height)
+        mo = motion(L, comp.width, comp.height, comp)
         res.warnings += mo.warnings
         t_end = L.t_out
         if song_end_ms:

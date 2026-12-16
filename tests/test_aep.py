@@ -102,3 +102,19 @@ def test_export_converts_audio_to_mp3(tmp_path):
     mp3 = [n for n in z.namelist() if n.endswith(".mp3")]
     assert mp3 and z.read(mp3[0]) == open(os.path.join(path, "Ogg Song.mp3"), "rb").read()
     assert "song = ./song.mp3" in z.read([n for n in z.namelist() if n.endswith(".enso")][0]).decode()
+
+
+def test_nulls_skipped_and_parenting():
+    with open(os.path.join(os.path.dirname(__file__), "data", "flamewall_test.aep"), "rb") as f:
+        cs = aep.read_aep(f.read())
+    c = cs[aep.default_comp(cs, "Flamewall")]
+    assert c.name == "Flamewall"
+    assert sum(L.null for L in c.layers) == 3
+    r = aep.comp_deadzones(c)
+    assert r.count == 12 and not r.skipped                   # 널 3개는 데드존이 아님
+    sp = {i: (t, rr) for t, i, rr in r.spawn}
+    # 정지한 널(기준점 왼쪽 위)에 붙은 위아래 막대: 화면 가운데 300~780px 틈
+    assert sp[11] == (16067, (0, 0.7222, 1, 0.2778))
+    assert sp[12] == (16133, (0, 0, 1, 0.2778))
+    # 움직이는 널에 붙은 300px 상자: 오른쪽 화면 밖에서 세로 가운데로 시작
+    assert sp[4] == (6133, (1, 0.3611, 0, 0.2778))
