@@ -121,3 +121,18 @@ def test_nulls_skipped_and_parenting():
     # 레이어를 자른 곳(아웃 포인트)에서 바로 지운다
     de = {i: t for t, i in r.dele}
     assert de[5] == 15333 and sp[6][0] == 15800 and de[6] == 21800
+
+
+def test_spawn_before_first_move_and_delete_after_last():
+    """같은 ms 의 생성·이동은 게임에서 순서가 안 정해져 데드존이 안 보일 수 있음 → 생성 1ms 앞, 삭제 1ms 뒤."""
+    r = aep.Result()
+    r.spawn = [(12800, 8, (0, 0, 0, 1)), (0, 9, (0, 0, 0, 1)), (500, 10, (0, 0, 1, 1))]
+    r.trans = [(12800, 8, (0, 0, 0.29, 1), 733), (0, 9, (0, 0, 0.5, 1), 300), (900, 10, (0, 0, 0.5, 1), 100)]
+    r.dele = [(15333, 8), (2000, 9), (900, 10)]
+    txt = r.tail_text()
+    assert "#12799 8 0,0,0,1" in txt
+    assert "#0 9 0,0,0,1" in txt and "#1 9 0,0,0.5,1,TRANS_LINEAR,EASE_IN_OUT,299" in txt
+    assert "#901 10" in txt
+    sp = {i: t for t, i, _ in r.spawn}
+    for t, i, *_ in r.trans:
+        assert t > sp[i]

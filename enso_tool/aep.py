@@ -507,7 +507,32 @@ class Result:
     skipped: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
+    def safe_order(self) -> None:
+        """게임은 같은 ms 이벤트의 순서를 보장하지 않는다. 이동이 생성보다 먼저 처리되면 뒤의 생성(크기 0)이
+        이동을 취소해 데드존이 안 보이고, 이동이 삭제 뒤에 처리되면 지워진 데드존이 다시 생긴다.
+        → 생성은 첫 이동보다 1ms 먼저, 삭제는 마지막 이동보다 1ms 뒤에."""
+        first: dict = {}
+        last: dict = {}
+        for t, i, *_ in self.trans:
+            first[i] = min(first.get(i, t), t)
+            last[i] = max(last.get(i, t), t)
+        sp = []
+        for t, i, r in self.spawn:
+            if i in first and first[i] <= t:
+                if first[i] >= 1:
+                    t = first[i] - 1
+                else:      # 0ms 에 생성·이동이 겹치면 이동을 1ms 뒤로
+                    self.trans = [(max(1, tt), ii, rr, max(0, d - 1) if tt < 1 else d) if ii == i else (tt, ii, rr, d)
+                                  for tt, ii, rr, d in self.trans]
+            sp.append((t, i, r))
+        self.spawn = sp
+        last = {}
+        for t, i, *_ in self.trans:
+            last[i] = max(last.get(i, t), t)
+        self.dele = [(max(t, last[i] + 1) if i in last else t, i) for t, i in self.dele]
+
     def tail_text(self) -> str:
+        self.safe_order()
         f = lambda r: ",".join(f"{v:g}" for v in r)  # noqa: E731
         s = ["{deadzone_spawn}"] + [f"#{t} {i} {f(r)}" for t, i, r in sorted(self.spawn)]
         s += ["", "{deadzone_trans}"] + [f"#{t} {i} {f(r)},TRANS_LINEAR,EASE_IN_OUT,{d}"
