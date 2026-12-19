@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
       - name: Install Python packages
         run: pip install -r requirements.txt pyinstaller
-      - name: Download ffmpeg (gyan.dev essentials, includes libtheora + libmp3lame)
+      - name: Download ffmpeg (gyan.dev essentials, includes libx264 + libtheora + libmp3lame)
         shell: pwsh
         run: |
           # gyan.dev 가 503 일 때가 있어서: 2번 시도 → 같은 빌드의 GitHub 미러 (GyanD/codexffmpeg)
@@ -60,7 +60,7 @@ jobs:
           Copy-Item $bin.FullName ffmpeg\ffmpeg.exe
           $lic = Get-ChildItem ffmpeg_raw -Recurse -Filter LICENSE | Select-Object -First 1
           if ($lic) { Copy-Item $lic.FullName ffmpeg\FFMPEG_LICENSE.txt } else { Set-Content ffmpeg\FFMPEG_LICENSE.txt "FFmpeg is licensed under GPL v3. See https://ffmpeg.org/legal.html" }
-          .\ffmpeg\ffmpeg.exe -hide_banner -encoders | Select-String "libtheora|libmp3lame"
+          .\ffmpeg\ffmpeg.exe -hide_banner -encoders | Select-String "libx264|libtheora|libmp3lame"
       - name: Build
         run: >
           pyinstaller --noconfirm --windowed --name "ENSO Level Tool"

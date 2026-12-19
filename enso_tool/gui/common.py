@@ -126,3 +126,17 @@ class LabeledEntry:
 
     def set(self, v) -> None:
         self.var.set("" if v is None else str(v))
+
+
+def set_dpi_aware() -> None:
+    """화면 배율(125% 등)에서도 글자가 흐리지 않게 (Windows)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass

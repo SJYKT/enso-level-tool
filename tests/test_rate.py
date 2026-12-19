@@ -78,7 +78,7 @@ def test_make_rate_versions_roundtrip(tmp_path):
                                                    rate.RateJob(0.8, keep_pitch=True)])
     assert made == ["hyper_1.5x", "hyper_0.8x"]
     txt = lv.chart_text("hyper_1.5x")
-    assert "song = ./audio_1.5x_nc.mp3" in txt and "video_bg = ./video_1.5x.ogv" in txt
+    assert "song = ./audio_1.5x_nc.mp3" in txt and "video_bg = ./video_1.5x.mp4" in txt
     assert "bpm = 180" in txt and "beat0 = 400" in txt and "preview_start = 800" in txt
     assert "song = ./audio.mp3" in lv.chart_text("hyper")
 
@@ -86,7 +86,7 @@ def test_make_rate_versions_roundtrip(tmp_path):
         p = tmp_path / mf.name
         p.write_bytes(mf.data)
         assert abs(media.audio_duration_ms(str(p)) - 6000 / float(name)) < 120
-    pv = tmp_path / "v15.ogv"
+    pv = tmp_path / "v15.mp4"
     pv.write_bytes(lv.diff_media["hyper_1.5x"]["video"].data)
     assert abs(media.probe(str(pv)).duration_ms - 4000) < 150
 
@@ -100,19 +100,21 @@ def test_make_rate_versions_roundtrip(tmp_path):
     import zipfile
     names = zipfile.ZipFile(io.BytesIO(olz)).namelist()
     assert "audio_1.5x_nc.mp3" in names and "audio.mp3" in names
+    assert not any(n.endswith((".mp4", ".ogv")) for n in names)
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 없음")
-def test_rate_video_keeps_every_frame(tmp_path):
-    v, o = tmp_path / "v.ogv", tmp_path / "o.ogv"
+@pytest.mark.parametrize("fmt", ["mp4", "ogv"])
+def test_rate_video_keeps_every_frame(tmp_path, fmt):
+    v, o = tmp_path / "v.ogv", tmp_path / f"o.{fmt}"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=160x120:r=30", "-t", "3",
                     "-c:v", "libtheora", str(v)], check=True)
     for r, fps in ((1.2, 36), (2.0, 60), (0.8, 24)):
-        media.rate_video(str(v), str(o), r)
+        media.rate_video(str(v), str(o), r, fmt=fmt)
         out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
-                              "stream=r_frame_rate,nb_read_frames", "-of", "csv=p=0", str(o)],
+                              "stream=codec_name,r_frame_rate,nb_read_frames", "-of", "csv=p=0", str(o)],
                              capture_output=True, text=True, check=True).stdout.strip()
-        assert out == f"{fps}/1,90"
+        assert out == f"{'h264' if fmt == 'mp4' else 'theora'},{fps}/1,90"
 
 
 def test_video_found_when_base_chart_does_not_name_it():
@@ -127,3 +129,25 @@ def test_video_found_when_base_chart_does_not_name_it():
     lv = Level.from_ensz(buf.getvalue())
     assert lv.video and lv.video.name == "clip.ogv"
     assert "video_bg = ./clip.ogv" in lv.chart_text("hyper")
+
+
+def test_mp4_video_and_ensh_survive_ensz():
+    """ENSO 0.7.0: mp4 영상과 에디터가 넣은 .ensh 도형 묶음이 다시 내보내도 남는다 (olz 에는 안 넣음)."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("L/hyper.enso", CHART)
+        z.writestr("L/audio.mp3", b"a")
+        z.writestr("L/clip.mp4", b"v")
+        z.writestr("L/shape_templates.ensh", b'{"version":1}')
+    lv = Level.from_ensz(buf.getvalue())
+    assert lv.video and lv.video.name == "clip.mp4"
+    assert not [p for p in lv.problems() if "영상" in p]
+    assert "video_bg = ./clip.mp4" in lv.chart_text("hyper")
+    names = zipfile.ZipFile(io.BytesIO(lv.to_ensz())).namelist()
+    assert any(n.endswith("/shape_templates.ensh") for n in names) and any(n.endswith("/clip.mp4") for n in names)
+    olz = zipfile.ZipFile(io.BytesIO(lv.to_olz())).namelist()
+    assert not any(n.endswith((".mp4", ".ensh")) for n in olz)
+    from enso_tool.level import ENSZ_ALLOWED
+    assert all(n.endswith("/") or n.lower().endswith(ENSZ_ALLOWED) for n in names)

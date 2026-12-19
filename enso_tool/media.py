@@ -1,4 +1,4 @@
-"""ffmpeg 로 하는 일: 음원 추출, ogv 변환, 싱크 검사, 길이 확인."""
+"""ffmpeg 로 하는 일: 음원 추출, 영상(mp4/ogv) 변환, 싱크 검사, 길이 확인."""
 from __future__ import annotations
 
 import os
@@ -17,6 +17,23 @@ SYNC_RATE = 8000           # 싱크 검사용 샘플레이트
 SYNC_SECONDS = 90          # 앞부분 몇 초로 검사할지
 SYNC_MAX_LAG = 5.0         # 찾을 최대 어긋남 (초)
 SYNC_FIX_THRESHOLD_MS = 10
+VIDEO_FORMATS = ("mp4", "ogv")
+
+# ENSO 0.7.0 은 mp4 를 Windows Media Foundation 으로 재생한다 → H.264 8bit 4:2:0 이 가장 안전.
+# B 프레임을 빼면 첫 프레임 시각이 0 이라 (편집 목록 없이) 음원과 싱크가 어긋날 일이 없다.
+_CODEC_ARGS = {
+    "mp4": ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-bf", "0",
+            "-movflags", "+faststart"],
+    "ogv": ["-c:v", "libtheora", "-q:v", "8"],
+}
+
+
+def video_ext(fmt: str) -> str:
+    return "." + (fmt if fmt in VIDEO_FORMATS else "mp4")
+
+
+def _codec_args(fmt: str) -> list[str]:
+    return list(_CODEC_ARGS.get(fmt, _CODEC_ARGS["mp4"]))
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -159,9 +176,10 @@ def _xcorr(a: np.ndarray, v: np.ndarray) -> SyncResult:
     return SyncResult(int(round(lag * 1000 / SYNC_RATE)), max(0.0, conf))
 
 
-def convert_ogv(src: str, dst: str, *, shift_ms: int = 0, max_height: int = MAX_HEIGHT,
-                max_fps: int = MAX_FPS, progress=None, duration_ms: int | None = None) -> None:
-    """mp4 등을 Theora ogv(소리 없음)로. shift_ms>0 이면 앞을 잘라내고, <0 이면 검은 화면을 덧붙인다."""
+def convert_video(src: str, dst: str, *, fmt: str = "mp4", shift_ms: int = 0, max_height: int = MAX_HEIGHT,
+                  max_fps: int = MAX_FPS, progress=None, duration_ms: int | None = None) -> None:
+    """영상을 ENSO 용 mp4(H.264) 또는 ogv(Theora)로 (소리 없음).
+    shift_ms>0 이면 앞을 잘라내고, <0 이면 검은 화면을 덧붙인다."""
     pr = probe(src)
     filters = []
     if shift_ms > 0:
@@ -174,11 +192,13 @@ def convert_ogv(src: str, dst: str, *, shift_ms: int = 0, max_height: int = MAX_
             filters.append(f"scale={max_width}:{max_height}:force_original_aspect_ratio=decrease:force_divisible_by=2")
         else:
             filters.append(f"scale={max_height}:{max_width}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+    elif fmt != "ogv":
+        filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")     # H.264 4:2:0 은 짝수 크기만
     if pr.fps > max_fps + 0.5:
         filters.append(f"fps={max_fps}")
     filters.append("format=yuv420p")
     args = [_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an", "-sn",
-            "-vf", ",".join(filters), "-c:v", "libtheora", "-q:v", "8", "-fps_mode", "cfr",
+            "-vf", ",".join(filters), *_codec_args(fmt), "-fps_mode", "cfr",
             "-progress", "pipe:1", "-nostats", dst]
     total = (duration_ms or pr.duration_ms) or 1
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
@@ -245,15 +265,22 @@ def rate_audio(src: str, dst: str, rate: float, keep_pitch: bool) -> None:
         raise RuntimeError("음원 배속 변환 실패: " + r.stderr.decode("utf-8", "replace")[-400:])
 
 
-def rate_video(src: str, dst: str, rate: float, *, max_fps: int = MAX_FPS, progress=None) -> None:
-    """ogv 영상을 배속. 0초 시작은 그대로라 음원과 싱크가 유지된다."""
+def convert_ogv(src: str, dst: str, **kw) -> None:
+    convert_video(src, dst, fmt="ogv", **kw)
+
+
+def rate_video(src: str, dst: str, rate: float, *, fmt: str = "mp4", max_fps: int = MAX_FPS, progress=None) -> None:
+    """영상을 배속. 0초 시작은 그대로라 음원과 싱크가 유지된다."""
     pr = probe(src)
     # setpts 만으로는 출력 프레임레이트가 원본 값으로 남아 프레임이 버려진다 -> fps 를 명시
     out_fps = min(float(max_fps), round((pr.fps or 30) * rate, 3))
-    filters = ["settb=AVTB", f"setpts=PTS/{rate:.6f}", f"fps={out_fps:g}", "format=yuv420p"]
+    filters = ["settb=AVTB", f"setpts=PTS/{rate:.6f}", f"fps={out_fps:g}"]
+    if fmt != "ogv":
+        filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+    filters.append("format=yuv420p")
     args = [_bin("ffmpeg"), "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-an", "-sn",
             "-vf", ",".join(filters), "-r", f"{out_fps:g}", "-fps_mode", "cfr",
-            "-c:v", "libtheora", "-q:v", "8",
+            *_codec_args(fmt),
             "-progress", "pipe:1", "-nostats", dst]
     total = (pr.duration_ms / rate) or 1
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)

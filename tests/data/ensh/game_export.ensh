@@ -1,0 +1,135 @@
+{
+	"templates": [
+		{
+			"base_beats": 4,
+			"chart_name": "",
+			"closed": true,
+			"mapper": "SangJun",
+			"name": "Square (내 도형)",
+			"points": [
+				{
+					"x": 0.0,
+					"y": 0.0
+				},
+				{
+					"x": 1.0,
+					"y": 0.0
+				},
+				{
+					"x": 1.0,
+					"y": 1.0
+				},
+				{
+					"x": 0.0,
+					"y": 1.0
+				},
+				{
+					"x": 0.0,
+					"y": 0.0
+				}
+			]
+		},
+		{
+			"base_beats": 4,
+			"chart_name": "",
+			"closed": false,
+			"mapper": "SangJun",
+			"name": "M",
+			"points": [
+				{
+					"x": 0.0,
+					"y": 1.0
+				},
+				{
+					"x": 0.0,
+					"y": 0.0
+				},
+				{
+					"x": 0.5,
+					"y": 0.5
+				},
+				{
+					"x": 1.0,
+					"y": 0.0
+				},
+				{
+					"x": 1.0,
+					"y": 1.0
+				}
+			]
+		},
+		{
+			"base_beats": 2,
+			"chart_name": "",
+			"closed": false,
+			"mapper": "SangJun",
+			"name": "L 2 (내 도형)",
+			"points": [
+				{
+					"x": 0.0,
+					"y": 0.0
+				},
+				{
+					"x": 0.0,
+					"y": 1.0
+				},
+				{
+					"x": 1.0,
+					"y": 1.0
+				}
+			]
+		},
+		{
+			"base_beats": 5,
+			"chart_name": "",
+			"closed": true,
+			"mapper": "SangJun",
+			"name": "star",
+			"points": [
+				{
+					"x": 0.5,
+					"y": 0.0
+				},
+				{
+					"x": 0.800000011920929,
+					"y": 1.0
+				},
+				{
+					"x": 0.0,
+					"y": 0.349999994039536
+				},
+				{
+					"x": 1.0,
+					"y": 0.349999994039536
+				},
+				{
+					"x": 0.200000002980232,
+					"y": 1.0
+				},
+				{
+					"x": 0.5,
+					"y": 0.0
+				}
+			]
+		},
+		{
+			"base_beats": 1,
+			"chart_name": "",
+			"closed": false,
+			"mapper": "SangJun",
+			"name": "Star (2)",
+			"points": [
+				{
+					"x": 0.0,
+					"y": 0.0
+				},
+				{
+					"x": 1.0,
+					"y": 1.0
+				}
+			]
+		}
+	],
+	"type": "enso_shape_templates",
+	"version": 1
+}

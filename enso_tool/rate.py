@@ -114,7 +114,7 @@ class RateJob:
 
 
 def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, max_fps: int = 60,
-                       progress=None) -> list[str]:
+                       video_format: str = "mp4", progress=None) -> list[str]:
     """level 에 배속 난이도를 추가(같은 이름이 있으면 새로 만듦)하고 만든 이름 목록을 돌려준다.
     커버처럼 자기 음원·영상이 있는 난이도는 그 음원·영상으로 만든다."""
     if level.audio is None:
@@ -165,7 +165,7 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                 f.write(song0.data)
             src_v = None
             if video0:
-                src_v = os.path.join(d, f"src{gi}.ogv")
+                src_v = os.path.join(d, f"src{gi}" + (os.path.splitext(video0.name)[1] or ".mp4"))
                 with open(src_v, "wb") as f:
                     f.write(video0.data)
             stem = os.path.splitext(song0.name)[0]
@@ -182,9 +182,9 @@ def make_rate_versions(level: Level, bases: list[str], jobs: list[RateJob], *, m
                 video = None
                 if src_v:
                     report(0, f"{lab} 영상 만드는 중 ({video0.name})")
-                    v_name = fresh(f"{vstem}_{lab}.ogv", g["main"])
+                    v_name = fresh(f"{vstem}_{lab}{media.video_ext(video_format)}", g["main"])
                     out_v = os.path.join(d, v_name)
-                    media.rate_video(src_v, out_v, j.rate, max_fps=max_fps,
+                    media.rate_video(src_v, out_v, j.rate, fmt=video_format, max_fps=max_fps,
                                      progress=lambda fr: report(fr, None))
                     with open(out_v, "rb") as f:
                         video = MediaFile(v_name, f.read())

@@ -1,6 +1,6 @@
 """ENSO 채보(.enso) 읽기/쓰기.
 
-형식은 ENSO 0.6.3 의 ChartParser / ChartExporter 동작을 그대로 따른다.
+형식은 ENSO 0.6.3~0.7.0 의 ChartParser / ChartExporter 동작을 그대로 따른다 (0.7.0 에서 형식은 안 바뀜).
 
     [metadata]
     name = ...
@@ -135,20 +135,9 @@ class EnsoChart:
         return n
 
     def overall_difficulty(self) -> float:
-        """DifficultyData.overall_difficulty 와 같은 계산."""
-        vals = [self.get_float(k, DEFAULT_DIFF_VALUE) for k in DIFF_KEYS]
-        property_load = sum(vals) * 0.025
-        times = [t for s in self.shapes for t in s.times]
-        notes = len(times)
-        if times and max(times) > min(times):
-            duration = max(1.0, (max(times) - min(times)) / 1000.0)
-        else:
-            end = self.get_float("end_song_position", 0.0) / 1000.0
-            bpm = self.get_float("bpm", 0.0)
-            duration = max(1.0, end) if end > 0 else (max(1.0, 60.0 / bpm * 16.0) if bpm > 0 else 1.0)
-        dz = self.dead_zone_count()
-        chart_load = notes / 100.0 * 0.4 + (notes / duration) / 3.0 * 1.2 + dz / 10.0 * 0.6 + (dz / duration) * 1.2
-        return max(0.0, property_load + chart_load)
+        """게임(0.7.0)의 DifficultyData.overall_difficulty 와 같은 별점 (데드존이 화면을 막는 비율 반영)."""
+        from .stars import overall_difficulty
+        return overall_difficulty(self)
 
     # ---------- parse / write ----------
     @classmethod

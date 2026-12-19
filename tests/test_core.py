@@ -64,9 +64,12 @@ def test_roundtrip_text():
 
 def test_overall_difficulty_matches_game_formula():
     c = EnsoChart.parse(SAMPLE)
-    # 6 notes over 2.25s, 1 dead zone
-    expected = 20 * 0.025 + 6 / 100 * 0.4 + (6 / 2.25) / 3 * 1.2 + 1 / 10 * 0.6 + (1 / 2.25) * 1.2
-    assert abs(c.overall_difficulty() - expected) < 1e-9
+    # 0.7.0: 6 notes over 2.25s; 데드존 개수는 안 더하고 막힌 면적 비율만큼 곱함
+    beat = 20 * 0.025 + 6 / 100 * 0.4 + (6 / 2.25) / 3 * 1.2
+    from enso_tool.stars import safe_area
+    sa = safe_area(c.tail, max(c.all_times) / 1000)
+    assert 0 < sa < 1
+    assert abs(c.overall_difficulty() - beat * (2 - sa)) < 1e-9
 
 
 def test_ensz_olz_roundtrip_keeps_shapes():
@@ -154,38 +157,48 @@ SliderMultiplier:1
 
 def test_difficulty_order_colors_and_end():
     lv = make_level()
-    for n in ("easy", "hard", "normal"):
-        lv.diffs[n] = lv.diffs["insane"].copy()
-    names = ["insane", "easy", "hard", "normal"]
-    assert list(lv.diffs) == names
-    lv.move_diff("easy", -1)
-    lv.move_diff("normal", -2)
-    lv.move_diff("insane", +5)
-    want = ["easy", "normal", "hard", "insane"]
-    assert list(lv.diffs) == want and lv.order_problem() == ""
+    base = lv.diffs["insane"]
+    # 노트 수가 다르면 별이 달라진다: easy < normal < hard < insane
+    for n, keep in (("easy", 2), ("hard", 5), ("normal", 3)):
+        c = base.copy()
+        c.shapes = [s for s in c.shapes][:keep]
+        lv.diffs[n] = c
+    stars = {n: lv.stars(n) for n in lv.diffs}
+    want = sorted(lv.diffs, key=lambda n: (round(stars[n], 6), n))
+    # 0.7.0: 게임이 별 낮은 순으로 정렬 → 파일 이름 앞 _ 없이 그대로
+    assert lv.game_order() == want
+    assert lv.file_stems() == {n: n for n in lv.diffs}
     lv.colors = ["#111111", "#222222", "#333333"]
     lv.extra_meta["end_song_position"] = "90000"
     data = lv.to_ensz()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         stems = sorted(n.split("/")[-1][:-5] for n in z.namelist() if n.endswith(".enso"))
         txt = z.read([n for n in z.namelist() if n.endswith("insane.enso")][0]).decode()
-    # 게임은 파일 이름 순서로 보여 준다: 앞의 _ 로 순서를 맞추고, 이름은 _ 가 빈칸이 되어 안 보인다
-    assert [s.lstrip("_") for s in stems] == want
-    from enso_tool.chart import godot_capitalize
-    assert [godot_capitalize(s) for s in stems] == ["Easy", "Normal", "Hard", "Insane"]
+    assert stems == sorted(lv.diffs)
     assert 'color_scheme = ["#111111", "#222222", "#333333"]' in txt and "end_song_position = 90000" in txt
     back = Level.from_ensz(data)
-    assert list(back.diffs) == want and back.colors == lv.colors
+    assert back.game_order() == want and back.colors == lv.colors
     assert back.extra_meta["end_song_position"] == "90000"
     # 곡 끝 위치를 지우면 파일에서도 빠진다
     back.extra_meta.pop("end_song_position")
     assert "end_song_position" not in back.chart_text("easy")
-    # 이미 알파벳 순이면 이름 그대로
-    lv.diffs = {n: lv.diffs[n] for n in sorted(lv.diffs)}
-    assert lv.file_stems() == {n: n for n in lv.diffs}
-    # 숫자로 시작하는 이름은 순서를 못 맞출 수 있다
-    lv.diffs = {"hard": lv.diffs["hard"], "2nd": lv.diffs["easy"]}
-    assert "2nd" in lv.order_problem()
+    # 같은 별이면 파일 이름 순
+    lv2 = make_level()
+    lv2.diffs = {"b": base.copy(), "a": base.copy()}
+    assert lv2.game_order() == ["a", "b"]
+
+
+def test_first_file_is_main_media_diff():
+    from enso_tool.level import MediaFile
+    lv = make_level()
+    c = lv.diffs["insane"]
+    lv.diffs = {"insane": c, "hard": c.copy()}
+    lv.diffs["easy_0.8x"] = c.copy()
+    lv.diff_media["easy_0.8x"] = {"song": MediaFile("s08.mp3", b"x"), "video": None, "meta": {}}
+    # 이름 순 첫 파일(easy_0.8x)이 배속 음원을 쓰므로, 기본 난이도(hard)를 맨 앞으로
+    stems = lv.file_stems()
+    assert min(stems.values()) == stems["hard"] and stems["hard"].startswith("_")
+    assert stems["easy_0.8x"] == "easy_0.8x" and stems["insane"] == "insane"
 
 
 def test_godot_capitalize_and_overall_format():

@@ -162,7 +162,7 @@ class NewLevelTab(ttk.Frame):
             vid = (selected[0][0] if selected else maps[0]).video
             if vid:
                 vk = find_file(files, vid[0])
-                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. ogv로 바꿔서 넣을까요?", parent=self):
+                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. {self.app.settings.video_format}로 바꿔서 넣을까요?", parent=self):
                     tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(vk))
                     with open(tmp, "wb") as f:
                         f.write(files[vk])
@@ -187,13 +187,14 @@ class NewLevelTab(ttk.Frame):
                 audio = MediaFile(sanitize_audio_name(title) + ".mp3", _read(mp3))
                 video = None
                 if pr.has_video:
-                    out = os.path.join(d, "video.ogv")
-                    media.convert_ogv(p, out, max_height=st.max_height, max_fps=st.max_fps,
-                                      progress=lambda f: task.progress(f, f"영상 변환 {f * 100:.0f}%"))
-                    video = MediaFile(sanitize_audio_name(title) + ".ogv", _read(out))
+                    ext = media.video_ext(st.video_format)
+                    out = os.path.join(d, "video" + ext)
+                    media.convert_video(p, out, fmt=st.video_format, max_height=st.max_height, max_fps=st.max_fps,
+                                        progress=lambda f: task.progress(f, f"영상 변환 {f * 100:.0f}%"))
+                    video = MediaFile(sanitize_audio_name(title) + ext, _read(out))
             return Level.from_audio(audio, title=title, mapper=st.mapper, default_values=st.diff_values,
                                     video=video, audio_duration_ms=pr.duration_ms)
-        Task(self, "mp4 처리 중", work, lambda lv: self._show(lv, f"시작 파일: {os.path.basename(p)} (소리 → mp3, 화면 → ogv)"),
+        Task(self, "mp4 처리 중", work, lambda lv: self._show(lv, f"시작 파일: {os.path.basename(p)} (소리 → mp3, 화면 → {st.video_format})"),
              determinate=True)
 
     def from_audio(self):
@@ -345,7 +346,7 @@ class OneShotTab(ttk.Frame):
             vid = selected[0][0].video
             if vid:
                 vk = find_file(files, vid[0])
-                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. ogv로 바꿔서 넣을까요?", parent=self):
+                if vk and messagebox.askyesno("영상", f"비트맵에 영상({vid[0]})이 있어요. {self.app.settings.video_format}로 바꿔서 넣을까요?", parent=self):
                     tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(vk))
                     with open(tmp, "wb") as f:
                         f.write(files[vk])
@@ -420,7 +421,7 @@ class EditLevelTab(ttk.Frame):
             self.form.tree.selection_set(added[-1])
             self.form.tree.see(added[-1])
             messagebox.showinfo("가져오기", f"난이도 {len(added)}개를 붙였어요: {', '.join(added)}\n"
-                                "▲▼로 순서를 정하고 출력하세요.", parent=self)
+                                "게임 목록에서는 별 낮은 순으로 나와요.", parent=self)
         start_merge(self, self.form, merged)
 
     def add_aep(self):
@@ -644,7 +645,12 @@ class SettingsTab(ttk.Frame):
         self.maxfps = tk.StringVar(value=str(s.max_fps))
         ttk.Combobox(f, textvariable=self.maxfps, values=["30", "60", "120"], width=6, state="readonly").grid(row=r, column=1, sticky="w", padx=6)
         r += 1
-        ttk.Label(f, text="ENSO는 영상을 CPU로 재생해서, 1080p보다 크면 느린 PC에서 끊기거나 싱크가 밀릴 수 있어요.",
+        ttk.Label(f, text="영상 형식").grid(row=r, column=0, sticky="w", pady=4)
+        self.vfmt = tk.StringVar(value=s.video_format if s.video_format in media.VIDEO_FORMATS else "mp4")
+        ttk.Combobox(f, textvariable=self.vfmt, values=list(media.VIDEO_FORMATS), width=6, state="readonly").grid(
+            row=r, column=1, sticky="w", padx=6)
+        r += 1
+        ttk.Label(f, text="mp4(H.264)는 ENSO 0.7.0부터 돼요. 더 작고 선명해요. 1080p보다 크면 느린 PC에서 끊길 수 있어요.",
                   style="Hint.TLabel").grid(row=r, column=1, sticky="w", padx=6)
         r += 1
         self.open_folder = tk.BooleanVar(value=s.open_folder)
@@ -685,6 +691,7 @@ class SettingsTab(ttk.Frame):
         s.spinner_flicks_per_sec = max(0.1, flick_rate)
         s.max_height = int(self.maxh.get())
         s.max_fps = int(self.maxfps.get())
+        s.video_format = self.vfmt.get()
         s.open_folder = self.open_folder.get()
         s.osu_slider_ends = self.slider_ends.get()
         OSU_OPTIONS["slider_ends"] = s.osu_slider_ends
@@ -698,6 +705,6 @@ class SettingsTab(ttk.Frame):
 
 
 def main():
-    from .. import winput
-    winput.set_dpi_aware()
+    from .common import set_dpi_aware
+    set_dpi_aware()
     App().mainloop()

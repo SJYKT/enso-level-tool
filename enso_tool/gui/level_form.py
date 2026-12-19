@@ -81,10 +81,6 @@ class LevelForm(ttk.Frame):
             self.tree.column(k, width=90, anchor="center")
         self.tree.grid(row=0, column=0, sticky="nsew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._load_diff_editor())
-        mv = ttk.Frame(df)
-        mv.grid(row=0, column=1, sticky="ns", padx=(6, 0))
-        ttk.Button(mv, text="▲ 위로", command=lambda: self._move_diff(-1)).pack(fill="x")
-        ttk.Button(mv, text="▼ 아래로", command=lambda: self._move_diff(+1)).pack(fill="x", pady=(4, 0))
 
         ed = ttk.Frame(df)
         ed.grid(row=1, column=0, sticky="we", pady=(6, 0))
@@ -101,11 +97,9 @@ class LevelForm(ttk.Frame):
         ttk.Button(ed, text="삭제", command=self._delete_diff).pack(side="left")
         self.diff_hint = ttk.Label(df, text="", style="Warn.TLabel")
         self.diff_hint.grid(row=2, column=0, sticky="w")
-        ttk.Label(df, text="수치는 0~10이에요. 전체 난이도(★)는 저장할 때 ENSO와 같은 방식으로 자동 계산돼요. "
-                           "게임 목록에도 위 순서대로 나와요.",
+        ttk.Label(df, text="수치는 0~10이에요. ★은 ENSO 0.7.0과 같은 계산(데드존이 화면을 막는 만큼 최대 2배)이고, "
+                           "게임 목록처럼 별 낮은 순으로 보여요.",
                   style="Hint.TLabel").grid(row=3, column=0, sticky="w")
-        self.order_hint = ttk.Label(df, text="", style="Warn.TLabel")
-        self.order_hint.grid(row=4, column=0, sticky="w")
 
     # ------------------------------------------------------------------ 표시
     def _media_row(self, parent, row, label, buttons):
@@ -163,24 +157,17 @@ class LevelForm(ttk.Frame):
     def _refresh_diffs(self):
         sel = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
-        for name, c in self.level.diffs.items():
-            vals = (godot_capitalize(name), format_overall(c.overall_difficulty()), len(c.all_times),
+        stems = self.level.file_stems()
+        order = self.level.game_order()
+        for name in order:
+            c = self.level.diffs[name]
+            vals = (godot_capitalize(stems[name]), format_overall(self.level.stars(name)), len(c.all_times),
                     len(c.real_shapes), c.solo_count) + tuple(c.get(k) or "5" for k in DIFF_KEYS)
             self.tree.insert("", "end", iid=name, text=name, values=vals)
         if sel and self.tree.exists(sel[0]):
             self.tree.selection_set(sel[0])
-        elif self.level.diffs:
-            self.tree.selection_set(next(iter(self.level.diffs)))
-        self.order_hint.configure(text=self.level.order_problem())
-
-    def _move_diff(self, delta: int):
-        sel = self.tree.selection()
-        if not sel or self.level is None:
-            return
-        self.level.move_diff(sel[0], delta)
-        self._refresh_diffs()
-        self.tree.selection_set(sel[0])
-        self.tree.see(sel[0])
+        elif order:
+            self.tree.selection_set(order[0])
 
     def _load_diff_editor(self):
         sel = self.tree.selection()
@@ -327,12 +314,14 @@ class LevelForm(ttk.Frame):
 
 
 def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms: int | None = None) -> None:
-    """영상을 검사·변환해서 level.video 에 넣는다."""
-    name = os.path.splitext(os.path.basename(path))[0] + ".ogv"
+    """영상을 검사·변환해서 level.video 에 넣는다 (설정의 영상 형식: mp4 / ogv)."""
+    fmt = settings.video_format if settings.video_format in media.VIDEO_FORMATS else "mp4"
+    ext = media.video_ext(fmt)
+    name = os.path.splitext(os.path.basename(path))[0] + ext
     if path.lower().endswith(".ogv") and osu_offset_ms is None:
         with open(path, "rb") as f:
-            level.video = MediaFile(name, f.read())
-        on_done("ogv 파일이라 그대로 넣었어요. (싱크 검사는 mp4를 넣을 때만 해요)")
+            level.video = MediaFile(os.path.splitext(os.path.basename(path))[0] + ".ogv", f.read())
+        on_done("ogv 파일이라 그대로 넣었어요. (싱크 검사는 다른 영상을 넣을 때만 해요)")
         return
 
     def check(task: Task):
@@ -385,8 +374,8 @@ def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms:
 
         def convert(task: Task):
             with tempfile.TemporaryDirectory() as d:
-                out = os.path.join(d, "video.ogv")
-                media.convert_ogv(path, out, shift_ms=shift, max_height=settings.max_height,
+                out = os.path.join(d, "video" + ext)
+                media.convert_video(path, out, fmt=fmt, shift_ms=shift, max_height=settings.max_height,
                                   max_fps=settings.max_fps, progress=lambda f: task.progress(f, f"{f * 100:.0f}%"))
                 with open(out, "rb") as f:
                     return f.read()
@@ -395,7 +384,7 @@ def add_video(parent, level: Level, path: str, settings, on_done, osu_offset_ms:
             level.video = MediaFile(name, data)
             level.needs_check.discard("video")
             on_done(note)
-        Task(parent, "영상을 ogv로 바꾸는 중", convert, converted, determinate=True)
+        Task(parent, f"영상을 {fmt}로 바꾸는 중", convert, converted, determinate=True)
 
     Task(parent, "영상 확인 중", check, checked)
 

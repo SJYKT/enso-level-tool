@@ -10,14 +10,18 @@ def selftest() -> int:
         ff = media._bin("ffmpeg")
         r = media._run([ff, "-hide_banner", "-encoders"])
         enc = r.stdout.decode("utf-8", "replace")
-        ok = "libtheora" in enc and "libmp3lame" in enc
+        ok = all(x in enc for x in ("libtheora", "libmp3lame", "libx264"))
+        import tempfile
         import numpy  # noqa: F401
         import PIL  # noqa: F401
         import tkinter  # noqa: F401
-        from enso_tool import winput
-        import enso_tool.gui.shapes_tab  # noqa: F401
-        winput.cursor_pos()
-        winput.client_rect(winput.user32.GetDesktopWindow())
+        import enso_tool.gui.app  # noqa: F401
+        from enso_tool.stars import overall_difficulty  # noqa: F401
+        with tempfile.TemporaryDirectory() as d:     # mp4 (ENSO 0.7.0) 변환이 실제로 되는지
+            src, dst = os.path.join(d, "s.mkv"), os.path.join(d, "o.mp4")
+            media._run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=161x121:r=30", "-t", "0.5", src])
+            media.convert_video(src, dst, fmt="mp4")
+            ok = ok and media.probe(dst).has_video
         msg = f"{'OK' if ok else 'MISSING ENCODER'} {ff}"
     except Exception as e:  # noqa: BLE001
         ok, msg = False, f"FAIL {e!r}"

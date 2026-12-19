@@ -193,6 +193,7 @@ class RateTab(ttk.Frame):
 
         def work(task):
             made = rate.make_rate_versions(lv, bases, jobs, max_fps=settings.max_fps,
+                                           video_format=settings.video_format,
                                            progress=lambda f, m=None: task.progress(f * 0.95, m))
             task.progress(0.97, "출력하는 중")
             os.makedirs(settings.save_dir, exist_ok=True)

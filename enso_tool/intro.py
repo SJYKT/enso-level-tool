@@ -15,9 +15,10 @@ def _length(ms: int) -> str:
 
 
 def diff_stars(level: Level) -> list[tuple[str, str]]:
-    """(게임에 보이는 이름, 별점 글자) 게임 목록 순서. 별점 = 게임의 난이도 값 (overall_difficulty,
-    도형이 바뀌어도 맞게 다시 계산), 게임처럼 소수 둘째 자리까지 (끝의 0 은 뗌)."""
-    return [(godot_capitalize(name), format_overall(c.overall_difficulty())) for name, c in level.diffs.items()]
+    """(게임에 보이는 이름, 별점 글자) 게임 목록 순서 (0.7.0: 별 낮은 순). 별점 = 게임의 난이도 값
+    (ENSO 0.7.0 공식, 데드존 반영), 게임처럼 소수 둘째 자리까지 (끝의 0 은 뗌)."""
+    stems = level.file_stems()
+    return [(godot_capitalize(stems[n]), format_overall(level.stars(n))) for n in level.game_order()]
 
 
 def make_intro(level: Level, handle: str, length_ms: int | None = None) -> str:

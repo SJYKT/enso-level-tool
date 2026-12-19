@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as _dt
 import io
 import json
+import math
 import os
 import posixpath
 import zipfile
@@ -15,7 +16,8 @@ from .osu import OsuMap, find_file, new_mania_map
 
 AUDIO_EXT = (".mp3", ".ogg", ".wav", ".opus")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
-ENSZ_ALLOWED = AUDIO_EXT + IMAGE_EXT + (".ogv", ".enso")
+VIDEO_EXT = (".mp4", ".ogv")           # ENSO 0.7.0 부터 mp4 도 재생 (VideoStreamMP4)
+ENSZ_ALLOWED = AUDIO_EXT + IMAGE_EXT + VIDEO_EXT + (".enso", ".ensh")
 
 
 MAX_COLORS = 12
@@ -56,6 +58,8 @@ class Level:
     needs_check: set[str] = field(default_factory=set)               # 확인 화면에서 노란색으로 보일 항목
     # 난이도별로 다른 음원/영상/메타 (배속 난이도). 이름 → {"song": MediaFile, "video": MediaFile|None, "meta": {}}
     diff_media: dict[str, dict] = field(default_factory=dict)
+    # 그대로 다시 넣을 파일 (에디터가 넣은 shape_templates.ensh 같은 도형 묶음)
+    extra_files: list[MediaFile] = field(default_factory=list)
 
     # ------------------------------------------------------------ 불러오기
     @classmethod
@@ -109,11 +113,13 @@ class Level:
                     break
         if lv.video is None:
             other_videos = {v.name for c in parsed.values() if own_song(c) for v in [media("video_bg", c)] if v}
-            ogvs = [k for k in files if k.lower().endswith(".ogv")
+            vids = [k for k in files if k.lower().endswith(VIDEO_EXT)
                     and posixpath.basename(k) not in other_videos
                     and not is_rate_diff(posixpath.splitext(posixpath.basename(k))[0])]
-            if len(ogvs) == 1:
-                lv.video = MediaFile(posixpath.basename(ogvs[0]), files[ogvs[0]])
+            if len(vids) == 1:
+                lv.video = MediaFile(posixpath.basename(vids[0]), files[vids[0]])
+        lv.extra_files = [MediaFile(posixpath.basename(k), files[k]) for k in sorted(files)
+                          if k.lower().endswith(".ensh")]
         for name, c in parsed.items():
             song, video = media("song", c), media("video_bg", c)
             same_song = (song is None or lv.audio is None or song.name == lv.audio.name)
@@ -222,28 +228,41 @@ class Level:
             out = f"{base}_{n}"
         return out
 
-    def move_diff(self, name: str, delta: int) -> None:
-        """난이도 순서를 옮긴다 (게임 목록 순서)."""
-        names = list(self.diffs)
-        i = names.index(name)
-        j = max(0, min(len(names) - 1, i + delta))
-        if i == j:
-            return
-        names.insert(j, names.pop(i))
-        self.diffs = {n: self.diffs[n] for n in names}
+    def stars(self, name: str) -> float:
+        """게임 목록에 보일 별점 (내보낼 채보 그대로, ENSO 0.7.0 공식)."""
+        return self.export_chart(name).overall_difficulty()
+
+    def game_order(self) -> list[str]:
+        """게임(0.7.0) 난이도 목록 순서: 별 낮은 순, 별이 같으면 파일 이름 순 (게임 정렬 그대로)."""
+        from .stars import godot_sort
+        stems = self.file_stems()
+        stars = {n: self.stars(n) for n in self.diffs}
+        names = sorted(self.diffs, key=lambda n: stems[n] + ".enso")
+
+        def less(a, b):
+            da, db = stars[a], stars[b]
+            if math.isclose(da, db, rel_tol=1e-5, abs_tol=1e-5):
+                return (stems[a] + ".enso").lower() < (stems[b] + ".enso").lower()
+            return da < db
+        return godot_sort(names, less)
 
     def file_stems(self) -> dict[str, str]:
-        return order_stems(list(self.diffs))
-
-    def order_problem(self) -> str:
-        """정한 순서가 게임에서 그대로 안 나오면 이유."""
-        stems = self.file_stems()
-        got = sorted(self.diffs, key=lambda n: stems[n])
-        if got == list(self.diffs):
-            return ""
-        bad = [n for n in self.diffs if n and n[0] < "_"]
-        return ("숫자나 기호로 시작하는 난이도 이름은 게임에서 순서를 맞출 수 없어요: " + ", ".join(bad)
-                + ". 이름 앞에 글자를 붙여 주세요.") if bad else "게임에서 이 순서로 나오지 않을 수 있어요."
+        """.enso 파일 이름. 게임은 이름 순으로 첫 파일의 메타(제목·음원·배경)를 레벨 정보로 쓰므로,
+        첫 파일이 배속·커버처럼 자기 음원을 쓰는 난이도가 되지 않게 필요할 때만 앞에 _ 를 붙인다.
+        (0.7.0 부터 난이도 목록 순서는 게임이 별점으로 정한다.)"""
+        names = list(self.diffs)
+        plain = {n: n for n in names}
+        if not names:
+            return plain
+        first = min(names)
+        if first not in self.diff_media:
+            return plain
+        mains = [n for n in names if n not in self.diff_media]
+        if not mains:
+            return plain
+        pick = min(mains)
+        rest = sorted(n for n in names if n != pick)
+        return order_stems([pick] + rest)
 
     def rename_diff(self, old: str, new: str) -> str:
         new = sanitize_difficulty_filename(new).lstrip("_") or "difficulty"     # 앞 _ 는 순서용
@@ -273,8 +292,8 @@ class Level:
             out.append(f"ENSO가 재생하지 못하는 음원 형식이에요: {self.audio.name}")
         if self.bg and not self.bg.name.lower().endswith(IMAGE_EXT):
             out.append(f"ENSO가 쓰지 못하는 이미지 형식이에요: {self.bg.name}")
-        if self.video and not self.video.name.lower().endswith(".ogv"):
-            out.append("영상은 .ogv 여야 해요 (mp4는 영상 넣기로 변환)")
+        if self.video and not self.video.name.lower().endswith(VIDEO_EXT):
+            out.append("영상은 .mp4 나 .ogv 여야 해요 (다른 형식은 영상 넣기로 변환)")
         if not self.diffs:
             out.append("난이도가 하나도 없어요")
         if self.bpm <= 0:
@@ -287,6 +306,10 @@ class Level:
         return sanitize_folder_name(f"{self.name} by {self.source} mapped by {self.mapper}")
 
     def chart_text(self, name: str) -> str:
+        return self.export_chart(name).to_text()
+
+    def export_chart(self, name: str) -> EnsoChart:
+        """내보낼 때의 채보 (레벨 공통 메타·미디어 경로를 넣은 복사본)."""
         c = self.diffs[name].copy()
         c.set("name", self.name)
         c.set("source", self.source)
@@ -312,7 +335,7 @@ class Level:
             c.set("video_bg", f"./{dm['video'].name}" if dm.get("video") else "")
             for k, v in (dm.get("meta") or {}).items():
                 c.set(k, v)
-        return c.to_text()
+        return c
 
     def media_files(self) -> list[MediaFile]:
         """ensz 에 들어갈 미디어 (난이도별 배속 음원/영상 포함, 이름 중복 제거)."""
@@ -321,7 +344,7 @@ class Level:
         for name in self.diffs:
             dm = self.diff_media.get(name) or {}
             extra += [dm.get("song"), dm.get("video")]
-        for mf in [self.audio, self.bg, self.video] + extra:
+        for mf in [self.audio, self.bg, self.video] + extra + list(self.extra_files):
             if mf and mf.name not in seen:
                 seen.add(mf.name)
                 out.append(mf)
@@ -376,7 +399,7 @@ class Level:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
             for mf in self.media_files():
-                if mf is not self.video and not mf.name.lower().endswith(".ogv"):
+                if mf is not self.video and not mf.name.lower().endswith(VIDEO_EXT + (".ensh",)):
                     z.writestr(mf.name, mf.data, compress_type=zipfile.ZIP_STORED)
             used = set()
             for name, m in self.osu_maps().items():
