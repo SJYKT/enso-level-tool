@@ -1,6 +1,7 @@
 """5번 탭: 내 커스텀 도형. ENSO 0.7.0 도형 라이브러리 파일(.ensh)로 내보내기·가져오기."""
 from __future__ import annotations
 
+import datetime
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -8,7 +9,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ..chart import EnsoChart
 from ..level import Level
 from ..settings import shapes_path
-from ..shapes import CustomShape, ShapeLibrary, from_ensh, game_library_dir, shapes_from_chart, to_ensh
+from ..shapes import (CustomShape, ShapeLibrary, from_ensh, game_library_dir, shapes_from_chart, sync_game_library,
+                      tidy_shapes, to_ensh)
 from .common import PAD
 
 GRID = 8
@@ -121,11 +123,18 @@ class ShapesTab(ttk.Frame):
         ttk.Button(eb, text="모두 지우기", command=self.clear).pack(side="left", padx=4)
         ttk.Button(eb, text="새 도형", command=self.new_shape).pack(side="left", padx=4)
 
-        ttk.Label(right, text="ENSO 에디터 → Custom Shape Library의 가져오기(Import)로 .ensh를 넣으면 돼요. "
-                              "가져오기는 ENSO가 내보낸 .ensh, 게임의 shape_templates.json, ensz/enso 채보 모두 돼요.",
-                  style="Hint.TLabel", wraplength=520).pack(anchor="w", pady=(14, 0))
+        gf = ttk.LabelFrame(right, text="게임 커스텀 도형", padding=PAD)
+        gf.pack(fill="x", pady=(14, 0))
+        ttk.Label(gf, text="게임 커스텀 도형은 내 도형과 똑같이 자동으로 맞춰요 (도구 켤 때, 내 도형 바꿀 때, "
+                           "3번 탭에 파일 넣을 때, 2번 탭에서 레벨 열 때). 원래 파일은 게임 폴더 ENSO_FILES\\tool_backups에 "
+                           "남아요. 에디터가 열려 있으면 에디터를 다시 열어야 보여요.",
+                  style="Hint.TLabel", wraplength=500).pack(anchor="w")
+        self.sync_lbl = ttk.Label(gf, text="", style="Hint.TLabel", wraplength=500)
+        self.sync_lbl.pack(anchor="w", pady=(4, 0))
+        ttk.Button(gf, text="지금 맞추기", command=self.sync_game).pack(anchor="w", pady=(4, 0))
         self.refresh_list()
         self.redraw()
+        self.after(200, self.sync_game)
 
     # 목록 ----------------------------------------------------------------
     def refresh_list(self, select: int | None = None):
@@ -152,11 +161,53 @@ class ShapesTab(ttk.Frame):
         self.redraw()
 
     def persist(self, select=None):
+        keep = self.lib.shapes[select].name if select is not None and 0 <= select < len(self.lib.shapes) else None
+        edit = self.lib.shapes[self.editing].name if self.editing is not None and self.editing < len(self.lib.shapes) else None
+        tidy = self.tidy()
+        names = [x.name for x in self.lib.shapes]
+        if tidy:
+            select = names.index(keep) if keep in names else None
+            self.editing = names.index(edit) if edit in names else None
         try:
             self.lib.save()
         except OSError as e:
             messagebox.showerror("저장 실패", str(e), parent=self)
         self.refresh_list(select)
+        self.sync_game()
+
+    def tidy(self) -> list[str]:
+        """좌표가 같은 도형은 하나만, 첫 점과 끝점이 겹치는 열린 도형은 닫힌 도형으로."""
+        self.lib.shapes, notes = tidy_shapes(self.lib.shapes)
+        if notes:
+            self.last_tidy = notes
+        return notes
+
+    def sync_game(self):
+        """게임 커스텀 도형 라이브러리 = 내 도형 (바뀐 게 있을 때만 씀)."""
+        if self.tidy():
+            try:
+                self.lib.save()
+            except OSError:
+                pass
+            self.refresh_list()
+            self.new_shape()
+        r = sync_game_library(self.lib.shapes)
+        now = datetime.datetime.now().strftime("%H:%M")
+        if r.status == "written":
+            txt = f"{now} 게임 커스텀 도형을 내 도형 {r.count}개로 맞췄어요." + (f" (게임에만 있던 {r.removed}개 지움)" if r.removed else "")
+            style = "Ok.TLabel"
+        elif r.status == "same":
+            txt, style = f"{now} 게임 커스텀 도형이 내 도형 {r.count}개와 같아요.", "Ok.TLabel"
+        elif r.status == "no_game":
+            txt, style = "게임 데이터 폴더(%APPDATA%\\Godot\\app_userdata\\ENSO)를 못 찾았어요. 게임을 한 번 켜면 생겨요.", "Warn.TLabel"
+        else:
+            txt, style = f"게임 도형 파일을 못 썼어요: {r.error}", "Warn.TLabel"
+        notes = getattr(self, "last_tidy", None)
+        if notes:
+            txt += "\n정리: " + ", ".join(notes[:6]) + (f" 외 {len(notes) - 6}개" if len(notes) > 6 else "")
+            self.last_tidy = None
+        self.sync_lbl.configure(text=txt, style=style)
+        return r
 
     def rename(self):
         i = self.selected()

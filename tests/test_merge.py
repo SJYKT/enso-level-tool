@@ -174,11 +174,3 @@ def test_rate_of_cover_uses_cover_song(tmp_path):
     again = Level.from_ensz(base.to_ensz())
     assert again.diff_media["cover_1.5x"]["song"].data == c["song"].data != a["song"].data
 
-
-def test_merge_brings_other_ensh_once():
-    base, other = make_level(), make_level()
-    base.extra_files = [MediaFile("shape_templates.ensh", b"A")]
-    other.extra_files = [MediaFile("shape_templates.ensh", b"B"), MediaFile("x.ensh", b"A")]
-    merge.merge_into(base, other, [merge.Pick("insane", "insane_2")], merge.AudioCheck(True))
-    assert [(m.name, m.data) for m in base.extra_files] == [("shape_templates.ensh", b"A"),
-                                                           ("shape_templates_2.ensh", b"B")]

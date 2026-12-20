@@ -58,7 +58,8 @@ class Level:
     needs_check: set[str] = field(default_factory=set)               # 확인 화면에서 노란색으로 보일 항목
     # 난이도별로 다른 음원/영상/메타 (배속 난이도). 이름 → {"song": MediaFile, "video": MediaFile|None, "meta": {}}
     diff_media: dict[str, dict] = field(default_factory=dict)
-    # 그대로 다시 넣을 파일 (에디터가 넣은 shape_templates.ensh 같은 도형 묶음)
+    # ensz 안의 도형 묶음(.ensh). 5번 탭 가져오기용으로만 읽고, 내보낼 때는 안 넣는다
+    # (게임이 가져올 때 라이브러리에 도형을 더하므로. 게임 커스텀 도형 = 내 도형만)
     extra_files: list[MediaFile] = field(default_factory=list)
 
     # ------------------------------------------------------------ 불러오기
@@ -344,7 +345,7 @@ class Level:
         for name in self.diffs:
             dm = self.diff_media.get(name) or {}
             extra += [dm.get("song"), dm.get("video")]
-        for mf in [self.audio, self.bg, self.video] + extra + list(self.extra_files):
+        for mf in [self.audio, self.bg, self.video] + extra:
             if mf and mf.name not in seen:
                 seen.add(mf.name)
                 out.append(mf)

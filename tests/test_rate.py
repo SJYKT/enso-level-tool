@@ -131,8 +131,9 @@ def test_video_found_when_base_chart_does_not_name_it():
     assert "video_bg = ./clip.ogv" in lv.chart_text("hyper")
 
 
-def test_mp4_video_and_ensh_survive_ensz():
-    """ENSO 0.7.0: mp4 영상과 에디터가 넣은 .ensh 도형 묶음이 다시 내보내도 남는다 (olz 에는 안 넣음)."""
+def test_mp4_video_kept_and_ensh_dropped():
+    """ENSO 0.7.0: mp4 영상은 그대로. 에디터가 넣은 .ensh 는 읽기만 하고 내보낼 때 뺀다
+    (게임이 가져올 때 라이브러리에 도형을 더하므로)."""
     import io
     import zipfile
     buf = io.BytesIO()
@@ -146,7 +147,8 @@ def test_mp4_video_and_ensh_survive_ensz():
     assert not [p for p in lv.problems() if "영상" in p]
     assert "video_bg = ./clip.mp4" in lv.chart_text("hyper")
     names = zipfile.ZipFile(io.BytesIO(lv.to_ensz())).namelist()
-    assert any(n.endswith("/shape_templates.ensh") for n in names) and any(n.endswith("/clip.mp4") for n in names)
+    assert [m.name for m in lv.extra_files] == ["shape_templates.ensh"]
+    assert not any(n.endswith(".ensh") for n in names) and any(n.endswith("/clip.mp4") for n in names)
     olz = zipfile.ZipFile(io.BytesIO(lv.to_olz())).namelist()
     assert not any(n.endswith((".mp4", ".ensh")) for n in olz)
     from enso_tool.level import ENSZ_ALLOWED

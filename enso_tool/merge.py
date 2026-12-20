@@ -149,20 +149,6 @@ def merge_into(base: Level, other: Level, picks: list[Pick], audio: AudioCheck,
         if p.name in other.osu_templates and not audio.offset_ms and not keep_own_media:
             base.osu_templates[new] = other.osu_templates[p.name]
         res.added.append(new)
-    # 상대 레벨의 도형 묶음(.ensh)도 같이 (같은 내용이면 하나만)
-    have = {mf.name: mf.data for mf in base.extra_files}
-    for mf in other.extra_files:
-        if mf.data in have.values():
-            continue
-        name = mf.name
-        if name in have:
-            stem, ext = os.path.splitext(name)
-            k = 2
-            while f"{stem}_{k}{ext}" in have:
-                k += 1
-            name = f"{stem}_{k}{ext}"
-        base.extra_files.append(MediaFile(name, mf.data))
-        have[name] = mf.data
     return res
 
 

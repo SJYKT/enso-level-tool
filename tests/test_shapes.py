@@ -103,3 +103,44 @@ def test_ensh_tolerates_odd_input():
                       {"name": "bad", "points": [{"x": 1}]}, "junk", {"points": [[0, 0], [2, -1]]}])
     got = from_ensh(raw)
     assert got == [CustomShape("two", [[0, 0], [1, 1], [0, 0]], False), CustomShape("도형", [[0, 0], [1, 0]], False)]
+
+
+def test_tidy_closes_almost_closed_and_drops_duplicates():
+    from enso_tool.shapes import tidy_shapes
+    shapes = [CustomShape("a", [[0, 0], [1, 0], [1, 1], [0.03, 0.02]]),          # 끝점 ≈ 첫 점 → 닫힘
+              CustomShape("b", [[0, 0], [1, 0], [1, 1]], True),                    # a 와 같아짐 → 지움
+              CustomShape("c", [[0, 0], [1, 1], [0, 0]]),                          # 점 3개 왕복선은 그대로
+              CustomShape("d", [[0.5, 0], [1, 1], [0, 1], [0.5, 0]], True),         # 닫힌 도형의 겹친 끝점
+              CustomShape("e", [[0, 0], [1, 0], [1, 1], [0.2, 0.2]]),              # 끝점이 멀면 그대로
+              CustomShape("f", [[0, 0.001], [1, 0], [1, 1]], True)]                # 거의 같은 좌표 → 지움
+    got, notes = tidy_shapes(shapes)
+    assert [(s.name, s.closed, s.points) for s in got] == [
+        ("a", True, [[0, 0], [1, 0], [1, 1]]), ("c", False, [[0, 0], [1, 1], [0, 0]]),
+        ("d", True, [[0.5, 0], [1, 1], [0, 1]]), ("e", False, [[0, 0], [1, 0], [1, 1], [0.2, 0.2]])]
+    assert notes == ["'a' 닫힌 도형으로 바꿈", "'b' 지움 (같은 좌표: 'a')", "'f' 지움 (같은 좌표: 'a')"]
+    assert tidy_shapes(got) == (got, [])
+
+
+def test_sync_game_library_writes_only_my_shapes(tmp_path):
+    import datetime as dt
+    from enso_tool.shapes import sync_game_library
+    root = tmp_path / "ENSO"
+    root.mkdir()
+    lib = root / "ENSO_FILES"
+    lib.mkdir()
+    (lib / "shape_templates.json").write_text(json.dumps({"version": 1, "templates": [
+        {"id": "x", "name": "Custom 1 (Song - me)", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 1}],
+         "closed": False, "base_beats": 1, "chart_name": "Song", "mapper": "me"}]}), encoding="utf-8")
+    mine = [CustomShape("별", [[0.5, 0], [0.8, 1], [0, 0.3456], [1, 0.3456], [0.2, 1]], True),
+            CustomShape("Square", [[0, 0], [1, 1]])]
+    r = sync_game_library(mine, str(lib), now=dt.datetime(2026, 12, 20, 13, 0))
+    assert r.status == "written" and r.count == 2 and r.removed == 1 and os.path.isfile(r.backup)
+    d = json.loads((lib / "shape_templates.json").read_text(encoding="utf-8"))
+    star, sq = d["templates"]
+    assert star["name"] == "별" and star["closed"] and star["base_beats"] == 5 and len(star["points"]) == 6
+    assert star["points"][2] == {"x": 0.0, "y": 0.346}          # 채보와 같은 소수 셋째 자리
+    assert star["chart_name"] == "" and star["mapper"] == ""     # 어느 레벨의 같은 모양도 같은 것으로
+    assert sq["name"] == "Square (내 도형)" and sq["id"].startswith("tmpl_tool_")
+    assert sync_game_library(mine, str(lib)).status == "same"
+    assert len(os.listdir(lib / "tool_backups")) == 1
+    assert sync_game_library(mine, str(tmp_path / "nogame" / "ENSO_FILES")).status == "no_game"

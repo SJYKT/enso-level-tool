@@ -55,6 +55,13 @@ class App(tk.Tk):
             self.after(300, lambda: messagebox.showinfo(
                 "처음 실행", "저장 위치와 내 제작자 이름을 먼저 확인하고 '설정 저장'을 눌러 주세요.", parent=self))
 
+    def sync_game_shapes(self) -> None:
+        """게임 커스텀 도형 = 5번 탭 내 도형 (바뀐 게 있을 때만 씀)."""
+        try:
+            self.tab_shapes.sync_game()
+        except Exception:  # noqa: BLE001  (게임 파일 문제로 다른 작업을 막지 않게)
+            pass
+
     def export(self, level: Level, parent) -> None:
         if not self.settings.save_dir:
             messagebox.showerror("저장 위치", "설정 탭에서 저장 위치를 정해 주세요.", parent=parent)
@@ -320,6 +327,7 @@ class OneShotTab(ttk.Frame):
         if not files:
             messagebox.showerror("읽기 실패", "음원과 사진이 필요해서 .olz/.osz 파일을 골라 주세요.", parent=self)
             return
+        self.app.sync_game_shapes()
         dlg = DiffPicker(self, maps, long_mode=True)
         self.wait_window(dlg)
         if not dlg.result:
@@ -405,6 +413,7 @@ class EditLevelTab(ttk.Frame):
             return
         self.form.load(lv)
         self.ensz_path = p
+        self.app.sync_game_shapes()
         self.aep_btn.configure(state="normal")
         self.src_label.configure(text=f"연 파일: {os.path.basename(p)}")
         self.out_btn.configure(state="normal")
