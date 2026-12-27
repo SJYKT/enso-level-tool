@@ -208,3 +208,42 @@ def test_godot_capitalize_and_overall_format():
     assert godot_capitalize("hard2") == "Hard 2"
     assert godot_capitalize("easy") == "Easy"
     assert format_overall(3.456) == "3.46" and format_overall(3.4) == "3.4" and format_overall(3.0) == "3"
+
+
+def test_small_sliders_head_end_or_head_only():
+    """사용자 규칙: 마우스를 가만히 둬도 되는 작은 슬라이더 (길이 ≤ 노트 원 반지름).
+    왕복이 있으면 앞+끝만, 한 번이면 앞만. 보통 슬라이더는 그대로."""
+    from enso_tool.osu import OPTIONS, parse_osu
+    text = """osu file format v14
+
+[General]
+Mode: 0
+
+[Difficulty]
+CircleSize:4.8
+SliderMultiplier:2.3
+SliderTickRate:1
+
+[TimingPoints]
+0,431.654676258993,4,2,0,100,1,0
+
+[HitObjects]
+192,96,5519,2,0,L|206:89,7,17.25
+100,100,7000,2,0,L|130:100,1,30
+100,100,8000,2,0,L|300:100,2,230
+"""
+    m = parse_osu(text)
+    assert abs(m.circle_radius() - (54.4 - 4.48 * 4.8)) < 1e-9
+    buzz, single, normal = m.hit_objects
+    span = 17.25 / (2.3 * 100) * 431.654676258993
+    assert m.slider_times(buzz) == [5519, 5519 + 7 * span]          # 7번 왕복 → 앞+끝
+    assert m.slider_times(single) == [7000]                          # 작은 한 번 → 앞만
+    assert len(m.slider_times(normal)) == 3                          # 보통 슬라이더 그대로 (앞·왕복점·끝)
+    circles, sliders, _ = m.std_objects()
+    assert 7000 in circles and [5519, round(5519 + 7 * span)] in sliders
+    old = OPTIONS["small_slider"]
+    try:
+        OPTIONS["small_slider"] = 0                                  # 끄면 예전처럼
+        assert len(m.slider_times(buzz)) == 8 and len(m.slider_times(single)) == 2
+    finally:
+        OPTIONS["small_slider"] = old

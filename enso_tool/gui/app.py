@@ -31,6 +31,7 @@ class App(tk.Tk):
         setup_style(self)
         self.settings = Settings.load()
         OSU_OPTIONS["slider_ends"] = bool(self.settings.osu_slider_ends)
+        OSU_OPTIONS["small_slider"] = float(self.settings.small_slider_ratio or 0)
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=PAD, pady=PAD)
         self.nb = nb
@@ -669,6 +670,14 @@ class SettingsTab(ttk.Frame):
         ttk.Checkbutton(f, text="osu! 스탠다드 맵 (1·4번 탭): 슬라이더 틱·왕복점·끝도 노트로 넣기", variable=self.slider_ends).grid(
             row=r, column=1, sticky="w", padx=6, pady=4)
         r += 1
+        ttk.Label(f, text="작은 슬라이더 (원 반지름 ×)").grid(row=r, column=0, sticky="w", pady=4)
+        self.small_ratio = tk.StringVar(value=f"{s.small_slider_ratio:g}")
+        ttk.Spinbox(f, from_=0, to=3, increment=0.1, textvariable=self.small_ratio, width=6).grid(
+            row=r, column=1, sticky="w", padx=6)
+        r += 1
+        ttk.Label(f, text="osu! 스탠다드: 길이가 노트 원 반지름 × 이 값 이하인 슬라이더는 왕복이면 앞+끝, 한 번이면 앞만 넣어요. 0 = 끔",
+                  style="Hint.TLabel").grid(row=r, column=1, sticky="w", padx=6)
+        r += 1
         ttk.Label(f, text="스피너 → 플리커 (초당 플릭)").grid(row=r, column=0, sticky="w", pady=4)
         self.flick_rate = tk.StringVar(value=f"{s.spinner_flicks_per_sec:g}")
         ttk.Spinbox(f, from_=0.5, to=12, increment=0.5, textvariable=self.flick_rate, width=6).grid(
@@ -687,6 +696,7 @@ class SettingsTab(ttk.Frame):
             vals = {k: float(v.get()) for k, v in self.vals.items()}
             tol = int(self.tol.get())
             flick_rate = float(self.flick_rate.get())
+            small_ratio = float(self.small_ratio.get())
         except ValueError:
             messagebox.showerror("입력 오류", "숫자를 확인해 주세요.", parent=self)
             return
@@ -704,6 +714,8 @@ class SettingsTab(ttk.Frame):
         s.open_folder = self.open_folder.get()
         s.osu_slider_ends = self.slider_ends.get()
         OSU_OPTIONS["slider_ends"] = s.osu_slider_ends
+        s.small_slider_ratio = min(3.0, max(0.0, small_ratio))
+        OSU_OPTIONS["small_slider"] = s.small_slider_ratio
         s.first_run = False
         try:
             s.save()

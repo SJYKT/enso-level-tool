@@ -255,6 +255,7 @@ Artist:A
 Version:Hard
 
 [Difficulty]
+CircleSize:7
 SliderMultiplier:1
 SliderTickRate:1
 

@@ -42,6 +42,7 @@ class Settings:
     open_folder: bool = True
     first_run: bool = True
     osu_slider_ends: bool = False
+    small_slider_ratio: float = 1.0   # 작은 슬라이더: 길이 ≤ 원 반지름 × 이 값 → 왕복은 앞+끝, 한 번은 앞만 (0 = 끔)
     style_profile: dict = field(default_factory=dict)    # 자동 도형 '스타일 배우기' 결과 (비면 기본값)
     intro_handle: str = ""         # 소개 글 Mapped By (@아이디)
     presets_added: bool = False    # 추천 도형을 내 도형에 넣었는지

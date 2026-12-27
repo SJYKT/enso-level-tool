@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 
 TIMING_COLUMN = 0  # 1번 칸 (맨 왼쪽)
 MERGE_MS = 10      # 이 안으로 붙은 노트는 하나로 합침 (겹쳐 찍힌 노트 -> solo 하나 남는 문제 방지)
-OPTIONS = {"slider_ends": False}   # 설정 탭에서 바꿈
+OPTIONS = {"slider_ends": False,   # 설정 탭에서 바꿈
+           "small_slider": 1.0}    # 작은 슬라이더 = 길이 ≤ 노트 원 반지름 × 이 값 (0 = 끔)
 
 
 @dataclass
@@ -164,9 +165,30 @@ class OsuMap:
         except ValueError:
             return 1.4
 
+    def circle_radius(self) -> float:
+        """스탠다드 노트 원 반지름 (osu! 픽셀): 54.4 - 4.48 × CS."""
+        try:
+            cs = float(self.difficulty.get("CircleSize", "5"))
+        except ValueError:
+            cs = 5.0
+        return max(1.0, 54.4 - 4.48 * cs)
+
+    def is_small_slider(self, h: HitObject, ratio: float | None = None) -> bool:
+        """마우스를 가만히 둬도 되는 슬라이더: 길이가 노트 원 반지름 × ratio 이하 (공이 첫 원 밖으로 안 나감).
+        스탠다드만 (태고·캐치는 원 크기 뜻이 다름)."""
+        ratio = OPTIONS["small_slider"] if ratio is None else ratio
+        if self.mode != 0 or not ratio or ratio <= 0 or not h.type & 2:
+            return False
+        try:
+            length = float(h.rest.split(",")[3])
+        except (ValueError, IndexError):
+            return False
+        return length <= self.circle_radius() * ratio
+
     def slider_times(self, h: HitObject) -> list[float]:
         """슬라이더 하나의 노트 시간: 시작, 틱(SliderTickRate), 왕복점, 끝.
-        osu! lazer 와 같이 틱 간격 = beatLength / tickRate (SV 와 무관), 끝에서 10ms 안의 틱은 뺀다."""
+        osu! lazer 와 같이 틱 간격 = beatLength / tickRate (SV 와 무관), 끝에서 10ms 안의 틱은 뺀다.
+        작은 슬라이더(is_small_slider)는 왕복이 있으면 시작·끝만, 한 번이면 시작만 (사용자 규칙)."""
         p = h.rest.split(",")
         try:
             slides, length = max(1, int(p[2])), float(p[3])
@@ -176,6 +198,8 @@ class OsuMap:
         span = length / (self._slider_mult() * 100.0 * sv) * bl
         if span <= 0:
             return [h.time]
+        if self.is_small_slider(h):
+            return [h.time] if slides == 1 else [h.time, h.time + slides * span]
         try:
             rate = float(self.difficulty.get("SliderTickRate", "1"))
         except ValueError:
