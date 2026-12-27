@@ -230,7 +230,7 @@ class Level:
         return out
 
     def stars(self, name: str) -> float:
-        """게임 목록에 보일 별점 (내보낼 채보 그대로, ENSO 0.7.0 공식)."""
+        """게임 목록에 보일 별점 (내보낼 채보 그대로, ENSO 0.7.1 공식)."""
         return self.export_chart(name).overall_difficulty()
 
     def game_order(self) -> list[str]:

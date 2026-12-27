@@ -135,7 +135,7 @@ class EnsoChart:
         return n
 
     def overall_difficulty(self) -> float:
-        """게임(0.7.0)의 DifficultyData.overall_difficulty 와 같은 별점 (데드존이 화면을 막는 비율 반영)."""
+        """게임(0.7.1)의 DifficultyData.overall_difficulty 와 같은 별점 (데드존이 화면을 막는 비율 반영)."""
         from .stars import overall_difficulty
         return overall_difficulty(self)
 

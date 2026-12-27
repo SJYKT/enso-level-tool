@@ -97,7 +97,7 @@ class LevelForm(ttk.Frame):
         ttk.Button(ed, text="삭제", command=self._delete_diff).pack(side="left")
         self.diff_hint = ttk.Label(df, text="", style="Warn.TLabel")
         self.diff_hint.grid(row=2, column=0, sticky="w")
-        ttk.Label(df, text="수치는 0~10이에요. ★은 ENSO 0.7.0과 같은 계산(데드존이 화면을 막는 만큼 최대 2배)이고, "
+        ttk.Label(df, text="수치는 0~10이에요. ★은 ENSO 0.7.1과 같은 계산(데드존이 화면을 막는 만큼 최대 2배)이고, "
                            "게임 목록처럼 별 낮은 순으로 보여요.",
                   style="Hint.TLabel").grid(row=3, column=0, sticky="w")
 

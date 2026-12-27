@@ -1,20 +1,23 @@
-"""ENSO 0.7.0 별점: 게임 코드(Godot 4 헤드리스에서 디컴파일한 DifficultyData 실행)로 구한 값과 비교."""
+"""ENSO 0.7.1 별점: 게임 코드(Godot 4 헤드리스에서 디컴파일한 DifficultyData 실행)로 구한 값과 비교."""
 import os
 import random
 
 from enso_tool.chart import EnsoChart
-from enso_tool.stars import godot_sort, parse_deadzones, union_area
+from enso_tool.stars import GRID_EVENT_THRESHOLD, godot_sort, parse_deadzones, union_area
 
 DATA = os.path.join(os.path.dirname(__file__), "data", "stars")
 
-# Godot 4.4 헤드리스 + 0.7.0 difficulty_data.gd / chart_parser.gd 로 구한 overall_difficulty
+# Godot 4.4 헤드리스 + 0.7.1 difficulty_data.gd / chart_parser.gd 로 구한 overall_difficulty
 GAME = {
-    "syn0.enso": 1.80877127422424,
-    "syn1.enso": 1.83363361374227,      # 같은 ms 이벤트 순서가 Godot 정렬로 바뀌는 경우
-    "syn2.enso": 1.96816454208301,
-    "syn3.enso": 2.06265000505577,
-    "zenith.enso": 31.3260379558437,
-    "karada_normal.enso": 3.63287998391823,
+    "syn0.enso": 1.81399480974697,
+    "syn1.enso": 1.83206969818397,      # 같은 ms 이벤트 순서가 Godot 정렬로 바뀌는 경우
+    "syn2.enso": 1.96516144854427,
+    "syn3.enso": 2.05987009625337,
+    "syn9.enso": 0.62424747514918,      # 이벤트 600개, 별별 곡선·0 길이·화면 밖
+    "karada_normal.enso": 3.6329150084727,
+    "zenith.enso": 31.6981723161435,    # 이벤트 1510개 → 48×48 칸 방식
+    "grid0.enso": 0.59313867474719,     # 1200개, 칸 방식 + 넘치는 곡선(ELASTIC/BACK)·아주 작은 사각형
+    "grid3.enso": 0.74487211580154,     # 2100개
 }
 
 
@@ -58,3 +61,9 @@ def test_parse_deadzones_defaults():
     assert [e["action"] for e in ev] == ["spawn", "trans", "del"]
     assert ev[0]["g"] == (0.0, 0.0, 0.5, 1.0)          # 크기는 0..1 로 잘림
     assert ev[1]["duration_ms"] == 1000 and ev[1]["trans"] == "TRANS_CUBIC"
+
+
+def test_grid_method_used_for_many_events():
+    with open(os.path.join(DATA, "grid0.enso"), encoding="utf-8") as f:
+        c = EnsoChart.parse(f.read())
+    assert len(parse_deadzones(c.tail)) >= GRID_EVENT_THRESHOLD

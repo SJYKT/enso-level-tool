@@ -1,17 +1,15 @@
-"""ENSO 0.7.0 난이도 별점 (DifficultyData.overall_difficulty) 계산.
+"""ENSO 0.7.1 난이도 별점 (DifficultyData.overall_difficulty) 계산.
 
 0.7.0 부터 데드존 개수는 별에 더하지 않는다. 대신 데드존이 화면을 평균 얼마나 막는지
 (안전 면적 = 1 - 데드존 합집합 넓이, 시간 평균)에 따라 별이 최대 2배가 된다.
 
     별 = (속성 부하 + 노트/100*0.4 + 초당 노트/3*1.2) * (2 - 평균 안전 면적)
 
-안전 면적은 게임과 같은 방법으로 구한다: 데드존 이벤트 시각(이동은 시작·끝)으로 시간을 나누고,
-이동 중인 구간은 100ms 조각마다, 나머지는 구간 가운데 한 번 재서 구간 길이로 평균.
-이동 중 상태도 게임 코드와 똑같이 계산한다 (Tween.interpolate_value 식).
+안전 면적은 게임(0.7.1)과 같은 방법으로 구한다: 데드존 이벤트가 1000개 미만이면 100ms 마다 재서 평균,
+1000개 이상이면 48×48 칸 방식(움직이는 데드존은 250ms 마다 맞춤). 이동 중 상태는 Tween.interpolate_value 식.
 """
 from __future__ import annotations
 
-import bisect
 import math
 from functools import lru_cache
 
@@ -352,7 +350,9 @@ class _Sweep:
 
 
 def average_safezone_area(events: list[dict], duration_sec: float) -> float:
-    """게임 _compute_safezone_area 와 같은 계산 (0..1, 1 = 데드존 없음)."""
+    """게임(0.7.1) _compute_safezone_area 와 같은 계산 (0..1, 1 = 데드존 없음).
+    이벤트 1000개 미만: 100ms 마다 한 번씩 합집합 넓이를 잰다.
+    1000개 이상: 48×48 칸으로 나눠 칸 가운데가 덮였는지 세고, 움직이는 데드존은 250ms 마다 맞춘다."""
     if not events:
         return 1.0
     duration_ms = max(0.0, duration_sec * 1000.0)
@@ -362,43 +362,188 @@ def average_safezone_area(events: list[dict], duration_sec: float) -> float:
         if e["action"] == "trans":
             last_ms = max(last_ms, e["time_ms"] + e["duration_ms"])
     duration_ms = max(duration_ms, last_ms)
-    sw = _Sweep(events)
     if duration_ms <= 0:
-        return min(1.0, max(0.0, 1.0 - union_area(sw.rects(0.0))))
-    marks = [0.0, duration_ms]
-    moves = []
-    for e in events:
-        s = e["time_ms"]
-        marks.append(min(max(s, 0.0), duration_ms))
-        if e["action"] == "trans":
-            f = s + e["duration_ms"]
-            marks.append(min(max(f, 0.0), duration_ms))
-            if f > s:
-                moves.append((s, f))
-    marks.sort()
-    # 구간 (a, b) 에 걸친 이동이 있는지: 시작 < b 이고 끝 > a
-    moves.sort()
-    starts = [m[0] for m in moves]
-    # 시작이 b 보다 작은 이동들 중 끝의 최댓값 (접두 최대)
-    pre_max = []
-    best = -math.inf
-    for _s, f in moves:
-        best = max(best, f)
-        pre_max.append(best)
+        return min(1.0, max(0.0, 1.0 - union_area(_Sweep(events).rects(0.0))))
+    if len(events) >= GRID_EVENT_THRESHOLD:
+        return _grid_safe_area(events, duration_ms)
+    sw = _Sweep(events)
+    count = max(1, math.ceil(duration_ms / SAMPLE_STEP_MS))
+    dt = duration_ms / count
     covered = 0.0
-    for a, b in zip(marks, marks[1:]):
-        if b <= a:
-            continue
-        k = bisect.bisect_left(starts, b)
-        moving = k > 0 and pre_max[k - 1] > a
-        if not moving:
-            covered += min(1.0, max(0.0, 1.0 - union_area(sw.rects(a + (b - a) * 0.5)))) * (b - a)
-            continue
-        pieces = max(1, math.ceil((b - a) / SAMPLE_STEP_MS))
-        dt = (b - a) / pieces
-        for p in range(pieces):
-            covered += min(1.0, max(0.0, 1.0 - union_area(sw.rects(a + dt * (p + 0.5))))) * dt
+    for i in range(count):
+        covered += min(1.0, max(0.0, 1.0 - union_area(sw.rects((i + 0.5) * dt)))) * dt
     return min(1.0, max(0.0, covered / duration_ms))
+
+
+# ------------------------------------------------------------------ 0.7.1 칸 방식 (이벤트 1000개 이상)
+GRID_EVENT_THRESHOLD = 1000
+GRID_STEP_MS = 250.0
+GRID_RES = 48
+_EPS = 1e-6
+
+
+def _f32(v: float) -> float:
+    return float(np.float32(v))
+
+
+def _f32_end(pos: float, size: float) -> float:
+    return float(np.float32(pos) + np.float32(size))
+
+
+def _clamp_rect(r):
+    """게임 _dz_clamp_rect (Rect2 는 32비트 float). 빈 사각형 = None."""
+    if r is None:
+        return None
+    px, py, sx, sy = r
+    x0 = min(1.0, max(0.0, px))
+    y0 = min(1.0, max(0.0, py))
+    x1 = min(1.0, max(0.0, _f32_end(px, sx)))
+    y1 = min(1.0, max(0.0, _f32_end(py, sy)))
+    if x1 <= x0 + _EPS or y1 <= y0 + _EPS:
+        return None
+    return (_f32(x0), _f32(y0), _f32(x1 - x0), _f32(y1 - y0))
+
+
+def _event_rect(e: dict):
+    return _clamp_rect((_f32(e["x"]), _f32(e["y"]), _f32(e["w"]), _f32(e["h"])))
+
+
+def _cell_bounds(r):
+    c = _clamp_rect(r)
+    if c is None or c[2] <= 0 or c[3] <= 0:
+        return None
+    n = GRID_RES
+    x0 = min(n - 1, max(0, math.ceil(c[0] * n - 0.5)))
+    y0 = min(n - 1, max(0, math.ceil(c[1] * n - 0.5)))
+    x1 = min(n - 1, max(x0, math.floor(_f32_end(c[0], c[2]) * n - 0.5)))
+    y1 = min(n - 1, max(y0, math.floor(_f32_end(c[1], c[3]) * n - 0.5)))
+    return x0, y0, x1, y1
+
+
+def _same(a, b) -> bool:
+    a = a or (0.0, 0.0, 0.0, 0.0)
+    b = b or (0.0, 0.0, 0.0, 0.0)
+    return all(abs(p - q) <= _EPS for p, q in zip(a, b))
+
+
+def _interp(info: dict, at: float):
+    s, tg = info["start"], info["target"]
+    a, b = info["start_ms"], info["end_ms"]
+    if at <= a:
+        return s
+    if at >= b or b <= a:
+        return tg
+    k = ease_value(info["trans"], info["ease"], min(1.0, max(0.0, (at - a) / (b - a))))
+    out = []
+    for p, q in zip(s, tg if tg is not None else (0.0, 0.0, 0.0, 0.0)):
+        end = p + (q - p)
+        out.append(_f32(p + (end - p) * k))
+    return tuple(out)
+
+
+class _Grid:
+    def __init__(self):
+        self.cov = np.zeros((GRID_RES, GRID_RES), dtype=np.int32)
+        self.active: dict[str, tuple] = {}
+
+    def covered(self) -> int:
+        return int(np.count_nonzero(self.cov))
+
+    def _paint(self, r, d: int):
+        b = _cell_bounds(r)
+        if b is not None:
+            x0, y0, x1, y1 = b
+            self.cov[y0:y1 + 1, x0:x1 + 1] += d
+
+    def remove(self, i: str):
+        r = self.active.pop(i, None)
+        if r is not None:
+            self._paint(r, -1)
+
+    def add(self, i: str, r):
+        c = _clamp_rect(r)
+        if c is None:
+            return
+        self.active[i] = c
+        self._paint(c, 1)
+
+    def move(self, i: str, old, new):
+        if _cell_bounds(old) is None:
+            self.add(i, new)
+            return
+        if _cell_bounds(new) is None:
+            self.remove(i)
+            return
+        self._paint(old, -1)
+        self.active[i] = new
+        self._paint(new, 1)
+
+    def sync_one(self, i: str, info: dict, at: float):
+        nxt = _interp(info, at)
+        cur = self.active.get(i)
+        if cur is None:
+            self.add(i, nxt)
+        elif not _same(cur, nxt):
+            self.move(i, cur, nxt)
+
+    def sync_all(self, moving: dict, at: float):
+        done = []
+        for i, info in moving.items():
+            self.sync_one(i, info, at)
+            if at >= info["end_ms"] - _EPS:
+                done.append(i)
+        for i in done:
+            del moving[i]
+
+
+def _grid_safe_area(events: list[dict], duration_ms: float) -> float:
+    g = _Grid()
+    moving: dict[str, dict] = {}
+    cells = GRID_RES * GRID_RES
+    safe_sum = 0.0
+    now = 0.0
+    last_sync = 0.0
+    for e in events:
+        t = max(0.0, e["time_ms"])
+        while now < t - _EPS:
+            nxt = t
+            if moving and t - last_sync >= GRID_STEP_MS - _EPS:
+                nxt = min(max(now, last_sync + GRID_STEP_MS), t)
+                g.sync_all(moving, nxt)
+                last_sync = nxt
+            safe_sum += min(1.0, max(0.0, 1.0 - g.covered() / cells)) * (nxt - now)
+            now = nxt
+        i, act = e["id"], e["action"]
+        if i in moving:
+            g.sync_one(i, moving[i], t)
+        prev = g.active.get(i)
+        moving.pop(i, None)
+        if act == "del":
+            g.remove(i)
+            continue
+        target = _event_rect(e)
+        if act == "trans":
+            dur = max(0, int(e["duration_ms"]))
+            if dur <= 0 or _same(prev, target):
+                if prev is None or not _same(prev, target):
+                    g.remove(i)
+                    g.add(i, target)
+            elif prev is None:
+                g.add(i, target)
+            else:
+                moving[i] = {"start": prev, "target": target, "start_ms": t, "end_ms": t + float(dur),
+                             "trans": e["trans"], "ease": e["ease"]}
+        elif prev is None or not _same(prev, target):
+            g.remove(i)
+            g.add(i, target)
+    while now < duration_ms - _EPS:
+        nxt = duration_ms
+        if moving:
+            nxt = min(now + GRID_STEP_MS, duration_ms)
+            g.sync_all(moving, nxt)
+        safe_sum += min(1.0, max(0.0, 1.0 - g.covered() / cells)) * (nxt - now)
+        now = nxt
+    return min(1.0, max(0.0, safe_sum / duration_ms))
 
 
 @lru_cache(maxsize=64)
@@ -413,7 +558,7 @@ def safe_area(tail: str, duration_sec: float) -> float:
 
 
 def overall_difficulty(chart) -> float:
-    """ENSO 0.7.0 DifficultyData.overall_difficulty."""
+    """ENSO 0.7.1 DifficultyData.overall_difficulty."""
     from .chart import DEFAULT_DIFF_VALUE, DIFF_KEYS
     vals = [chart.get_float(k, DEFAULT_DIFF_VALUE) for k in DIFF_KEYS]
     property_load = sum(vals) * 0.025
