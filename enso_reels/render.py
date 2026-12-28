@@ -16,13 +16,13 @@ from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
-from . import audio, panel
+from . import audio, backdrop, panel
+from .backdrop import Backdrop
 from .layout import BASIC, H, W, Layout
 from .paths import win_safe
-from .play import Edit, Play, stat_changes, total
+from .play import FPS, Edit, Play, frame_counts, stat_changes, total
 from .recorder import write_wav
 
-FPS = 60
 MAX_BYTES = 300 * 1000 * 1000       # 릴스 업로드 한도 300MB
 MAX_SECONDS = 15 * 60
 VIDEO_NAME, COVER_NAME, INTRO_NAME = "릴스.mp4", "커버.jpg", "소개글.txt"
@@ -40,6 +40,7 @@ class Made:
     cover: str
     intro: str
     seconds: float
+    note: str = ""          # 만들긴 했지만 빠진 것 (기록에 남긴다)
 
 
 # ------------------------------------------------------------ 압축 방법
@@ -130,52 +131,73 @@ def _write_images(tmp: str, play: Play, layout: Layout, segs, edit: Edit) -> _Im
     return out
 
 
+class _Graph:
+    """ffmpeg 에 줄 입력과 필터를 차례로 모은다."""
+
+    def __init__(self):
+        self.args: list[str] = []
+        self.filters: list[str] = []
+        self.count = 0
+
+    def input(self, *args: str) -> int:
+        """입력 하나 (마지막 값이 파일). 번호를 돌려준다."""
+        self.args += [*args[:-1], "-i", args[-1]]
+        self.count += 1
+        return self.count - 1
+
+    def add(self, line: str) -> None:
+        self.filters.append(line)
+
+
 def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Images, wav: str, out: str,
-             enc: list[str]) -> list[str]:
+             enc: list[str], back: Backdrop | None = None) -> list[str]:
     length = total(segs) + edit.hold
-    args = [media._bin("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-            "-progress", "pipe:1", "-nostats"]
-    for a, b in segs:
-        args += ["-ss", f"{a:.6f}", "-t", f"{b - a + 0.2:.6f}", "-i", play.video_path]
-    n = k = len(segs)
-    f = []
-    for i, (a, b) in enumerate(segs):
-        f.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},trim=duration={b - a:.6f},setpts=PTS-STARTPTS[s{i}]")
-    joined = "[s0]" if n == 1 else "".join(f"[s{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,"
+    counts = frame_counts(segs)
+    g = _Graph()
+    for (a, b), n in zip(segs, counts):
+        k = g.input("-ss", f"{a:.6f}", "-t", f"{b - a + 0.2:.6f}", play.video_path)
+        g.add(f"[{k}:v]setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={n},setpts=PTS-STARTPTS[s{k}]")
+    joined = "[s0]" if len(segs) == 1 else "".join(f"[s{i}]" for i in range(len(segs))) + f"concat=n={len(segs)}:v=1:a=0,"
+    yuv = "out_color_matrix=bt709:out_range=tv,format="
     if layout.kind == BASIC:
         x, y, w, h = layout.video_rect(play.aspect)
-        size = f"scale={w}:{h}:flags=bicubic"
-    else:
+        region, big = backdrop.WHOLE, ""
+        g.add(f"{joined}scale={w}:{h}:flags=bicubic:{yuv}yuv420p,setsar=1[rec]")
+    else:                           # 배경은 키우기 전에 깔아야 빠르다
         x, y, w, h = layout.fill_crop(play.width, play.height)
-        size = f"crop={w}:{h}:{x}:{y},scale={W}:{H}:flags=bicubic"
-    yuv = "scale=out_color_matrix=bt709:out_range=tv,format="
-    f.append(f"{joined}{size}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,"
-             f"tpad=stop_mode=clone:stop_duration={edit.hold + 0.5:.3f}[play]")
+        region, big = (x / play.width, y / play.height, w / play.width, h / play.height), f"scale={W}:{H}:flags=bicubic,"
+        g.add(f"{joined}crop={w}:{h}:{x}:{y},scale={yuv}yuv420p,setsar=1[rec]")
+    last = "rec"
+    if back is not None:
+        last = backdrop.lay(g, back, play, layout.dim, segs, counts, last, (w, h), region, tmp)
+    g.add(f"[{last}]{big}setsar=1,tpad=stop_mode=clone:stop_duration={edit.hold + 0.5:.3f}[play]")
     last = "play"
+
+    def over(k: int, spot, more: str = "") -> None:
+        nonlocal last
+        g.add(f"[{k}:v]scale={yuv}yuva420p[p{k}]")
+        g.add(f"[{last}][p{k}]overlay={spot[0]}:{spot[1]}{more}[v{k}]")
+        last = f"v{k}"
     if images.bg:
-        args += ["-i", os.path.join(tmp, "bg.png")]
-        f.append(f"[{k}:v]{yuv}yuv420p,setsar=1,loop=-1:1:0,fps={FPS}[bg]")
-        f.append(f"[bg][{last}]overlay={x}:{y}:eof_action=repeat[v{k}]")
-        last, k = f"v{k}", k + 1
+        k = g.input(os.path.join(tmp, "bg.png"))
+        g.add(f"[{k}:v]scale={yuv}yuv420p,setsar=1,loop=-1:1:0,fps={FPS}[bg]")
+        g.add(f"[bg][{last}]overlay={x}:{y}:eof_action=repeat[v{k}]")
+        last = f"v{k}"
     if images.panel:
-        args += ["-i", os.path.join(tmp, "panel.png")]
-        f.append(f"[{k}:v]{yuv}yuva420p[p{k}]")
-        f.append(f"[{last}][p{k}]overlay={images.panel[0]}:{images.panel[1]}[v{k}]")
-        last, k = f"v{k}", k + 1
+        over(g.input(os.path.join(tmp, "panel.png")), images.panel)
     if images.numbers:
-        args += ["-f", "concat", "-safe", "0", "-i", os.path.join(tmp, "numbers.ffconcat")]
-        f.append(f"[{k}:v]{yuv}yuva420p[p{k}]")
-        f.append(f"[{last}][p{k}]overlay={images.numbers[0]}:{images.numbers[1]}:eof_action=repeat[v{k}]")
-        last, k = f"v{k}", k + 1
-    args += ["-i", wav]
+        over(g.input("-f", "concat", "-safe", "0", os.path.join(tmp, "numbers.ffconcat")), images.numbers,
+             ":eof_action=repeat")
+    sound = g.input(wav)
     fades = ""
     if edit.fade_in > 0:
         fades += f",fade=t=in:st=0:d={edit.fade_in:.3f}"
     if edit.fade_out > 0:
         d = min(edit.fade_out, length)
         fades += f",fade=t=out:st={length - d:.3f}:d={d:.3f}"
-    f.append(f"[{last}]trim=duration={length:.6f}{fades},format=yuv420p[v]")
-    return [*args, "-filter_complex", ";".join(f), "-map", "[v]", "-map", f"{k}:a",
+    g.add(f"[{last}]trim=duration={length:.6f}{fades},format=yuv420p[v]")
+    return [media._bin("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats",
+            *g.args, "-filter_complex", ";".join(g.filters), "-map", "[v]", "-map", f"{sound}:a",
             *enc, "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{length:.6f}",
@@ -219,16 +241,20 @@ class Job:
             write_wav(wav, audio.build(play, edit, segs, level=self.level))
             self._step(0.04)
             images = _write_images(tmp, play, self.layout, segs, edit)
+            back, note = self._backdrop()
             self._step(0.08)
             done = os.path.join(tmp, "out.mp4")
+            tries = [(b, *e) for b in ([back, None] if back else [None]) for e in encoders(length, self.prefer)]
             errs = []
-            for name, enc in encoders(length, self.prefer):
-                code, err = self._encode(_command(play, self.layout, edit, segs, tmp, images, wav, done, enc), length)
+            for b, name, enc in tries:      # 배경 때문에 안 되면 배경 없이라도 만든다
+                code, err = self._encode(_command(play, self.layout, edit, segs, tmp, images, wav, done, enc, b), length)
                 if code == 0 and os.path.isfile(done) and os.path.getsize(done) <= MAX_BYTES:
                     break
                 errs.append(f"{name}: {err[-300:] or '용량 초과'}")
             else:
                 raise RuntimeError("영상을 만들지 못했어요. " + " / ".join(errs))
+            if back and b is None:
+                note = "배경을 깔지 못함: " + " / ".join(errs)
             info = panel.Info.of(play, self.layout)
             cover = panel.cover_image(info, play)
             folder = self._folder()
@@ -240,9 +266,17 @@ class Job:
             with open(intro, "w", encoding="utf-8") as f:
                 f.write(play.intro + "\n")
             self._step(1.0)
-            return Made(folder, video, cover_path, intro, length)
+            return Made(folder, video, cover_path, intro, length, note)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def _backdrop(self) -> tuple[Backdrop | None, str]:
+        if not self.layout.backdrop:
+            return None, ""
+        try:
+            return backdrop.look(self.play), ""
+        except Exception as e:  # noqa: BLE001  (배경 때문에 릴스까지 못 만들면 안 됨)
+            return None, f"배경을 못 읽음: {e}"
 
     def _encode(self, args: list[str], length: float) -> tuple[int, str]:
         self._p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

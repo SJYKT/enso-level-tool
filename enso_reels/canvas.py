@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import panel
+from . import backdrop, panel
 from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, W, Layout
 from .play import Play
 
@@ -23,12 +23,15 @@ class Canvas(QWidget):
         self.play, self.lay = play, lay
         self.info = panel.Info.of(play, lay)
         self.image = QImage()               # 지금 장면
+        self.back: backdrop.Backdrop | None = None      # 뒤에 깔 배경
+        self.under: dict[str, QImage] = {}              # 배경 그림: 사진, 영상의 지금 장면
         self.t = 0.0
         self.dark = 0.0
         self.guides = True
         self.cover = False
-        self._frame = None
+        self._frame = self._movie = None
         self._pics: dict[str, tuple] = {}   # 이름 → (열쇠, 그림)
+        self._parts: dict[str, tuple] = {}  # 배경 그림에서 보이는 곳만 화면 크기로: 종류 → (열쇠, 그림)
         self._grab = None                   # 끄는 중: (무엇, 모서리, 시작점, 처음 값)
         self._moved = False
         self._over = None
@@ -43,6 +46,15 @@ class Canvas(QWidget):
     # ------------------------------------------------------------ 바뀐 것 받기
     def set_frame(self, frame, t: float) -> None:
         self._frame, self.t = frame, t
+        self.update()
+
+    def set_movie(self, frame, _t: float) -> None:
+        self._movie = frame
+        self.update()
+
+    def set_back(self, back: backdrop.Backdrop | None) -> None:
+        self.back = back
+        self.under = {backdrop.PHOTO: QImage(back.photo)} if back and back.photo else {}
         self.update()
 
     def refresh(self) -> None:
@@ -101,6 +113,29 @@ class Canvas(QWidget):
         self._pics[name] = (key, pm)
         return pm
 
+    def _scene(self, w: float, h: float, src: QRectF) -> tuple[QImage, QRectF]:
+        """지금 장면(src 부분)을 화면에 w x h 로 그릴 그림. 배경을 깔 때는 그 크기로 미리 섞는다."""
+        img, lay, back = self.image, self.lay, self.back
+        if self._movie is not None:
+            self.under[backdrop.MOVIE], self._movie = self._movie.toImage(), None
+        if back is None or not lay.backdrop or self.t >= back.until or min(w, h) < 2:
+            return img, src
+        w, h = round(w), round(h)
+        region = (src.x() / img.width(), src.y() / img.height(), src.width() / img.width(), src.height() / img.height())
+        add = 0
+        for kind, gain in back.gains(lay.dim).items():
+            pic = self.under.get(kind)
+            if pic is None or pic.isNull():
+                return img, src
+            key = (pic.cacheKey(), w, h, region)
+            if self._parts.get(kind, (None,))[0] != key:
+                self._parts[kind] = (key, backdrop.cut(pic, back.part(kind, pic.width(), pic.height(), self.aspect, region),
+                                                       w, h))
+            add = add + backdrop.light(self._parts[kind][1], gain)
+        out = backdrop.cut(img, src, w, h)
+        backdrop.mix(out, add, back.shown)
+        return out, QRectF(0, 0, w, h)
+
     def paintEvent(self, _e) -> None:
         k, ox, oy = self._fit()
         s = k * self.devicePixelRatioF()
@@ -129,11 +164,11 @@ class Canvas(QWidget):
             r = QRectF(*lay.video_rect(self.aspect))
             p.fillRect(r, QColor("black"))
             if not img.isNull():
-                p.drawImage(r, img)
+                p.drawImage(r, *self._scene(r.width() * s, r.height() * s, QRectF(img.rect())))
         else:
             p.fillRect(full, QColor("black"))
             if not img.isNull():
-                p.drawImage(full, img, QRectF(*lay.fill_crop(img.width(), img.height())))
+                p.drawImage(full, *self._scene(W * s, H * s, QRectF(*lay.fill_crop(img.width(), img.height()))))
         r = panel.panel_rect(self.info, lay)
         kind = lay.kind
         key = (s, lay.panel[kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(), kind)

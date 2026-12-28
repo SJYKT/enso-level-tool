@@ -30,6 +30,8 @@ def play_from_video(video: str, level, diff: str, folder: str, handle: str) -> P
              has_audio=pr.has_audio, dir=folder)
     if chart.get("bg"):
         p.cover = os.path.basename(chart["bg"])
+    if chart.get("video"):
+        p.movie = os.path.basename(chart["video"])
     if pr.has_audio and chart.get("song"):
         found = find_song(video, chart["song"])
         if found:

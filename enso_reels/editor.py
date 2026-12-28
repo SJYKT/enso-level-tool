@@ -6,17 +6,17 @@ import copy
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout,
-                               QProgressBar, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
+                               QProgressBar, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import APP_TITLE
+from . import APP_TITLE, backdrop
 from .canvas import Canvas
 from .controller import Controller, open_path
 from .layout import ITEMS, KINDS, Layout
-from .play import Edit, Play, out_to_rec, rec_to_out, total
+from .play import LATENCY, Edit, Play, out_to_rec, rec_to_out, total
 from .player import Player
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
-from .ui import app_icon, button, card, clock_text, label
+from .ui import BackdropBox, app_icon, button, card, clock_text, label, slider
 
 STATS = ("dp", "acc", "combo")
 
@@ -29,7 +29,7 @@ class Editor(QWidget):
         self.ctl, self.play = ctl, play
         self.lay = Layout.from_dict(copy.deepcopy(ctl.settings.layout))
         self.edit = Edit.of(play)
-        self._loading = False
+        self._loading = self._closed = False
         ctl.busy.add(play.dir)
         self.setObjectName("root")
         self.setWindowTitle(f"{play.title} - {APP_TITLE}")
@@ -37,6 +37,7 @@ class Editor(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         self.player = Player(play.video_path, self)
+        self.movie: Player | None = None            # 뒤에 깔 맵 영상
         self.canvas = Canvas(play, self.lay)
         self.line = Timeline(play, self.edit)
         v = QVBoxLayout(self)
@@ -64,6 +65,7 @@ class Editor(QWidget):
         ctl.make_changed.connect(self._make_state)
         ctl._thread(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
                     self._got_wave)
+        ctl._thread(lambda: backdrop.look(play), self._got_back)
         self._cut_changed()
         self._selection()
         self._look_changed()
@@ -104,6 +106,11 @@ class Editor(QWidget):
             grid.addWidget(c, i // 2, i % 2)
         v.addLayout(grid)
 
+        v.addWidget(label("플레이 배경", "h2"))
+        self.back = BackdropBox(self.lay.backdrop, self.lay.dim)
+        self.back.changed.connect(self._look_changed)
+        v.addWidget(self.back)
+
         v.addWidget(label("색", "h2"))
         row = QHBoxLayout()
         self.accent_btn = button(" 강조색", self._pick_accent)
@@ -112,7 +119,7 @@ class Editor(QWidget):
         row.addWidget(self.panel_btn, 1)
         v.addLayout(row)
         self.level_color = button("레벨 색으로", self._use_level_color, "flat")
-        self.alpha = self._slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
+        self.alpha = slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
         row = QHBoxLayout()
         row.addWidget(label("진하기", "muted"))
         row.addWidget(self.alpha, 1)
@@ -122,7 +129,7 @@ class Editor(QWidget):
         v.addWidget(label("소리와 페이드", "h2"))
         row = QHBoxLayout()
         row.addWidget(label("크기", "muted"))
-        self.volume = self._slider(0, 150, int(self.lay.volume * 100), self._look_changed)
+        self.volume = slider(0, 150, int(self.lay.volume * 100), self._look_changed)
         row.addWidget(self.volume, 1)
         self.volume_text = label("", "muted")
         self.volume_text.setFixedWidth(42)
@@ -205,14 +212,6 @@ class Editor(QWidget):
         row.addWidget(button("곡 전체로", self._whole))
         return row
 
-    @staticmethod
-    def _slider(lo: int, hi: int, value: int, on) -> QSlider:
-        s = QSlider(Qt.Orientation.Horizontal)
-        s.setRange(lo, hi)
-        s.setValue(value)
-        s.valueChanged.connect(lambda _v: on())
-        return s
-
     def _seconds(self, value: float) -> QDoubleSpinBox:
         w = QDoubleSpinBox()
         w.setRange(0, 5)
@@ -255,10 +254,37 @@ class Editor(QWidget):
         self.line.set_time(t, follow=self.player.playing)
         segs = self.player.segments
         self.clock.setText(f"{clock_text(rec_to_out(segs, t))} / {clock_text(total(segs) + self.edit.hold)}")
+        self._follow(t)
         dark = self.player.fade_at(t) if self.player.playing else 0.0
         if dark != self.canvas.dark:
             self.canvas.dark = dark
             self.canvas.update()
+
+    def _got_back(self, back, err) -> None:
+        if back is None or self._closed:
+            return
+        self.canvas.set_back(back)
+        if back.movie:
+            self.movie = Player(back.movie, self, sound=False, rate=self.play.rate)
+            self.movie.set_segments([(0.0, back.length)])
+            self.movie.frame.connect(self.canvas.set_movie)
+            self.movie.failed.connect(lambda m: self.ctl.log(f"미리보기 배경: {m}"))
+            self._follow(self.player.t)
+
+    def _follow(self, t: float) -> None:
+        """맵 영상을 녹화의 t 초에 나오던 곳에 맞춘다."""
+        if self.movie is None:
+            return
+        m = self.movie
+        pos, end = self.play.t_to_song(t - LATENCY), max(0.0, self.canvas.back.length - 0.1)
+        want, run = min(max(0.0, pos), end), self.player.playing and 0 <= pos < end
+        if run and m.playing:
+            if abs(m.t - want) > 0.15 and not m.seeking:
+                m.seek(min(end, want + m.lag))          # 옮기는 동안 플레이가 앞서 가는 만큼 더
+        elif abs(m.t - want) > 0.001:
+            m.seek(want)
+        if run != m.playing:
+            m.toggle()
 
     # ------------------------------------------------------------ 길이
     def _cut_changed(self) -> None:
@@ -339,6 +365,7 @@ class Editor(QWidget):
         if self._loading:
             return
         lay = self.lay
+        lay.backdrop, lay.dim = self.back.on.isChecked(), self.back.dim.value()
         lay.panel_alpha = self.alpha.value() / 100
         lay.volume = self.edit.volume = self.player.volume = self.volume.value() / 100
         lay.fade_in = self.edit.fade_in = self.player.fade_in = round(self.fade_in.value(), 2)
@@ -357,6 +384,7 @@ class Editor(QWidget):
         self._loading = True
         for k, c in self.items.items():
             c.setChecked(True)
+        self.back.set(new.backdrop, new.dim)
         self.alpha.setValue(int(new.panel_alpha * 100))
         self.volume.setValue(int(new.volume * 100))
         self.fade_in.setValue(new.fade_in)
@@ -404,7 +432,10 @@ class Editor(QWidget):
         self.make_btn.setToolTip(st["error"] if state == "fail" else "")
 
     def closeEvent(self, e) -> None:
+        self._closed = True
         self.player.close()
+        if self.movie is not None:
+            self.movie.close()
         self._remember()
         self.ctl.busy.discard(self.play.dir)
         self.ctl.make_changed.disconnect(self._make_state)

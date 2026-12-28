@@ -1,4 +1,4 @@
-"""편집 창의 재생: 녹화에서 남길 구간만 이어서 소리와 함께 보여 준다."""
+"""편집 창의 재생: 녹화에서 남길 구간만 이어서 소리와 함께 보여 준다. 뒤에 깔 맵 영상도 이걸로 (소리 없이) 튼다."""
 from __future__ import annotations
 
 import bisect
@@ -18,7 +18,7 @@ class Player(QObject):
     playing_changed = Signal(bool)
     failed = Signal(str)
 
-    def __init__(self, path: str, parent=None):
+    def __init__(self, path: str, parent=None, sound: bool = True, rate: float = 1.0):
         super().__init__(parent)
         self.segments: list[tuple[float, float]] = []
         self.volume, self.fade_in, self.fade_out = 1.0, 0.0, 0.0
@@ -26,12 +26,14 @@ class Player(QObject):
         self.playing = False
         self._want: float | None = None         # 옮겨 달라고 한 곳 (아직 안 보냄)
         self._sent = 0.0
+        self.lag = 0.0                          # 옮기는 데 걸린 시간
         self._jump: float | None = None         # 이 위치로 옮기는 중 (그 전 장면은 버린다)
         self._ready = False
-        self._out = QAudioOutput(self)
+        self._out = QAudioOutput(self) if sound else None
         self._sink = QVideoSink(self)
         self._p = QMediaPlayer(self)
         self._p.setAudioOutput(self._out)
+        self._p.setPlaybackRate(rate)
         self._p.setVideoSink(self._sink)
         self._sink.videoFrameChanged.connect(self._on_frame)
         self._p.errorOccurred.connect(lambda _e, text: self.failed.emit(text))
@@ -57,6 +59,10 @@ class Player(QObject):
         self._send()
         if self._want is not None and not self._timer.isActive():
             self._timer.start()
+
+    @property
+    def seeking(self) -> bool:
+        return self._want is not None or self._jump is not None
 
     def _on_status(self, st) -> None:
         if st == QMediaPlayer.MediaStatus.LoadedMedia and not self._ready:
@@ -112,6 +118,7 @@ class Player(QObject):
             if abs(t - self._jump) > 0.5 and time.perf_counter() - self._sent < 1.0:
                 return
             self._jump = None
+            self.lag = time.perf_counter() - self._sent
         self.frame.emit(f, t)
 
     def _tick(self) -> None:
@@ -134,7 +141,8 @@ class Player(QObject):
             self._p.pause()
             self.playing_changed.emit(False)
             return
-        self._out.setVolume(max(0.0, min(1.0, self.volume * (1 - self.fade_at(self.t)))))
+        if self._out is not None:
+            self._out.setVolume(max(0.0, min(1.0, self.volume * (1 - self.fade_at(self.t)))))
         self.moved.emit(self.t)
 
     def fade_at(self, t: float) -> float:

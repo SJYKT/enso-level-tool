@@ -1,0 +1,234 @@
+"""플레이 뒤의 배경: 게임에서 까맣게 가리고 쳐도 릴스에는 맵 영상이나 사진을 정한 어둡기로 깐다.
+
+    릴스 = 녹화 + (1 - a) × (새 배경 × 밝기 - 녹화에 보이던 배경 × 그 밝기)
+    a = 배경 위에 그려진 것(노트, 글자)의 진하기 = (max(r, g, b) - 보이던 밝기) / (1 - 보이던 밝기)
+
+진짜 게임이 배경을 켜고 그린 같은 장면과 비교해서 고른 식이다. 릴스(ffmpeg)는 lay(), 편집 창 미리보기는 mix() 가 만든다."""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import numpy as np
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QImage, QPainter
+
+from enso_tool import media
+
+from .leveldata import level_video
+from .play import FPS, LATENCY, Play
+
+MOVIE, PHOTO = "movie", "photo"
+ZOOM = 1.1                      # 게임은 사진을 화면에 꽉 채운 다음 이만큼 더 키운다
+WHOLE = (0.0, 0.0, 1.0, 1.0)
+
+
+@dataclass
+class Backdrop:
+    """한 판에 깔 수 있는 배경."""
+    movie: str = ""
+    photo: str = ""
+    size: tuple[int, int] = (0, 0)      # 영상 크기
+    length: float = 0.0                 # 영상 길이 (초)
+    shown: float = 0.0                  # 녹화에 이미 보이는 밝기 (까맣게 가리고 쳤으면 0)
+    shown_kind: str = ""
+    until: float = math.inf             # 녹화 시간으로 이때부터는 클리어 화면이라 그대로 둔다
+
+    def gains(self, dim: int) -> dict[str, float]:
+        """무엇을 얼마나 더할지 (음수면 뺀다). 뺄 것이 먼저."""
+        out = {MOVIE if self.movie else PHOTO: 1 - dim / 100}
+        if self.shown:
+            out[self.shown_kind] = out.get(self.shown_kind, 0.0) - self.shown
+        return {k: v for k, v in sorted(out.items(), key=lambda x: x[1]) if abs(v) > 0.002}
+
+    def part(self, kind: str, width: float, height: float, aspect: float, region=WHOLE) -> QRectF:
+        """배경 그림(width x height)에서 게임 화면의 region(0~1)에 보이는 곳."""
+        w, h = width, height
+        if not (kind == MOVIE and self.shown_kind == MOVIE):    # 게임은 영상을 화면에 맞춰 늘인다. 이미 보이면 그대로 맞춘다
+            w, h = min(w, h * aspect), min(h, w / aspect)
+        if kind == PHOTO:
+            w, h = w / ZOOM, h / ZOOM
+        x, y, rw, rh = region
+        return QRectF((width - w) / 2 + x * w, (height - h) / 2 + y * h, rw * w, rh * h)
+
+
+# ------------------------------------------------------------ 살펴보기
+def look(play: Play) -> Backdrop | None:
+    """녹화 하나에 깔 배경을 찾는다. 깔 것이 없거나 녹화한 그대로 두는 게 나으면 None. (ffmpeg 를 몇 번 불러서 느리다)"""
+    out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "")
+    for path in (play.path(play.movie), level_video(play.chart)):
+        if path and os.path.isfile(path) and play.song and not out.movie:
+            p = media.probe(path)
+            if p.has_video and p.width and p.height:
+                out.movie, out.size, out.length = path, (p.width, p.height), p.duration_ms / 1000
+    if not out.movie and not out.photo:
+        return None
+    out.until = _result_screen(play)
+    if not play.back:                               # 게임이 알려 주지 않은 녹화 (따로 녹화한 영상 등)
+        return out if _is_dark(play, out.until) else None
+    out.shown = float(play.back.get("amount") or 0)
+    if out.shown < 0.004:
+        out.shown = 0.0
+        return out
+    out.shown_kind = play.back.get("kind") or ""
+    known = {MOVIE: out.movie, PHOTO: out.photo and not play.back.get("sway")}.get(out.shown_kind)
+    return out if known and out.shown < 0.9 and abs(play.aspect - 16 / 9) < 0.01 else None
+
+
+def _gray(path: str, t: float, seconds: float, more: str = "") -> np.ndarray:
+    """녹화의 작은 흑백 장면들."""
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-ss", f"{max(0.0, t):.4f}", "-t", f"{seconds:.4f}", "-i", path,
+                    "-an", "-vf", f"scale=64:36:flags=area:out_range=pc,format=gray{more}", "-f", "rawvideo", "-"])
+    n = len(r.stdout) // (64 * 36)
+    return np.frombuffer(r.stdout, np.uint8, n * 64 * 36).reshape(n, -1).astype(np.int16)
+
+
+def _result_screen(play: Play) -> float:
+    """클리어 화면으로 바뀌는 순간 (녹화 시간): 그 무렵에 화면이 가장 크게 바뀌는 곳."""
+    if play.clear is not None:
+        a, seconds, usual = play.clear - 0.1, 0.6, play.clear + LATENCY
+    else:
+        length = float(play.chart.get("end") or 0) or float(play.chart.get("length") or 0)
+        end = play.song_to_t(length)
+        if end is None or not length:
+            return math.inf
+        a, seconds, usual = end, 2.5, end + 0.95
+    a = max(0.0, math.floor(a * FPS) / FPS)
+    f = _gray(play.video_path, a - 0.004, seconds, f",fps={FPS}")
+    if len(f) < 2:
+        return usual
+    d = np.abs(np.diff(f, axis=0)).mean(axis=1)
+    i = int(d.argmax())
+    return a + (i + 1) / FPS if d[i] > 3 else usual
+
+
+def _is_dark(play: Play, end: float) -> bool:
+    """노트 말고는 까만 녹화인지: 띄엄띄엄 본 장면에서 내내 그대로인 밝기로 정한다."""
+    a, b = play.auto_range()
+    b = min(b, end)
+    shots = [f[0] for f in (_gray(play.video_path, a + (b - a) * x, 0.1) for x in (0.1, 0.3, 0.5, 0.7, 0.9)) if len(f)]
+    return bool(shots) and float(np.percentile(np.median(shots, axis=0), 75)) < 10
+
+
+# ------------------------------------------------------------ 릴스 (ffmpeg)
+def lay(g, back: Backdrop, play: Play, dim: int, segs, counts, rec: str, size, region, tmp: str) -> str:
+    """[rec] 뒤에 배경을 까는 필터를 g 에 더하고 결과 이름을 돌려준다.
+    size = rec 의 크기, region = 게임 화면에서 rec 에 보이는 곳 (0~1)."""
+    gains = back.gains(dim)
+    last = _frames_until(segs, counts, back.until)
+    if not gains or not last:
+        return rec
+    w, h = size
+    n = len(gains)
+    g.add(f"[{rec}]split[bd0][bd]")
+    g.add(f"[bd]{_mask(back.shown)},split[bl][bc];[bc]field=top,scale={w // 2}:{h // 2}:flags=neighbor,setsar=1,split[bu][bv];"
+          f"[bl][bu][bv]mergeplanes=map0s=0:map1s=1:map2s=2:format=yuv420p,split={n}" + "".join(f"[ba{i}]" for i in range(n)))
+    g.add(f"color=c=black:s={w}x{h}:r={FPS},trim=end_frame=1,format=yuv420p,lutyuv=y=0,loop=-1:1:0,split={n}"
+          + "".join(f"[bz{i}]" for i in range(n)))
+    for i, (kind, gain) in enumerate(gains.items()):
+        if kind == MOVIE:
+            _movie(g, back, play, abs(gain), segs, counts, size, region, f"bg{i}")
+        else:
+            _photo(g, back, play, abs(gain), size, region, tmp, f"bg{i}")
+        off = f",lutyuv=y=0:u=128:v=128:enable='gte(n,{last})'" if last < sum(counts) else ""
+        luma, chroma = ("addition", "grainmerge") if gain > 0 else ("subtract", "grainextract")
+        g.add(f"[bg{i}]setsar=1{off}[bh{i}]")
+        g.add(f"[bh{i}][bz{i}][ba{i}]maskedmerge[bw{i}]")
+        g.add(f"[bd{i}][bw{i}]blend=shortest=1:c0_mode={luma}:c1_mode={chroma}:c2_mode={chroma}[bd{i + 1}]")
+    return f"bd{n}"
+
+
+def _mask(shown: float) -> str:
+    """yuv 장면 → a (흑백). max(r, g, b) = 밝기 y + 색 u, v 가 보태는 몫."""
+    more = "max(max(1.5748*(y-128),1.8556*(x-128)),-0.1873*(x-128)-0.4681*(y-128))*255/224+0.5"
+    f = (f"extractplanes=y+u+v[by][bx0][bx1];[bx0][bx1]lut2=c0='{more}',scale=iw*2:ih*2:flags=neighbor[bq];"
+         "[by]lut=y='max(0,(val-16)*255/219+0.5)'[bp];[bp][bq]blend=all_mode=addition")
+    return f + (f",lut=y='clip((val-{255 * shown:.3f})/{1 - shown:.5f}+0.5,0,255)'" if shown else "")
+
+
+def _light(gain: float) -> str:
+    """그림을 gain 만큼 어둡게. 밝기는 16 이 아니라 0 부터라서 그대로 더할 수 있다."""
+    return (f"format=yuv420p,lutyuv=y='max(0,(val-16)*{gain:.4f}+0.5)':u='128+(val-128)*{gain:.4f}+0.5'"
+            f":v='128+(val-128)*{gain:.4f}+0.5'")
+
+
+def _photo(g, back: Backdrop, play: Play, gain: float, size, region, tmp: str, out: str) -> None:
+    img = QImage(back.photo)
+    path = os.path.join(tmp, "photo.png")
+    cut(img, back.part(PHOTO, img.width(), img.height(), play.aspect, region), *size).save(path)
+    k = g.input(path)
+    g.add(f"[{k}:v]scale=out_color_matrix=bt709:out_range=tv,{_light(gain)},loop=-1:1:0,fps={FPS}[{out}]")
+
+
+def _movie(g, back: Backdrop, play: Play, gain: float, segs, counts, size, region, out: str) -> None:
+    r = back.part(MOVIE, *back.size, play.aspect, region)
+    old = os.path.splitext(back.movie)[1].lower() in (".ogv", ".ogg") or back.size[1] < 720
+    names = []
+    for i, (pos, frames) in enumerate(pieces(play, segs, counts)):
+        wait = min(frames, round(max(0.0, -pos) / play.rate * FPS))         # 곡이 시작하기 전에는 첫 장면
+        at = min(max(0.0, pos), max(0.0, back.length - 0.2))                # 영상이 먼저 끝나면 마지막 장면
+        k = g.input("-noautorotate", "-ss", f"{at:.6f}", "-t", f"{(frames - wait) / FPS * play.rate + 1:.6f}", back.movie)
+        g.add(f"[{k}:v]settb=AVTB,setpts=PTS/{play.rate:.6f},crop={r.width():.0f}:{r.height():.0f}:{r.x():.0f}:{r.y():.0f},"
+              f"scale={size[0]}:{size[1]}:flags=bilinear:in_color_matrix={'bt601' if old else 'bt709'}"
+              f":out_color_matrix=bt709:out_range=tv,{_light(gain)},setsar=1,fps={FPS}:start_time=0,"
+              f"tpad=start={wait}:start_mode=clone:stop=-1:stop_mode=clone,trim=end_frame={frames},"
+              f"setpts=PTS-STARTPTS[{out}p{i}]")
+        names.append(f"[{out}p{i}]")
+    g.add("".join(names) + (f"concat=n={len(names)}:v=1:a=0" if len(names) > 1 else "null") + f"[{out}]")
+
+
+def pieces(play: Play, segs, counts) -> list[tuple[float, int]]:
+    """릴스 순서대로 (영상 위치, 장수). 일시정지처럼 영상이 이어지는 곳은 하나로 합친다."""
+    out: list[tuple[float, int]] = []
+    for (a, _b), n in zip(segs, counts):
+        pos = play.t_to_song(a - LATENCY)
+        if out and abs(out[-1][0] + out[-1][1] / FPS * play.rate - pos) < 0.06:
+            out[-1] = (out[-1][0], out[-1][1] + n)
+        else:
+            out.append((pos, n))
+    return out
+
+
+def _frames_until(segs, counts, t: float) -> int:
+    """릴스에서 녹화 시간 t 보다 앞에 있는 장수."""
+    n = 0
+    for (a, b), c in zip(segs, counts):
+        if t < b:
+            return n + min(c, max(0, math.floor((t - a) * FPS + 0.1)))
+        n += c
+    return n
+
+
+# ------------------------------------------------------------ 미리보기 (numpy)
+def cut(img: QImage, part: QRectF, w: int, h: int) -> QImage:
+    """그림의 한 부분을 w x h 로."""
+    k = max(1.0, min(part.width() / w, part.height() / h) / 2)      # 많이 줄일 때는 먼저 부드럽게 줄여야 안 깨진다
+    if k > 1:
+        img = img.scaled(round(img.width() / k), round(img.height() / k), Qt.AspectRatioMode.IgnoreAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+        part = QRectF(part.x() / k, part.y() / k, part.width() / k, part.height() / k)
+    out = QImage(w, h, QImage.Format.Format_RGB32)
+    out.fill(0)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    p.drawImage(QRectF(0, 0, w, h), img, part)
+    p.end()
+    return out
+
+
+def pixels(img: QImage) -> np.ndarray:
+    """RGB32 그림의 화소 (높이, 너비, 파랑 초록 빨강 _). 고치면 그림도 바뀐다."""
+    return np.frombuffer(img.bits(), np.uint8).reshape(img.height(), img.width(), 4)
+
+
+def light(img: QImage, gain: float) -> np.ndarray:
+    return pixels(img)[..., :3] * np.float32(gain)
+
+
+def mix(img: QImage, add: np.ndarray, shown: float) -> None:
+    """장면(RGB32)에 배경을 깐다. add = light() 를 더한 것."""
+    px = pixels(img)
+    top = np.maximum(np.maximum(px[..., 0], px[..., 1]), px[..., 2])
+    see = 1 - np.clip((np.arange(256, dtype=np.float32) / 255 - shown) / (1 - shown), 0, 1)
+    px[..., :3] = np.clip(px[..., :3] + see[top][..., None] * add + 0.5, 0, 255)

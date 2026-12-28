@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 
 FILE = "play.json"
 VIDEO = "play.mkv"
+FPS = 60                # 릴스
 # 게임이 상태를 바꾼 때부터 그 화면·소리가 녹화에 나타날 때까지 (프레임 1~2장, 소리 버퍼)
 LATENCY = 0.04
 LEAD_IN = 0.8           # 곡 시작 이만큼 전부터
@@ -45,6 +46,8 @@ class Play:
     result: dict = field(default_factory=dict)          # acc score dp max c
     cover: str = ""
     intro: str = ""
+    movie: str = ""                                     # 맵의 배경 영상 (폴더 안 파일 이름, 없으면 "")
+    back: dict = field(default_factory=dict)            # 녹화할 때 보이던 배경: kind amount sway (모르면 빈 칸)
     made: str = ""                                      # 만든 릴스 폴더
     edit: dict = field(default_factory=dict)            # 편집 창에서 마지막으로 자른 모양 (start end cuts)
     dir: str = ""
@@ -132,6 +135,14 @@ class Play:
         t, p = self.song[i]
         return t + (pos - p) / (self.rate or 1.0)
 
+    def t_to_song(self, t: float) -> float | None:
+        """녹화 시간 → 곡 위치 (곡이 시작하기 전이면 음수)."""
+        if not self.song:
+            return None
+        i = max(0, bisect.bisect_right(self.song, t, key=lambda s: s[0]) - 1)
+        at, p = self.song[i]
+        return p + (t - at) * (self.rate or 1.0)
+
     def auto_range(self) -> tuple[float, float]:
         """자동 제작에서 쓰는 처음과 끝: 곡 시작 조금 전 ~ 클리어 화면 숫자가 다 나온 뒤."""
         a = self.song_start
@@ -195,6 +206,17 @@ class Edit:
 
 def total(segments) -> float:
     return sum(b - a for a, b in segments)
+
+
+def frame_counts(segments) -> list[int]:
+    """구간마다 릴스에서 몇 장인지. 더해 가며 반올림해서 구간이 많아도 소리와 안 밀린다."""
+    out, at, before = [], 0.0, 0
+    for a, b in segments:
+        at += b - a
+        n = round(at * FPS)
+        out.append(n - before)
+        before = n
+    return out
 
 
 def out_to_rec(segments, t: float) -> float:

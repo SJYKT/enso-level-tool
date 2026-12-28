@@ -20,6 +20,18 @@ def level_from_folder(folder: str) -> Level:
     return Level.from_ensz(buf.getvalue())
 
 
+def level_video(chart: dict) -> str:
+    """플레이한 난이도의 배경 영상 파일 (없으면 "")."""
+    path = chart.get("file") or ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            name = (EnsoChart.parse(f.read()).get("video_bg") or "").strip()
+    except (OSError, ValueError):
+        return ""
+    video = os.path.normpath(os.path.join(os.path.dirname(path), name))
+    return video if name and os.path.isfile(video) else ""
+
+
 def intro_for(chart: dict, handle: str) -> str:
     """소개 글 (레벨 도구와 같은 양식). 레벨 파일을 못 읽으면 플레이한 난이도만으로 만든다."""
     length = int(float(chart.get("length") or 0) * 1000)
@@ -46,7 +58,7 @@ def open_ensz(path: str) -> Level:
 
 
 def chart_info(level: Level, diff: str, folder: str) -> dict:
-    """ensz 의 난이도 하나 → 녹화 기록과 같은 모양의 곡 정보. 음원과 커버는 folder 에 꺼내 둔다."""
+    """ensz 의 난이도 하나 → 녹화 기록과 같은 모양의 곡 정보. 음원, 커버, 배경 영상은 folder 에 꺼내 둔다."""
     from enso_tool import media
     own = level.diff_media.get(diff) or {}
     meta = own.get("meta") or {}
@@ -55,7 +67,8 @@ def chart_info(level: Level, diff: str, folder: str) -> dict:
     out = {"title": level.name, "source": level.source, "mapper": level.mapper,
            "bpm": float(meta.get("bpm") or level.bpm), "diff": level.file_stems()[diff], "stars": level.stars(diff),
            "notes": chart.note_count, "colors": list(level.colors),
-           "preview": float(meta.get("preview_start") or level.preview_start) / 1000, "song": "", "length": 0.0}
+           "preview": float(meta.get("preview_start") or level.preview_start) / 1000, "song": "", "length": 0.0,
+           "end": chart.get_float("end_song_position") / 1000}
     if song is not None:
         out["song"] = os.path.join(folder, "song" + os.path.splitext(song.name)[1].lower())
         with open(out["song"], "wb") as f:
@@ -68,4 +81,9 @@ def chart_info(level: Level, diff: str, folder: str) -> dict:
         out["bg"] = os.path.join(folder, "cover" + os.path.splitext(level.bg.name)[1].lower())
         with open(out["bg"], "wb") as f:
             f.write(level.bg.data)
+    video = own["video"] if "video" in own else level.video
+    if video is not None:
+        out["video"] = os.path.join(folder, "movie" + os.path.splitext(video.name)[1].lower())
+        with open(out["video"], "wb") as f:
+            f.write(video.data)
     return out

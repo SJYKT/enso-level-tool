@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import audio, paths
 from .layout import Layout
-from .leveldata import intro_for
+from .leveldata import intro_for, level_video
 from .play import RESULT_SECONDS, Edit, Play
 from .recorder import Method, Recorded, Recorder, Target, find_method, method_by_name
 from .render import Cancelled, Job, Made
@@ -38,6 +38,7 @@ class Take:
     rate: float = 1.0
     clear: float | None = None
     result: dict = field(default_factory=dict)
+    back: dict = field(default_factory=dict)       # 게임에 보이는 배경
     state: str = "rec"          # rec → saving → saved | failed
     error: str = ""
     want_make: bool = False
@@ -63,11 +64,28 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
     if bg and os.path.isfile(bg):
         p.cover = "cover" + os.path.splitext(bg)[1].lower()
         shutil.copyfile(bg, os.path.join(take.folder, p.cover))
+    p.movie, p.back = _keep_video(level_video(take.chart), take.folder), take.back
     p.intro = intro_for(take.chart, handle)
     p.save()
     if not p.has_audio:
         audio.add_level_song(p)
     return p
+
+
+def _keep_video(video: str, folder: str) -> str:
+    """맵을 지우거나 고쳐도 릴스를 만들 수 있게 배경 영상을 녹화와 같이 둔다. 파일 이름을 돌려준다."""
+    if not video:
+        return ""
+    name = "movie" + os.path.splitext(video)[1].lower()
+    path = os.path.join(folder, name)
+    try:
+        try:
+            os.link(video, path)            # 같은 드라이브면 공간을 더 안 쓴다
+        except OSError:
+            shutil.copyfile(video, path)
+    except OSError:
+        return ""
+    return name
 
 
 class Controller(QObject):
@@ -264,6 +282,7 @@ class Controller(QObject):
         if self.take is not None and self.take.state == "rec" and self.take.clear is None:
             self.take.song.append((self._u(d), float(d.get("pos", 0))))
             self.take.rate = float(d.get("rate") or self.take.rate)
+            self.take.back = d.get("back") or self.take.back
 
     def _on_hit(self, d: dict) -> None:
         if self.take is not None and self.take.state == "rec":
@@ -445,6 +464,8 @@ class Controller(QObject):
                 if os.path.isdir(play.dir):
                     play.save()
                 self.log(f"릴스 완성 {made.seconds:.0f}초짜리, {time.perf_counter() - began:.0f}초 걸림: {made.folder}")
+                if made.note:
+                    self.log(made.note)
                 if self.settings.open_folder:
                     open_path(made.folder)
                 self.plays_changed.emit()

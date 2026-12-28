@@ -1,9 +1,10 @@
 """창들이 같이 쓰는 모양."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout,
+                               QWidget)
 
 from .panel import draw_art, font_family
 
@@ -97,6 +98,47 @@ def button(text: str, on=None, name: str = "", tip: str = "") -> QPushButton:
         b.clicked.connect(lambda *_: on())
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+def slider(lo: int, hi: int, value: int, on) -> QSlider:
+    s = QSlider(Qt.Orientation.Horizontal)
+    s.setRange(lo, hi)
+    s.setValue(value)
+    s.valueChanged.connect(lambda _v: on())
+    return s
+
+
+class BackdropBox(QWidget):
+    """맵 영상·사진을 깔지와 그 어둡기 (설정 창과 편집 창이 같이 쓴다)."""
+    changed = Signal()
+
+    def __init__(self, on: bool, dim: int):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(9)
+        self.on = QCheckBox("플레이 뒤에 맵 영상 깔기 (없으면 사진)")
+        self.on.setChecked(on)
+        self.on.toggled.connect(self._show)
+        v.addWidget(self.on)
+        row = QHBoxLayout()
+        row.addWidget(label("어둡기 (dim)", "muted"))
+        self.dim = slider(0, 100, dim, self._show)
+        row.addWidget(self.dim, 1)
+        self.text = label("", "muted")
+        self.text.setFixedWidth(42)
+        row.addWidget(self.text)
+        v.addLayout(row)
+        self._show()
+
+    def _show(self, *_a) -> None:
+        self.dim.setEnabled(self.on.isChecked())
+        self.text.setText(f"{self.dim.value()}%")
+        self.changed.emit()
+
+    def set(self, on: bool, dim: int) -> None:
+        self.on.setChecked(on)
+        self.dim.setValue(dim)
 
 
 def card() -> QFrame:

@@ -27,6 +27,8 @@ class Layout:
     panel: dict = field(default_factory=_panels)
     video: list = field(default_factory=lambda: [0, 656, W])   # 기본 배치의 플레이 영상: x, y, 너비
     focus: float = 0.5                                         # 꽉 채우기에서 보여 줄 곳 (0 왼쪽 ~ 1 오른쪽)
+    backdrop: bool = True                                      # 플레이 뒤에 맵 영상(없으면 사진) 깔기
+    dim: int = 70                                              # 그 배경의 어둡기 % (100 = 까맣게)
     hide: list = field(default_factory=list)                   # 안 보일 항목
     accent: str = ""                                           # "" = 레벨 색
     panel_color: str = "#0e1120"
@@ -48,6 +50,7 @@ class Layout:
                 out.panel[k] = v
         if len(out.video) != 3:
             out.video = cls().video
+        out.dim = min(100, max(0, out.dim))
         return out
 
     def to_dict(self) -> dict:

@@ -329,12 +329,38 @@ func _watch_play() -> void:
 	var now := Time.get_ticks_msec()
 	if on and (not _song_on or now - _last_song_ms >= 1000):
 		_send({"e": "song", "pos": bgm.get_playback_position(), "first": not _song_on,
-			"len": bgm.stream.get_length() if bgm.stream != null else 0.0, "rate": bgm.pitch_scale})
+			"len": bgm.stream.get_length() if bgm.stream != null else 0.0, "rate": bgm.pitch_scale, "back": _back()})
 		_song_on = true
 		_last_song_ms = now
 	elif not on:
 		_song_on = false               # 일시정지가 풀리면 곡 위치를 바로 다시 보낸다
 	_sample(false)
+
+
+# 노트 뒤에 보이는 배경의 종류와 밝기 (dim 100% 면 0). 릴스에서 다른 어둡기로 바꿀 때 쓴다.
+func _back() -> Dictionary:
+	var s := get_tree().current_scene
+	var dim := _find(s, "BGDim") as ColorRect
+	if dim == null:
+		return {}
+	var light := 1.0 - _alpha(dim) * dim.color.a
+	var box := _find(s, "video_bg") as CanvasItem
+	var video := _find(s, "VideoStreamPlayer") as CanvasItem
+	if box != null and box.visible and video != null:
+		return {"kind": "movie", "amount": light * _alpha(video), "sway": false}
+	var photo := get_node_or_null("/root/GlobalBackground")
+	var g := get_node_or_null("/root/Global")
+	var save := get_node_or_null("/root/SaveManager")
+	var chart = g.get("current_chart") if g != null else null
+	var shown := str(photo.get("current_bg")) if photo != null else ""
+	if shown.ends_with("/black.png"):       # 사진이 없는 맵
+		light = 0.0
+	var opts = save.get("settingsData") if save != null else null
+	return {"kind": "photo" if shown == str(_call(chart, "get_bg", "")) else "other", "amount": light, "sway": opts != null and bool(opts.get("sway_bg"))}
+
+
+func _alpha(c: CanvasItem) -> float:
+	return c.modulate.a * c.self_modulate.a if c.visible else 0.0
 
 
 func _sample(force: bool) -> void:
