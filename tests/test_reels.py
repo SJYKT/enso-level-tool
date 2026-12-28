@@ -188,6 +188,14 @@ def test_bridge_matches_app():
     assert link.SCRIPT.endswith(".gd") and src.startswith("extends Node")
 
 
+def test_bridge_waits_while_the_scene_changes():
+    """나가기·다시 하기를 누른 프레임에는 장면이 비어 있다. 배포판 게임은 빈 장면을 건드리면 오류 없이 꺼진다."""
+    src = open(paths.data_file("bridge", link.SCRIPT), encoding="utf-8").read()
+    frame = src.split("func _process(")[1].split("\nfunc ")[0]
+    guard = frame.index("if get_tree().current_scene == null:\n\t\treturn")
+    assert guard < frame.index("_watch_scene()") < frame.index("_watch_play()") < frame.index("_update_ui()")
+
+
 # ------------------------------------------------------------ 배치
 def test_layout_from_bad_settings():
     lay = Layout.from_dict({"kind": "?", "panel": {"basic": [1]}, "video": [], "focus": "x", "extra": 1})

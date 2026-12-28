@@ -73,6 +73,8 @@ func _load_cfg() -> void:
 
 func _process(_delta: float) -> void:
 	_link()
+	if get_tree().current_scene == null:
+		return                         # 장면이 바뀌는 프레임에는 비어 있다. 배포판 게임은 빈 것을 건드리면 그대로 꺼진다
 	_watch_scene()
 	if _playing:
 		_watch_play()
@@ -195,8 +197,6 @@ func _on_message(d: Dictionary) -> void:
 # ============================================================ 장면
 func _watch_scene() -> void:
 	var s := get_tree().current_scene
-	if s == null:
-		return
 	var id := s.get_instance_id()
 	if id == _scene_id:
 		return
@@ -219,6 +219,8 @@ func _watch_scene() -> void:
 
 
 func _find(s: Node, n: String) -> Node:
+	if s == null:
+		return null
 	var x := s.get_node_or_null("%" + n)
 	return x if x != null else s.find_child(n, true, false)
 
