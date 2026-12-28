@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 build/
 dist/
+selftest.txt
 *.spec.bak
 .venv/
 ffmpeg/

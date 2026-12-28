@@ -1,0 +1,432 @@
+"""편집 창: 길이 자르기, 배치·인포 창·색·소리 바꾸기, 실시간 미리보기."""
+from __future__ import annotations
+
+import copy
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout,
+                               QProgressBar, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
+
+from . import APP_TITLE
+from .canvas import Canvas
+from .controller import Controller, open_path
+from .layout import ITEMS, KINDS, Layout
+from .play import Edit, Play, out_to_rec, rec_to_out, total
+from .player import Player
+from .render import MAX_SECONDS
+from .timeline import Timeline, envelope
+from .ui import app_icon, button, card, clock_text, label
+
+STATS = ("dp", "acc", "combo")
+
+
+class Editor(QWidget):
+    closed = Signal()
+
+    def __init__(self, ctl: Controller, play: Play):
+        super().__init__()
+        self.ctl, self.play = ctl, play
+        self.lay = Layout.from_dict(copy.deepcopy(ctl.settings.layout))
+        self.edit = self._first_edit()
+        self._loading = False
+        ctl.busy.add(play.dir)
+        self.setObjectName("root")
+        self.setWindowTitle(f"{play.title} - {APP_TITLE}")
+        self.setWindowIcon(app_icon())
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        self.player = Player(play.video_path, self)
+        self.canvas = Canvas(play, self.lay)
+        self.line = Timeline(play, self.edit)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        top.addWidget(self.canvas, 1)
+        top.addWidget(self._side())
+        v.addLayout(top, 1)
+        v.addLayout(self._tools())
+        v.addWidget(self.line)
+        self._size_to_screen()
+        self._keys()
+
+        self.player.frame.connect(self.canvas.set_frame)
+        self.player.moved.connect(self._on_moved)
+        self.player.playing_changed.connect(lambda on: self.play_btn.setText("❚❚" if on else "▶"))
+        self.player.failed.connect(lambda m: ctl.log(f"미리보기: {m}"))
+        self.canvas.clicked.connect(self.player.toggle)
+        self.canvas.edited.connect(self._look_changed)
+        self.line.seek.connect(self._scrub)
+        self.line.changed.connect(self._cut_changed)
+        self.line.selection_changed.connect(self._selection)
+        ctl.make_changed.connect(self._make_state)
+        ctl._thread(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
+                    self._got_wave)
+        self._cut_changed()
+        self._selection()
+        self._look_changed()
+        self._make_state(play.id)
+        self.player.seek(self.edit.start)
+
+    def _first_edit(self) -> Edit:
+        e = Edit.auto(self.play)
+        saved = self.play.edit or {}
+        if saved.get("end"):
+            e.start, e.end = float(saved["start"]), float(saved["end"])
+            e.cuts = [list(c) for c in saved.get("cuts") or []]
+        return e
+
+    # ------------------------------------------------------------ 화면 만들기
+    def _side(self) -> QWidget:
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 6, 0)
+        v.setSpacing(9)
+
+        v.addWidget(label("배치", "h2"))
+        row = QHBoxLayout()
+        self.kinds = QButtonGroup(self)
+        for k, name in KINDS.items():
+            b = button(name)
+            b.setCheckable(True)
+            b.setChecked(k == self.lay.kind)
+            b.kind = k
+            self.kinds.addButton(b)
+            row.addWidget(b, 1)
+        self.kinds.buttonClicked.connect(self._set_kind)
+        v.addLayout(row)
+
+        v.addWidget(label("인포 창에 보일 것", "h2"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(7)
+        self.items: dict[str, QCheckBox] = {}
+        shown = [x for x in ITEMS if self.play.has_stats or x[0] not in STATS]
+        for i, (k, name) in enumerate(shown):
+            c = QCheckBox(name)
+            c.setChecked(self.lay.shows(k))
+            c.toggled.connect(lambda on, k=k: self._show_item(k, on))
+            self.items[k] = c
+            grid.addWidget(c, i // 2, i % 2)
+        v.addLayout(grid)
+
+        v.addWidget(label("색", "h2"))
+        row = QHBoxLayout()
+        self.accent_btn = button(" 강조색", self._pick_accent)
+        row.addWidget(self.accent_btn, 1)
+        self.panel_btn = button(" 인포 창", self._pick_panel)
+        row.addWidget(self.panel_btn, 1)
+        v.addLayout(row)
+        self.level_color = button("레벨 색으로", self._use_level_color, "flat")
+        self.alpha = self._slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
+        row = QHBoxLayout()
+        row.addWidget(label("진하기", "muted"))
+        row.addWidget(self.alpha, 1)
+        row.addWidget(self.level_color)
+        v.addLayout(row)
+
+        v.addWidget(label("소리와 페이드", "h2"))
+        row = QHBoxLayout()
+        row.addWidget(label("크기", "muted"))
+        self.volume = self._slider(0, 150, int(self.lay.volume * 100), self._look_changed)
+        row.addWidget(self.volume, 1)
+        self.volume_text = label("", "muted")
+        self.volume_text.setFixedWidth(42)
+        row.addWidget(self.volume_text)
+        v.addLayout(row)
+        row = QHBoxLayout()
+        self.fade_in, self.fade_out = self._seconds(self.lay.fade_in), self._seconds(self.lay.fade_out)
+        for text, w in (("처음", self.fade_in), ("끝", self.fade_out)):
+            row.addWidget(label(text, "muted"))
+            row.addWidget(w, 1)
+        v.addLayout(row)
+
+        v.addWidget(label("보기", "h2"))
+        self.guides = QCheckBox("인스타에서 가려지는 곳")
+        self.guides.setChecked(True)
+        self.guides.toggled.connect(self._view)
+        v.addWidget(self.guides)
+        self.cover = QCheckBox("커버 (줄 안쪽이 프로필에 보이는 곳)")
+        self.cover.toggled.connect(self._view)
+        v.addWidget(self.cover)
+        v.addWidget(button("처음 모양으로", self._reset_look, "flat"), 0, Qt.AlignmentFlag.AlignLeft)
+        v.addStretch(1)
+
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(box)
+        side = QWidget()
+        side.setFixedWidth(312)
+        out = QVBoxLayout(side)
+        out.setContentsMargins(0, 0, 0, 0)
+        out.setSpacing(10)
+        out.addWidget(area, 1)
+        out.addWidget(self._maker())
+        return side
+
+    def _maker(self) -> QWidget:
+        box = card()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(12, 11, 12, 12)
+        v.setSpacing(8)
+        self.length = label("")
+        v.addWidget(self.length)
+        self.make_btn = button("릴스로 제작", self._make, "primary")
+        v.addWidget(self.make_btn)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(8)
+        v.addWidget(self.bar)
+        self.after = QWidget()
+        row = QHBoxLayout(self.after)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(button("폴더 열기", lambda: open_path(self.play.made)), 1)
+        row.addWidget(button("글 복사", lambda: QGuiApplication.clipboard().setText(self.play.intro)), 1)
+        v.addWidget(self.after)
+        return box
+
+    def _tools(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.play_btn = button("▶", self.player.toggle)
+        self.play_btn.setFixedWidth(52)
+        row.addWidget(self.play_btn)
+        self.clock = label("")
+        self.clock.setFixedWidth(118)
+        row.addWidget(self.clock)
+        self.cut_btn = button("고른 곳 빼기", self.line.cut_selection, tip="막대를 끌어서 고른 곳을 빼요 (Delete)")
+        self.keep_btn = button("고른 곳만 남기기", self.line.keep_selection)
+        row.addWidget(self.cut_btn)
+        row.addWidget(self.keep_btn)
+        row.addStretch(1)
+        self.hint = label("", "muted")
+        row.addWidget(self.hint)
+        self.high_len = QSpinBox()
+        self.high_len.setRange(5, 180)
+        self.high_len.setValue(30)
+        self.high_len.setSuffix("초")
+        row.addWidget(self.high_len)
+        row.addWidget(button("하이라이트만", self._highlight, tip="레벨의 미리듣기 위치부터 이 길이만큼만 남겨요"))
+        row.addWidget(button("곡 전체로", self._whole))
+        return row
+
+    @staticmethod
+    def _slider(lo: int, hi: int, value: int, on) -> QSlider:
+        s = QSlider(Qt.Orientation.Horizontal)
+        s.setRange(lo, hi)
+        s.setValue(value)
+        s.valueChanged.connect(lambda _v: on())
+        return s
+
+    def _seconds(self, value: float) -> QDoubleSpinBox:
+        w = QDoubleSpinBox()
+        w.setRange(0, 5)
+        w.setSingleStep(0.1)
+        w.setDecimals(1)
+        w.setSuffix("초")
+        w.setValue(value)
+        w.valueChanged.connect(lambda _v: self._look_changed())
+        return w
+
+    def _size_to_screen(self) -> None:
+        g = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        h = min(int(g.height() * 0.9), 1010)
+        self.resize(min(int(g.width() * 0.95), max(880, int((h - 170) * 9 / 16) + 312 + 220)), h)
+        self.setMinimumSize(820, 620)
+
+    def _keys(self) -> None:
+        def key(seq, fn):
+            QShortcut(QKeySequence(seq), self, fn)
+        key(Qt.Key.Key_Space, self.player.toggle)
+        key(Qt.Key.Key_Left, lambda: self._nudge(-1))
+        key(Qt.Key.Key_Right, lambda: self._nudge(1))
+        key("Shift+Left", lambda: self._nudge(-1 / 60))
+        key("Shift+Right", lambda: self._nudge(1 / 60))
+        key(Qt.Key.Key_Delete, self.line.cut_selection)
+        key(Qt.Key.Key_Escape, lambda: self.line.set_selection(None))
+
+    # ------------------------------------------------------------ 재생
+    def _segments(self):
+        return self.edit.segments(self.play)
+
+    def _nudge(self, d: float) -> None:
+        self._scrub(min(self.play.duration, max(0.0, self.player.t + d)))
+
+    def _scrub(self, t: float) -> None:
+        self.player.pause()
+        self.player.seek(t)
+
+    def _on_moved(self, t: float) -> None:
+        self.line.set_time(t, follow=self.player.playing)
+        segs = self.player.segments
+        self.clock.setText(f"{clock_text(rec_to_out(segs, t))} / {clock_text(total(segs) + self.edit.hold)}")
+        dark = self.player.fade_at(t) if self.player.playing else 0.0
+        if dark != self.canvas.dark:
+            self.canvas.dark = dark
+            self.canvas.update()
+
+    # ------------------------------------------------------------ 길이
+    def _cut_changed(self) -> None:
+        self.edit.fit_hold(self.play)
+        segs = self._segments()
+        self.player.set_segments(segs)
+        n = total(segs) + self.edit.hold
+        text = f"릴스 길이 {clock_text(n)}"
+        if n > MAX_SECONDS:
+            text += "  (15분까지만 올릴 수 있어요)"
+        self.length.setText(text)
+        self._on_moved(self.player.t)
+        self.line.update()
+
+    def _selection(self) -> None:
+        s = self.line.selection
+        self.cut_btn.setEnabled(s is not None)
+        self.keep_btn.setEnabled(s is not None)
+        self.hint.setText(f"고른 길이 {s[1] - s[0]:.1f}초" if s else "막대를 끌면 구간을 고를 수 있어요")
+
+    def _highlight(self) -> None:
+        n = self.high_len.value()
+        lo, hi = self.play.auto_range()
+        a = self.play.song_to_t(float(self.play.chart.get("preview") or 0))
+        a = min(max(lo, a if a is not None else lo), hi)
+        whole = Edit(start=a, end=hi).segments(self.play)
+        if total(whole) < n:                    # 뒤에 남은 곡이 모자라면 그만큼 앞에서 시작
+            before = Edit(start=lo, end=hi).segments(self.play)
+            a = out_to_rec(before, max(0.0, total(before) - n))
+            whole = Edit(start=a, end=hi).segments(self.play)
+        self.edit.start, self.edit.cuts = a, []
+        self.edit.end = out_to_rec(whole, n) if total(whole) > n else hi
+        self._after_range()
+
+    def _whole(self) -> None:
+        e = Edit.auto(self.play)
+        self.edit.start, self.edit.end, self.edit.cuts = e.start, e.end, []
+        self._after_range()
+
+    def _after_range(self) -> None:
+        self.line.set_selection(None)
+        self.line.show_all()
+        self._cut_changed()
+        self._scrub(self.edit.start)
+
+    def _got_wave(self, wave, err) -> None:
+        if err is None and wave is not None:
+            self.line.wave = wave
+            self.line.update()
+
+    # ------------------------------------------------------------ 모양
+    def _set_kind(self, b) -> None:
+        self.lay.kind = b.kind
+        self.cover.setChecked(False)
+        self._look_changed()
+
+    def _show_item(self, k: str, on: bool) -> None:
+        self.lay.hide = [x for x in self.lay.hide if x != k] + ([] if on else [k])
+        self._look_changed()
+
+    def _pick_accent(self) -> None:
+        c = QColorDialog.getColor(self.canvas.info.accent, self, "강조색")
+        if c.isValid():
+            self.lay.accent = c.name()
+            self._look_changed()
+
+    def _use_level_color(self) -> None:
+        self.lay.accent = ""
+        self._look_changed()
+
+    def _pick_panel(self) -> None:
+        c = QColorDialog.getColor(QColor(self.lay.panel_color), self, "인포 창 색")
+        if c.isValid():
+            self.lay.panel_color = c.name()
+            self._look_changed()
+
+    def _look_changed(self) -> None:
+        if self._loading:
+            return
+        lay = self.lay
+        lay.panel_alpha = self.alpha.value() / 100
+        lay.volume = self.edit.volume = self.player.volume = self.volume.value() / 100
+        lay.fade_in = self.edit.fade_in = self.player.fade_in = round(self.fade_in.value(), 2)
+        lay.fade_out = self.edit.fade_out = self.player.fade_out = round(self.fade_out.value(), 2)
+        self.volume_text.setText(f"{self.volume.value()}%")
+        self.canvas.refresh()
+        self.accent_btn.setIcon(_swatch(self.canvas.info.accent))
+        self.panel_btn.setIcon(_swatch(QColor(lay.panel_color)))
+        self.level_color.setVisible(bool(lay.accent))
+
+    def _reset_look(self) -> None:
+        """배치·색·항목·소리를 처음 상태로 (자른 구간은 그대로)."""
+        kind = self.lay.kind
+        new = Layout(kind=kind)
+        self.lay.__dict__.update(new.__dict__)
+        self._loading = True
+        for k, c in self.items.items():
+            c.setChecked(True)
+        self.alpha.setValue(int(new.panel_alpha * 100))
+        self.volume.setValue(int(new.volume * 100))
+        self.fade_in.setValue(new.fade_in)
+        self.fade_out.setValue(new.fade_out)
+        self._loading = False
+        self.lay.hide = []
+        self._look_changed()
+
+    def _view(self) -> None:
+        self.canvas.guides, self.canvas.cover = self.guides.isChecked(), self.cover.isChecked()
+        self.canvas.update()
+
+    # ------------------------------------------------------------ 만들기
+    def _remember(self) -> None:
+        self.ctl.settings.layout = self.lay.to_dict()
+        self.ctl.settings.save()
+        auto = Edit.auto(self.play)
+        e = self.edit
+        same = not e.cuts and abs(e.start - auto.start) < 0.01 and abs(e.end - auto.end) < 0.01
+        self.play.edit = {} if same else {"start": e.start, "end": e.end, "cuts": e.cuts}
+        self.play.save()
+
+    def _make(self) -> None:
+        st = self.ctl.jobs.get(self.play.id)
+        if st and st["state"] in ("wait", "work"):
+            self.ctl.cancel_make(self.play.id)
+            return
+        self.player.pause()
+        self._remember()
+        self.ctl.make(self.play, copy.deepcopy(self.edit), copy.deepcopy(self.lay))
+
+    def _make_state(self, play_id: str) -> None:
+        if play_id != self.play.id:
+            return
+        st = self.ctl.jobs.get(play_id)
+        state = st["state"] if st else ""
+        working = state in ("wait", "work")
+        self.bar.setVisible(working)
+        self.after.setVisible(state == "done")
+        if working:
+            self.bar.setValue(int(st["p"] * 100))
+            self.make_btn.setText(f"만드는 중… {int(st['p'] * 100)}%  (누르면 취소)")
+        else:
+            self.make_btn.setText({"done": "다시 제작", "fail": "다시 만들기"}.get(state, "릴스로 제작"))
+        self.make_btn.setToolTip(st["error"] if state == "fail" else "")
+
+    def closeEvent(self, e) -> None:
+        self.player.close()
+        self._remember()
+        self.ctl.busy.discard(self.play.dir)
+        self.ctl.make_changed.disconnect(self._make_state)
+        self.closed.emit()
+        super().closeEvent(e)
+
+
+def _swatch(c: QColor) -> QPixmap:
+    pm = QPixmap(18, 18)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QColor(255, 255, 255, 90))
+    p.setBrush(c)
+    p.drawRoundedRect(1, 1, 16, 16, 5, 5)
+    p.end()
+    return pm

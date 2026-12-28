@@ -1,0 +1,148 @@
+"""빌드한 exe 가 제대로 묶였는지 확인 (GitHub Actions 에서 실행). 결과는 exe 옆 selftest.txt."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+import traceback
+
+
+def fake_play(folder: str, seconds: float = 4.0, size: str = "1280x720"):
+    """시험용 녹화: 움직이는 무늬 + 소리 + 판정 기록."""
+    from enso_tool import media
+
+    from .play import VIDEO, Play
+    path = os.path.join(folder, VIDEO)
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=60",
+                    "-f", "lavfi", "-i", "sine=f=440:r=48000", "-t", str(seconds), "-c:v", "libx264", "-preset",
+                    "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-ac", "2", path])
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
+    w, h = map(int, size.split("x"))
+    p = Play(id="test", created="2026-01-01T00:00:00", width=w, height=h, duration=seconds, dir=folder,
+             chart={"title": "시험 곡 テスト", "source": "Artist", "mapper": "mapper", "bpm": 174.5, "diff": "hard",
+                    "stars": 7.25, "colors": ["#ff8844"], "preview": 1.0, "length": seconds - 1.5})
+    p.song = [[0.5, 0.0]]
+    n = 8
+    p.events = [[0.8 + i * 0.25, i + 1, 0, 0, 0, 0, i + 1, i + 1, 100.0, (i + 1) * 9] for i in range(n)]
+    p.clear = seconds - 1.0
+    p.result = {"c": [n, 0, 0, 0, 0], "acc": 100.0, "score": 1000000, "dp": 72, "max": n}
+    p.intro = "소개 글"
+    p.save()
+    return p
+
+
+def _wait(app, cond, seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def check_ffmpeg(out) -> None:
+    from enso_tool import media
+    ff = media._bin("ffmpeg")
+    enc = media._run([ff, "-hide_banner", "-encoders"]).stdout.decode("utf-8", "replace")
+    flt = media._run([ff, "-hide_banner", "-filters"]).stdout.decode("utf-8", "replace")
+    out(media._run([ff, "-version"]).stdout.decode("utf-8", "replace").splitlines()[0])
+    need = ["libx264", "aac", "flac"]
+    if sys.platform == "win32":
+        need += ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"]
+    missing = [x for x in need if f" {x} " not in enc]
+    missing += [x for x in (("gfxcapture", "ddagrab") if sys.platform == "win32" else ()) if f" {x} " not in flt]
+    if missing:
+        raise RuntimeError(f"ffmpeg 에 없음: {missing}")
+
+
+def check_files(out) -> None:
+    from . import link, panel, paths
+    with open(paths.data_file("bridge", link.SCRIPT), encoding="utf-8") as f:
+        assert "extends Node" in f.read()
+    assert panel.font_family().startswith("Pretendard"), panel.font_family()
+
+
+def check_reel(out) -> None:
+    from enso_tool import media
+
+    from .layout import BASIC, FILL, Layout
+    from .render import Job
+    with tempfile.TemporaryDirectory() as d:
+        p = fake_play(d)
+        for kind in (BASIC, FILL):
+            made = Job(p, Layout(kind=kind), out_dir=os.path.join(d, "out")).run()
+            pr = media.probe(made.video)
+            assert (pr.width, pr.height) == (1080, 1920) and pr.has_audio, pr
+            assert abs(pr.duration_ms / 1000 - made.seconds) < 0.05, (pr, made.seconds)
+            assert os.path.getsize(made.cover) > 10000 and os.path.isfile(made.intro)
+
+
+def check_windows(out) -> None:
+    """메인 창·편집 창이 열리고 미리보기 장면이 나오는지."""
+    from PySide6.QtWidgets import QApplication
+
+    from .controller import Controller
+    from .editor import Editor
+    from .server import BridgeServer
+    from .settings import Settings
+    from .store import Store
+    from .window import MainWindow, SettingsDialog
+    app = QApplication.instance()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        os.makedirs(os.path.join(d, "r"))
+        p = fake_play(os.path.join(d, "r"))
+        ctl = Controller(Settings(out_dir=d), BridgeServer(0), Store(d))
+        ctl.settings.save = lambda: None
+        win = MainWindow(ctl)
+        win.show()
+        SettingsDialog(win).close()
+        assert len(win.rows) == 1
+        ed = Editor(ctl, p)
+        ed.show()
+        shots = []
+        ed.player.frame.connect(lambda f, t: shots.append(t))
+        assert _wait(app, lambda: shots, 20), "미리보기 장면이 안 나옴"
+        ed.player.play()
+        assert _wait(app, lambda: len(shots) > 10, 20), "미리보기가 재생되지 않음"
+        _wait(app, lambda: False, 0.2)
+        assert not ed.canvas.image.isNull()
+        ed.close()
+        _wait(app, lambda: False, 0.2)
+        win.tray.hide()
+        win._quitting = True
+        win.close()
+
+
+CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("릴스 만들기", check_reel), ("창", check_windows)]
+
+
+def main(argv: list[str]) -> int:
+    from PySide6.QtWidgets import QApplication
+
+    from .ui import apply_style
+    lines: list[str] = []
+
+    def out(x) -> None:
+        lines.append(str(x))
+
+    app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    apply_style(app)
+    ok = True
+    for name, fn in CHECKS:
+        t = time.monotonic()
+        try:
+            fn(out)
+            out(f"OK   {name} ({time.monotonic() - t:.1f}s)")
+        except Exception:  # noqa: BLE001
+            ok = False
+            out(f"FAIL {name}\n{traceback.format_exc()}")
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+    with open(os.path.join(base, "selftest.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    if sys.stdout is not None:
+        print("\n".join(lines))
+    return 0 if ok else 1

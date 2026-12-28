@@ -73,6 +73,25 @@ def source(play: Play) -> np.ndarray:
     return out
 
 
+def add_level_song(play: Play) -> bool:
+    """녹음이 안 됐을 때: 레벨 음원을 곡이 나온 자리에 맞춰 녹화 파일에 넣는다."""
+    from .recorder import write_wav
+    a = source(play)
+    if not len(a) or float(np.abs(a).max()) < 1e-4:
+        return False
+    wav, tmp = os.path.join(play.dir, "song.wav"), play.video_path + ".tmp.mkv"
+    write_wav(wav, a)
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-y", "-i", play.video_path, "-i", wav, "-map", "0:v:0",
+                    "-map", "1:a:0", "-c:v", "copy", "-c:a", "flac", tmp])
+    os.remove(wav)
+    if r.returncode != 0:
+        return False
+    os.replace(tmp, play.video_path)
+    play.has_audio = True
+    play.save()
+    return True
+
+
 def build(play: Play, edit: Edit, segments, *, level: bool = True, src: np.ndarray | None = None) -> np.ndarray:
     """릴스 길이(남는 구간 + 마지막 화면)에 딱 맞는 소리."""
     a = source(play) if src is None else src

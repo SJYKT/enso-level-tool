@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMenu,
                                QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QSystemTrayIcon, QVBoxLayout,
@@ -84,15 +84,21 @@ class PlayRow(QWidget):
         side = QVBoxLayout()
         side.setSpacing(6)
         self.main = button("릴스로 제작", self._make, "primary")
-        self.main.setFixedWidth(118)
+        side.addWidget(self.main)
+        low = QWidget()
+        low.setFixedWidth(150)
+        h = QHBoxLayout(low)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        self.edit = button("편집", lambda: win.open_editor(play))
+        self.copy = button("글 복사", self._copy, tip="소개 글을 복사해요")
+        low.setFixedHeight(self.edit.sizeHint().height())
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
-        self.bar.setFixedWidth(118)
-        side.addWidget(self.main)
-        side.addWidget(self.bar)
-        self.edit = button("편집", lambda: win.open_editor(play))
-        self.edit.setFixedWidth(118)
-        side.addWidget(self.edit)
+        self.bar.setFixedHeight(10)
+        for w in (self.edit, self.copy, self.bar):
+            h.addWidget(w, 1)
+        side.addWidget(low)
         row.addLayout(side)
         self.refresh()
 
@@ -110,7 +116,8 @@ class PlayRow(QWidget):
         state = st["state"] if st else ""
         working = state in ("wait", "work")
         self.bar.setVisible(working)
-        self.edit.setEnabled(not working)
+        self.edit.setVisible(not working)
+        self.copy.setVisible(not working)
         self.main.setToolTip("")
         if working:
             self.bar.setValue(int(st["p"] * 100))
@@ -132,11 +139,14 @@ class PlayRow(QWidget):
         else:
             self.win.ctl.make(self.play)
 
+    def _copy(self) -> None:
+        QGuiApplication.clipboard().setText(self.play.intro)
+        self.copy.setText("복사됨")
+        QTimer.singleShot(1200, self, lambda: self.copy.setText("글 복사"))
+
     def contextMenuEvent(self, e) -> None:
         m = QMenu(self)
         m.addAction("릴스로 다시 제작", lambda: self.win.ctl.make(self.play))
-        if self.play.intro:
-            m.addAction("소개 글 복사", lambda: QGuiApplication.clipboard().setText(self.play.intro))
         m.addAction("녹화 원본 폴더 열기", lambda: open_path(self.play.dir))
         m.exec(e.globalPos())
 

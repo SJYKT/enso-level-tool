@@ -39,7 +39,12 @@ QComboBox QAbstractItemView {{ background: #171a24; border: 1px solid #373d54; s
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 5px; border: 1px solid #4a5270; background: #171a24; }}
-QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url(CHECK); }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url(PIC_check); }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 20px; border: none; background: transparent; }}
+QAbstractSpinBox::up-button {{ subcontrol-position: top right; margin: 3px 3px 0 0; }}
+QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 3px 3px 0; }}
+QAbstractSpinBox::up-arrow {{ image: url(PIC_up); width: 9px; height: 9px; }}
+QAbstractSpinBox::down-arrow, QComboBox::down-arrow {{ image: url(PIC_down); width: 9px; height: 9px; }}
 QSlider::groove:horizontal {{ background: #2a2f42; height: 5px; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: white; width: 15px; height: 15px; margin: -5px 0; border-radius: 7px; }}
@@ -57,16 +62,21 @@ def apply_style(app: QApplication) -> None:
     f = QFont([font_family(), "Malgun Gothic"])
     f.setPixelSize(14)
     app.setFont(f)
-    check = os.path.join(tempfile.gettempdir(), "enso_reels_check.png")      # QSS 는 파일로 된 그림만 받는다
-    img = QImage(34, 34, QImage.Format.Format_ARGB32_Premultiplied)
-    img.fill(0)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QPen(QColor("#0b0d16"), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    p.drawPolyline([QPointF(8, 18), QPointF(15, 25), QPointF(27, 10)])
-    p.end()
-    img.save(check)
-    app.setStyleSheet(QSS.replace("CHECK", check.replace("\\", "/")))
+    qss = QSS
+    for name, color, pts in (("check", "#0b0d16", [(8, 18), (15, 25), (27, 10)]),
+                             ("up", MUTED, [(6, 23), (17, 11), (28, 23)]),
+                             ("down", MUTED, [(6, 11), (17, 23), (28, 11)])):
+        img = QImage(34, 34, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(color), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPolyline([QPointF(*q) for q in pts])
+        p.end()
+        path = os.path.join(tempfile.gettempdir(), f"enso_reels_{name}.png")     # QSS 는 파일로 된 그림만 받는다
+        img.save(path)
+        qss = qss.replace(f"PIC_{name}", path.replace("\\", "/"))
+    app.setStyleSheet(qss)
 
 
 def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:

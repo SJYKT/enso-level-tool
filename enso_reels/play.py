@@ -13,6 +13,7 @@ VIDEO = "play.mkv"
 # 게임이 상태를 바꾼 때부터 그 화면·소리가 녹화에 나타날 때까지 (프레임 1~2장, 소리 버퍼)
 LATENCY = 0.04
 LEAD_IN = 0.8           # 곡 시작 이만큼 전부터
+HOLD = 1.0              # 클리어 화면에서 끝나면 마지막 장면을 이만큼 더
 RESULT_SECONDS = 2.4    # 클리어 화면은 이만큼 (bridge 의 RESULT_SECONDS 와 같게: 그 뒤에는 버튼이 뜬다)
 
 
@@ -45,6 +46,7 @@ class Play:
     cover: str = ""
     intro: str = ""
     made: str = ""                                      # 만든 릴스 폴더
+    edit: dict = field(default_factory=dict)            # 편집 창에서 마지막으로 자른 모양 (start end cuts)
     dir: str = ""
 
     # ------------------------------------------------------------ 저장
@@ -133,8 +135,11 @@ class Play:
         a = self.song_start
         start = max(0.0, a - LEAD_IN) if a is not None else 0.0
         end = self.duration
+        length = float(self.chart.get("length") or 0)
         if self.clear is not None:
             end = min(end, self.clear + RESULT_SECONDS)
+        elif a is not None and length > 0:
+            end = min(end, self.song_to_t(length) + RESULT_SECONDS)
         return start, max(start, end)
 
 
@@ -147,12 +152,17 @@ class Edit:
     volume: float = 1.0
     fade_in: float = 0.3
     fade_out: float = 0.8
-    hold: float = 1.0                              # 마지막 화면을 이만큼 더 보여 준다
+    hold: float = HOLD                             # 마지막 화면을 이만큼 더 보여 준다
 
     @classmethod
     def auto(cls, play: Play, **kw) -> "Edit":
         a, b = play.auto_range()
-        return cls(start=a, end=b, **kw)
+        return cls(start=a, end=b, **kw).fit_hold(play)
+
+    def fit_hold(self, play: Play) -> "Edit":
+        """클리어 화면에서 끝날 때만 마지막 화면을 멈춰서 조금 더 보여 준다."""
+        self.hold = HOLD if play.clear is not None and self.end >= play.clear + 1 else 0.0
+        return self
 
     def segments(self, play: Play) -> list[tuple[float, float]]:
         """남는 구간들 (녹화 시간). 일시정지한 동안은 항상 뺀다."""

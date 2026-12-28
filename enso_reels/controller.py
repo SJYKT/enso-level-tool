@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import paths
+from . import audio, paths
 from .layout import Layout
 from .leveldata import intro_for
 from .play import RESULT_SECONDS, Edit, Play
@@ -41,6 +41,7 @@ class Take:
     state: str = "rec"          # rec → saving → saved | failed
     error: str = ""
     want_make: bool = False
+    heard: bool = True          # 게임 소리가 녹음됐는지
     play: Play | None = None
 
 
@@ -63,6 +64,8 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
         shutil.copyfile(bg, os.path.join(take.folder, p.cover))
     p.intro = intro_for(take.chart, handle)
     p.save()
+    if not p.has_audio:
+        audio.add_level_song(p)
     return p
 
 
@@ -337,7 +340,9 @@ class Controller(QObject):
         handle = self.settings.intro_handle()
 
         def work():
-            return build_play(take, take.recorder.finish(), clock.local, handle)
+            rec = take.recorder.finish()
+            take.heard = rec.has_audio
+            return build_play(take, rec, clock.local, handle)
 
         def done(play, err):
             if err is not None:
@@ -350,8 +355,8 @@ class Controller(QObject):
                 take.state, take.play = "saved", play
                 if take.recorder.audio.error:
                     self.log(f"소리 녹음: {take.recorder.audio.error}")
-                if not play.has_audio:
-                    self.log("녹음된 소리가 없어서 레벨 음원을 써요")
+                if not take.heard:
+                    self.log("녹음된 소리가 없어서 레벨 음원을 넣음" if play.has_audio else "소리 없이 저장됨")
                 self.log(f"저장: {play.title} {play.duration:.1f}초 {play.width}x{play.height}")
                 self.store.prune(self.settings.keep, self._in_use() | {take.folder})
                 if take.want_make:
