@@ -150,7 +150,7 @@ class Edit:
     end: float = 0.0
     cuts: list = field(default_factory=list)       # 중간에 뺄 구간 [[a, b], ...]
     volume: float = 1.0
-    fade_in: float = 0.3
+    fade_in: float = 0.0
     fade_out: float = 0.8
     hold: float = HOLD                             # 마지막 화면을 이만큼 더 보여 준다
 

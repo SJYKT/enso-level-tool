@@ -132,7 +132,7 @@ def build(play: Play, edit: Edit, segments, *, level: bool = True, src: np.ndarr
         out = _limit(out * gain)
     else:
         out *= gain
-    _fade(out, edit.fade_in, edit.fade_out, hold)
+    _fade(out, max(JOIN, edit.fade_in), max(JOIN, edit.fade_out), hold)      # 페이드가 없어도 '틱' 소리는 안 나게
     return out
 
 

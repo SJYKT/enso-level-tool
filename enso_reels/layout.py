@@ -32,7 +32,7 @@ class Layout:
     panel_color: str = "#0e1120"
     panel_alpha: float = 0.8
     volume: float = 1.0
-    fade_in: float = 0.3
+    fade_in: float = 0.0                                       # 첫 장면이 까맣게 시작하지 않게
     fade_out: float = 0.8
 
     @classmethod
