@@ -163,6 +163,68 @@ def raw_overlap(pid):
     return "\n".join(out)
 
 
+def spoiled(pid):
+    """켤 때 준 값(params)을 초기화 전에 망가뜨리면: Windows 가 복사하지 않고 주소만 들고 있는지."""
+    out = []
+    real = w.LoopbackParams
+    for what in ("그대로", "pid=0", "쓰레기"):
+        kept = []
+
+        def make(*a):
+            kept.append(real(*a))
+            return kept[-1]
+        w.LoopbackParams = make
+        C_addr = C.addressof
+        try:
+            c = w._process_client(pid)
+        finally:
+            w.LoopbackParams = real
+        x = kept[-1]
+        if what == "pid=0":
+            x.pid = 0
+        elif what == "쓰레기":
+            C.memset(C_addr(x), 0xCC, C.sizeof(x))
+        out.append(f"{what}: {hex(init(c) & 0xFFFFFFFF)}")
+        w._release(c)
+    return "\n".join(out)
+
+
+def restless(root):
+    """소리를 짧게 틀었다 껐다 하는 프로그램을 차례로 녹음."""
+    p = subprocess.Popen([sys.executable, "-c", TONE.replace("time.sleep(600)", """
+for i in range(400):
+    winsound.PlaySound(None, 0); time.sleep(.02)
+    winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP); time.sleep(.03)
+""")], stdout=subprocess.PIPE, text=True)
+    p.stdout.readline()
+    k = len(tries)
+    a = race(p.pid, 0, 10)
+    p.kill()
+    return f"{a} {count(hex(x) for x in tries[k:])}"
+
+
+def device_change(pid):
+    """소리 장치가 꺼졌다 켜지는 동안."""
+    ps = "$d = Get-PnpDevice -Class AudioEndpoint -Status OK; $m = Get-PnpDevice -Class MEDIA -Status OK; " \
+         "1..3 | % { $m | Disable-PnpDevice -Confirm:$false; Start-Sleep -Milliseconds 700; " \
+         "$m | Enable-PnpDevice -Confirm:$false; Start-Sleep -Milliseconds 1200 }"
+    p = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    k, out, t0 = len(tries), [], time.perf_counter()
+    long = rec(pid)
+    while p.poll() is None and time.perf_counter() - t0 < 25:
+        r = rec(pid)
+        r.started.wait(5)
+        time.sleep(0.05)
+        r.stop()
+        out.append(one(r))
+    n = len(long.packets)
+    time.sleep(0.5)
+    more = len(long.packets) - n
+    long.stop()
+    return f"{count(out)} {count(hex(x) for x in tries[k:])} 계속 켜 둔 것: {one(long)} 끝에도 조각 {more}개 " \
+           f"{p.stdout.read().decode('utf-8', 'replace')[-300:]}"
+
+
 def many(pid, n):
     k = len(tries)
     rs = [rec(pid) for _ in range(n)]
@@ -202,9 +264,18 @@ def main():
         ("한꺼번에 6개", lambda: many(pid, 6)),
         ("다른 프로그램이 녹음 중", outside),
         ("없는 pid", lambda: sequential(999999, 3, 0)),
+        ("켤 때 준 값 망가뜨리기", lambda: spoiled(pid)),
+        ("껐다 켰다 하는 소리", lambda: restless(root)),
+        ("소리 장치 껐다 켜기", lambda: device_change(pid)),
     ]
-    notice("Windows", f"{v.major}.{v.minor}.{v.build} 소리 장치 {C.WinDLL('winmm').waveOutGetNumDevs()}개")
-    for title, fn in steps:
+    first = rec(pid)
+    first.started.wait(5)
+    time.sleep(0.5)
+    first.stop()
+    print("::group::x\n::endgroup::")
+    notice("Windows", f"{v.major}.{v.minor}.{v.build} 소리 장치 {C.WinDLL('winmm').waveOutGetNumDevs()}개, 첫 녹음 {one(first)} 가장 큰 소리 {loud(first):.3f}")
+    half = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    for title, fn in (steps[:6], steps[6:])[half]:
         t0 = time.perf_counter()
         try:
             text = str(fn())

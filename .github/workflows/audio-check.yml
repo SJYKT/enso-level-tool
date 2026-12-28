@@ -2,6 +2,8 @@ name: Audio check (temporary)
 on:
   pull_request:
     paths: [".github/workflows/audio-check.yml", "tests/win_audio_check.py"]
+permissions:
+  contents: read
 jobs:
   audio:
     strategy:
@@ -9,11 +11,23 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install numpy
-      - run: python -X utf8 tests/win_audio_check.py
+      - uses: LABSN/sound-ci-helpers@v1
+        continue-on-error: true
+      - run: python -X utf8 tests/win_audio_check.py 0
+      - run: python -X utf8 tests/win_audio_check.py 1
+        if: always()
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python -X utf8 tests/win_audio_look.py
