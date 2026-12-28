@@ -188,7 +188,7 @@ class Job:
     def __init__(self, play: Play, layout: Layout, edit: Edit | None = None, *, out_dir: str, level: bool = True,
                  prefer: str = "", progress=None):
         self.play, self.layout = play, layout
-        self.edit = edit or Edit.auto(play, volume=layout.volume, fade_in=layout.fade_in, fade_out=layout.fade_out)
+        self.edit = edit or Edit.of(play, volume=layout.volume, fade_in=layout.fade_in, fade_out=layout.fade_out)
         self.out_dir, self.level, self.prefer = out_dir, level, prefer
         self.progress = progress or (lambda x: None)
         self._cancel = threading.Event()

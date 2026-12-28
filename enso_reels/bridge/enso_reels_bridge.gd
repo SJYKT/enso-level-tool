@@ -19,6 +19,7 @@ var _rx := PackedByteArray()
 var _online := false
 var _next_try := 0
 var _launched := false
+var _seen := false             # 이번에 게임을 켠 뒤로 연결된 적이 있음
 
 # ---- 플레이
 var _scene_id := 0
@@ -108,6 +109,7 @@ func _link() -> void:
 		return
 	if not _online:
 		_online = true
+		_seen = true
 		_tcp.set_no_delay(true)
 		_rx.clear()
 		_hello()
@@ -134,8 +136,8 @@ func _drop() -> void:
 
 
 func _launch_app() -> void:
-	# 프로그램이 꺼져 있으면 한 번 켜 준다 (설정에서 끌 수 있음)
-	if _launched or not bool(cfg.get("autostart", true)):
+	# 게임을 켰을 때 프로그램이 꺼져 있으면 한 번 켜 준다 (설정에서 끌 수 있음). 나중에 사람이 끈 것은 다시 안 켠다.
+	if _launched or _seen or not bool(cfg.get("autostart", true)):
 		return
 	_launched = true
 	var exe := str(cfg.get("exe", ""))

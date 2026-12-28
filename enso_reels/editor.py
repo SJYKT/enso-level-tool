@@ -28,7 +28,7 @@ class Editor(QWidget):
         super().__init__()
         self.ctl, self.play = ctl, play
         self.lay = Layout.from_dict(copy.deepcopy(ctl.settings.layout))
-        self.edit = self._first_edit()
+        self.edit = Edit.of(play)
         self._loading = False
         ctl.busy.add(play.dir)
         self.setObjectName("root")
@@ -69,14 +69,6 @@ class Editor(QWidget):
         self._look_changed()
         self._make_state(play.id)
         self.player.seek(self.edit.start)
-
-    def _first_edit(self) -> Edit:
-        e = Edit.auto(self.play)
-        saved = self.play.edit or {}
-        if saved.get("end"):
-            e.start, e.end = float(saved["start"]), float(saved["end"])
-            e.cuts = [list(c) for c in saved.get("cuts") or []]
-        return e
 
     # ------------------------------------------------------------ 화면 만들기
     def _side(self) -> QWidget:

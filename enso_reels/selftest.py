@@ -65,6 +65,18 @@ def check_files(out) -> None:
     assert panel.font_family().startswith("Pretendard"), panel.font_family()
 
 
+def check_link(out) -> None:
+    """관리자 권한으로 다시 켜져서 게임 폴더에 쓰고 지우는지."""
+    from . import link
+    with tempfile.TemporaryDirectory() as d:
+        game = os.path.join(d, "게임 폴더")
+        os.makedirs(game)
+        open(os.path.join(game, link.EXE), "wb").close()
+        put = link._run_as_admin if sys.platform == "win32" else lambda g, on: link.write_override(g, on) or True
+        assert put(game, True) and link.is_linked(game), os.listdir(game)
+        assert put(game, False) and os.listdir(game) == [link.EXE], os.listdir(game)
+
+
 def check_reel(out) -> None:
     from enso_tool import media
 
@@ -116,7 +128,7 @@ def check_windows(out) -> None:
         win.close()
 
 
-CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("릴스 만들기", check_reel), ("창", check_windows)]
+CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("릴스 만들기", check_reel), ("창", check_windows)]
 
 
 def main(argv: list[str]) -> int:
@@ -143,6 +155,6 @@ def main(argv: list[str]) -> int:
     base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
     with open(os.path.join(base, "selftest.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    if sys.stdout is not None:
+    if not getattr(sys, "frozen", False):       # 묶은 exe 는 콘솔이 없다
         print("\n".join(lines))
     return 0 if ok else 1

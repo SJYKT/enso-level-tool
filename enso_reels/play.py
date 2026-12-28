@@ -159,6 +159,15 @@ class Edit:
         a, b = play.auto_range()
         return cls(start=a, end=b, **kw).fit_hold(play)
 
+    @classmethod
+    def of(cls, play: Play, **kw) -> "Edit":
+        """편집 창에서 잘라 둔 것이 있으면 그대로, 없으면 자동."""
+        e, old = cls.auto(play, **kw), play.edit
+        if old.get("end"):
+            e.start, e.end = float(old["start"]), float(old["end"])
+            e.cuts = [list(c) for c in old.get("cuts") or []]
+        return e.fit_hold(play)
+
     def fit_hold(self, play: Play) -> "Edit":
         """클리어 화면에서 끝날 때만 마지막 화면을 멈춰서 조금 더 보여 준다."""
         self.hold = HOLD if play.clear is not None and self.end >= play.clear + 1 else 0.0

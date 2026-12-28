@@ -81,7 +81,8 @@ class BridgeServer(QObject):
             return
         if e == "hello":
             if self._game is not None and self._game is not s:
-                self._game.abort()
+                s.abort()           # 게임을 또 켠 것 (ensz 더블클릭 등). 하던 판이 먼저고, 앞의 것이 꺼지면 다시 말을 건다
+                return
             self._game = s
             self.hello = d
             self.clock = ClockMap()

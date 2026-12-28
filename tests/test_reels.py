@@ -69,6 +69,10 @@ def test_auto_range_starts_before_song_and_ends_on_result():
     # 클리어 화면 전에 끝나면 마지막 화면을 멈춰 두지 않는다
     e.end = 12.0
     assert e.fit_hold(p).hold == 0
+    # 편집 창에서 잘라 둔 판은 그 모양 그대로
+    f = Edit.of(play(edit={"start": 3.0, "end": 9.0, "cuts": [[5.0, 6.0]]}))
+    assert (f.start, f.end, f.cuts, f.hold) == (3.0, 9.0, [[5.0, 6.0]], 0)
+    assert Edit.of(p) == Edit.auto(p)
     # 판정 기록이 없는 영상은 곡 길이로 끝을 정한다
     q = play(clear=None, pauses=[], song=[[2.0, 0.0]])
     assert Edit.auto(q).end == pytest.approx(2 + 23 + RESULT_SECONDS)
@@ -335,6 +339,16 @@ def test_keeps_latest_five(rig, app):
     assert c.take.folder == c.store.all()[0].dir
 
 
+def test_other_videos_do_not_push_out_recordings(home):
+    st = Store(str(home / "rec"))
+    for i in range(6):
+        d = st.new_folder()
+        play(dir=d, id=str(i), video="play.mkv" if i % 2 else str(home / "x.mp4")).save()
+    st.prune(2)
+    left = [p.id for p in st.all()]
+    assert left == ["5", "4", "3", "2"]
+
+
 def test_make_from_game_button(rig, app, monkeypatch):
     c, g, root = rig
     jobs = []
@@ -358,6 +372,15 @@ def test_make_from_game_button(rig, app, monkeypatch):
     assert jobs[0].play.title == "곡"
     assert [m["state"] for m in g.got if m["e"] == "make"][0] == "work"
     assert c.store.all()[0].made == str(root)
+
+
+def test_second_game_does_not_stop_the_first(rig, app):
+    c, g, _root = rig
+    play_one(app, c, g, clear=False)
+    other = Game(app, c.server._srv.serverPort())
+    other.say("hello", pid=2, hwnd="3", win=[1280, 720, 0], game="0.7.1")
+    assert wait(app, lambda: other.s.state() == QTcpSocket.SocketState.UnconnectedState)
+    assert c.recording and c.server.hello["pid"] == 1
 
 
 def test_lost_connection_midplay_drops_recording(rig, app):

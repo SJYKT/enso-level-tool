@@ -26,7 +26,15 @@ jobs:
           done
           exit 1
       - run: pip install -r requirements-reels.txt pytest
-      - run: python -m pytest -q tests
+      - name: Tests
+        shell: bash
+        run: |
+          python -m pytest -q tests 2>&1 | tee /tmp/pytest.txt || {
+            t=$(grep -E "^(E  |FAILED|ERROR)" /tmp/pytest.txt | head -40)
+            t=${t//'%'/'%25'}
+            echo "::error title=pytest::${t//$'\n'/'%0A'}"
+            exit 1
+          }
 
   build:
     needs: test

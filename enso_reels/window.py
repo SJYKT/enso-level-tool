@@ -109,6 +109,8 @@ class PlayRow(QWidget):
             bits.append(f"DP {r.get('dp', 0)}")
             bits.append(f"{float(r.get('acc') or 0):.2f}%")
             bits.append(f"{r.get('max', 0)}x")
+        elif not p.has_stats:
+            bits.append("따로 녹화한 영상")
         bits.append(p.created[5:16].replace("-", "/").replace("T", " "))
         return "  ·  ".join(bits)
 

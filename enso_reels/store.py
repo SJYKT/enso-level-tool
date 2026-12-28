@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as _dt
 import os
 import shutil
+import time
 
 from .paths import recordings_dir
 from .play import FILE, Play
@@ -14,14 +15,13 @@ class Store:
         self.root = root or recordings_dir()
 
     def new_folder(self) -> str:
-        os.makedirs(self.root, exist_ok=True)
-        base = f"{_dt.datetime.now():%Y%m%d_%H%M%S}"
-        name, i = base, 2
-        while os.path.exists(os.path.join(self.root, name)):
-            name, i = f"{base}_{i}", i + 1
-        path = os.path.join(self.root, name)
-        os.makedirs(path)
-        return path
+        """이름 순서 = 녹화한 순서."""
+        while True:
+            path = os.path.join(self.root, f"{_dt.datetime.now():%Y%m%d_%H%M%S_%f}"[:-3])
+            if not os.path.exists(path):
+                os.makedirs(path)
+                return path
+            time.sleep(0.001)
 
     def _folders(self) -> list[str]:
         try:
@@ -46,14 +46,14 @@ class Store:
         shutil.rmtree(folder, ignore_errors=True)
 
     def prune(self, keep: int, busy=()) -> None:
-        """keep 개만 남기고 오래된 것부터 지운다. busy = 지금 쓰는 중인 폴더."""
-        n = 0
-        for f in self._folders():
-            if not os.path.isfile(os.path.join(f, FILE)):
-                continue
-            n += 1
-            if n > keep and f not in busy:
-                self.delete(f)
+        """keep 개만 남기고 오래된 것부터 지운다. busy = 지금 쓰는 중인 폴더.
+        따로 녹화한 영상으로 만든 것은 (영상은 다른 곳에 있어서) 따로 센다."""
+        n = {True: 0, False: 0}
+        for p in self.all():
+            own = not os.path.isabs(p.video)
+            n[own] += 1
+            if n[own] > keep and p.dir not in busy:
+                self.delete(p.dir)
 
     def clean(self, busy=()) -> None:
         """끝까지 저장되지 못한 녹화(프로그램이 중간에 꺼진 경우)를 지운다."""
