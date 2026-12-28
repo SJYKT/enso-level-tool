@@ -26,6 +26,12 @@ jobs:
           done
           exit 1
       - run: pip install -r requirements-reels.txt pytest
+      - name: Download Godot (runs the reels bridge script in a fake game)
+        run: |
+          v=4.8-stable
+          curl -fsSL --retry 3 -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/$v/Godot_v${v}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          echo "GODOT=/tmp/godot/Godot_v${v}_linux.x86_64" >> "$GITHUB_ENV"
       - name: Tests
         shell: bash
         run: |
@@ -35,6 +41,7 @@ jobs:
             echo "::error title=pytest::${t//$'\n'/'%0A'}"
             exit 1
           }
+          echo "::notice title=pytest::$(tail -1 /tmp/pytest.txt)"
 
   build:
     needs: test

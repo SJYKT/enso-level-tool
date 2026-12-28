@@ -2,6 +2,9 @@
 import json
 import os
 import re
+import shutil
+import socket
+import subprocess
 import time
 
 import numpy as np
@@ -27,6 +30,9 @@ from enso_reels.store import Store  # noqa: E402
 from enso_reels.timeline import merge  # noqa: E402
 from enso_reels.wasapi import join_packets  # noqa: E402
 from enso_tool import media  # noqa: E402
+
+
+GODOT = os.environ.get("GODOT") or shutil.which("godot4") or shutil.which("godot")
 
 
 @pytest.fixture(scope="session")
@@ -188,12 +194,31 @@ def test_bridge_matches_app():
     assert link.SCRIPT.endswith(".gd") and src.startswith("extends Node")
 
 
-def test_bridge_waits_while_the_scene_changes():
-    """나가기·다시 하기를 누른 프레임에는 장면이 비어 있다. 배포판 게임은 빈 장면을 건드리면 오류 없이 꺼진다."""
-    src = open(paths.data_file("bridge", link.SCRIPT), encoding="utf-8").read()
-    frame = src.split("func _process(")[1].split("\nfunc ")[0]
-    guard = frame.index("if get_tree().current_scene == null:\n\t\treturn")
-    assert guard < frame.index("_watch_scene()") < frame.index("_watch_play()") < frame.index("_update_ui()")
+@pytest.mark.skipif(not GODOT, reason="Godot 이 없음")
+def test_bridge_never_touches_a_missing_scene(home):
+    """나가기·다시 하기·실패·클리어로 장면이 바뀌는 프레임에도 오류가 없어야 한다. (배포판 게임은 오류 대신 꺼진다)"""
+    game = home / "game"
+    shutil.copytree(os.path.join(os.path.dirname(__file__), "fake_game"), game)
+    shutil.copy(paths.data_file("bridge", link.SCRIPT), game)
+    user = home / "home" / "godot" / "app_userdata" / "ENSO"
+    user.mkdir(parents=True)
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        srv.settimeout(20)
+        (user / link.CONFIG).write_text(json.dumps({"port": srv.getsockname()[1], "exe": ""}))
+        p = subprocess.Popen([GODOT, "--headless", "--path", str(game)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            conn, _ = srv.accept()
+            conn.settimeout(20)
+            got = [json.loads(x) for x in b"".join(iter(lambda: conn.recv(65536), b"")).splitlines()]
+            out = p.communicate(timeout=20)[0].decode("utf-8", "replace")
+        finally:
+            p.kill()
+    assert "DONE" in out and "SCRIPT ERROR" not in out and "BUTTON 방금 플레이 릴스로 제작" in out, out[-3000:]
+    assert [d["why"] for d in got if d["e"] == "end"] == ["quit", "restart", "fail", "quit", "quit"]
+    names = [d["e"] for d in got]
+    assert (names.count("start"), names.count("clear"), names.count("leave"), names.count("make")) == (8, 3, 3, 1)
+    assert all(d["back"] == {"kind": "movie", "amount": pytest.approx(0.2 * 0.386, abs=1e-3), "sway": False}
+               for d in got if d["e"] == "song")
 
 
 # ------------------------------------------------------------ 배치
