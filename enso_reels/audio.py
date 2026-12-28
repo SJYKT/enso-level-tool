@@ -1,0 +1,144 @@
+"""릴스에 들어갈 소리: 녹음에서 남길 구간만 이어 붙이고, 크기 맞추기·페이드까지."""
+from __future__ import annotations
+
+import os
+import re
+
+import numpy as np
+
+from enso_tool import media
+
+from .play import Edit, Play
+
+RATE = 48000
+JOIN = 0.012            # 자른 곳에서 '틱' 소리가 안 나게 겹치는 길이
+TARGET_LUFS = -14.0     # 인스타그램에서 다른 릴스와 비슷하게 들리는 크기
+PEAK = 0.89             # -1 dBFS
+
+
+def decode(path: str, start: float = 0.0, length: float | None = None, rate: float = 1.0) -> np.ndarray:
+    """파일의 소리 → float32 스테레오 48kHz. rate 는 배속 플레이용 (게임처럼 음 높이도 같이 바뀐다)."""
+    args = [media._bin("ffmpeg"), "-v", "error"]
+    if start > 0:
+        args += ["-ss", f"{start:.6f}"]
+    args += ["-i", path, "-vn", "-map", "0:a:0"]
+    if rate != 1:
+        args += ["-af", f"aresample={RATE},asetrate={int(round(RATE * rate))},aresample={RATE}"]
+    if length is not None:
+        args += ["-t", f"{length:.6f}"]
+    r = media._run([*args, "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"])
+    if r.returncode != 0:
+        raise RuntimeError("소리를 읽지 못했어요: " + r.stderr.decode("utf-8", "replace")[-300:])
+    return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
+
+
+def loudness(a: np.ndarray) -> float | None:
+    """EBU R128 전체 크기 (LUFS). 무음이면 None."""
+    if len(a) < RATE // 2:
+        return None
+    r = media._run([media._bin("ffmpeg"), "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(RATE), "-ac", "2",
+                    "-i", "-", "-af", "ebur128=framelog=quiet", "-f", "null", "-"], input=a.tobytes())
+    m = re.findall(r"I:\s+(-?[\d.]+|-inf) LUFS", r.stderr.decode("utf-8", "replace"))
+    if not m or m[-1] == "-inf" or float(m[-1]) <= -69:
+        return None
+    return float(m[-1])
+
+
+def source(play: Play) -> np.ndarray:
+    """녹화 시간 0초부터의 소리 전체. 녹음이 없으면 레벨 음원을 곡이 시작한 자리에 놓는다."""
+    n = int(round(play.duration * RATE))
+    out = np.zeros((n, 2), np.float32)
+    if play.has_audio:
+        a = decode(play.video_path)
+        out[:min(n, len(a))] = a[:n]
+        return out
+    song = play.chart.get("song") or ""
+    at = play.song_start
+    if at is None or not os.path.isfile(song):
+        return out
+    # 일시정지마다 곡이 밀리므로 멈춘 곳에서 끊어서 놓는다
+    a = decode(song, rate=play.rate or 1.0)
+    end = play.clear if play.clear is not None else play.duration
+    marks = [at] + [b for _, b in play.pauses if b > at]
+    stops = [p for p, b in play.pauses if b > at] + [end]
+    used = 0.0
+    for x, y in zip(marks, stops):
+        i, j = int(round(x * RATE)), int(round(y * RATE))
+        k = int(round(used * RATE))
+        m = max(0, min(j, n) - max(i, 0), 0)
+        m = min(m, len(a) - k)
+        if m > 0:
+            out[max(i, 0):max(i, 0) + m] = a[k:k + m]
+        used += y - x
+    return out
+
+
+def build(play: Play, edit: Edit, segments, *, level: bool = True, src: np.ndarray | None = None) -> np.ndarray:
+    """릴스 길이(남는 구간 + 마지막 화면)에 딱 맞는 소리."""
+    a = source(play) if src is None else src
+    parts = []
+    n_join = int(JOIN * RATE)
+    total = 0
+    at = 0.0
+    for x, y in segments:
+        i = int(round(x * RATE))
+        # 길이는 영상과 똑같이 누적 시간으로 맞춘다
+        m = int(round((at + y - x) * RATE)) - total
+        at += y - x
+        seg = np.zeros((m, 2), np.float32)
+        s = a[max(0, i):max(0, i + m)]
+        off = max(0, -i)
+        seg[off:off + len(s)] = s[:m - off]
+        if parts and n_join and m > n_join:          # 앞 구간 끝과 짧게 겹쳐 잇기
+            ramp = np.linspace(0, 1, n_join, dtype=np.float32)[:, None]
+            seg[:n_join] *= ramp
+            k = min(n_join, len(parts[-1]))
+            parts[-1][-k:] *= ramp[::-1][-k:]
+        parts.append(seg)
+        total += m
+    out = np.concatenate(parts) if parts else np.zeros((0, 2), np.float32)
+    hold = int(round((at + edit.hold) * RATE)) - total
+    if hold > 0:
+        out = np.concatenate([out, np.zeros((hold, 2), np.float32)])
+    if not len(out):
+        return out
+    gain = 1.0
+    if level:
+        now = loudness(out)
+        if now is not None:
+            gain = 10 ** (min(24.0, TARGET_LUFS - now) / 20)
+    gain *= max(0.0, edit.volume)
+    top = float(np.abs(out).max())
+    if top * gain > PEAK:
+        out = _limit(out * gain)
+    else:
+        out *= gain
+    _fade(out, edit.fade_in, edit.fade_out, hold)
+    return out
+
+
+def _limit(a: np.ndarray) -> np.ndarray:
+    """순간적으로 큰 곳만 눌러서 PEAK 을 안 넘게 한다 (5ms 칸마다 필요한 만큼, 앞뒤로 부드럽게)."""
+    block = RATE // 200
+    n = -(-len(a) // block)
+    pad = np.zeros((n * block, 2), np.float32)
+    pad[:len(a)] = a
+    peak = np.abs(pad).reshape(n, -1).max(axis=1)
+    g = np.minimum(1.0, PEAK / np.maximum(peak, 1e-9))
+    wide = np.pad(g, 12, mode="edge")
+    low = np.min(np.lib.stride_tricks.sliding_window_view(wide, 13), axis=1)      # 앞뒤 60ms 안에서 가장 작은 값
+    kernel = np.hanning(15)[1:-1]
+    smooth = np.convolve(low, kernel / kernel.sum(), mode="valid")[:n]            # 부드럽게 해도 원래 필요한 값보다 크지 않다
+    x = (np.arange(len(a)) + 0.5) / block - 0.5
+    out = a * np.interp(x, np.arange(n), smooth).astype(np.float32)[:, None]
+    return np.clip(out, -PEAK, PEAK, out=out)
+
+
+def _fade(a: np.ndarray, fade_in: float, fade_out: float, silent_tail: int = 0) -> None:
+    n = min(len(a), int(fade_in * RATE))
+    if n > 1:
+        a[:n] *= np.linspace(0, 1, n, dtype=np.float32)[:, None]
+    end = len(a) - max(0, silent_tail)
+    n = min(end, int(fade_out * RATE))
+    if n > 1:
+        a[end - n:end] *= np.linspace(1, 0, n, dtype=np.float32)[:, None]

@@ -1,0 +1,57 @@
+"""프로그램 시작."""
+from __future__ import annotations
+
+import sys
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if any(a.startswith("--link-") for a in argv):
+        from .link import admin_main
+        return admin_main(argv)
+
+    from PySide6.QtWidgets import QApplication
+
+    from . import APP_NAME, APP_TITLE, link
+    from .controller import Controller
+    from .server import BridgeServer, ask_running_to_show
+    from .settings import Settings
+    from .store import Store
+    from .ui import app_icon, apply_style
+    from .window import MainWindow, error_box
+
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("enso.reels")
+    app = QApplication([APP_NAME])
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_TITLE)
+    app.setQuitOnLastWindowClosed(False)
+    server = BridgeServer()
+    if not server.listen():             # 이미 켜져 있으면 그 창을 띄우고 끝
+        if ask_running_to_show(server.port):
+            return 0
+        error_box("다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요.")
+        return 1
+    apply_style(app)
+    app.setWindowIcon(app_icon())
+    settings = Settings.load()
+    found = link.find_game_dir(settings.game_dir)
+    if found != settings.game_dir:
+        settings.game_dir = found
+        settings.save()
+    if link.is_linked(found):           # 프로그램을 새 버전으로 바꿨으면 게임에 넣는 코드도 맞춘다
+        link.write_script(settings.start_with_game, settings.show_dp)
+    store = Store()
+    store.clean()
+    ctl = Controller(settings, server, store)
+    win = MainWindow(ctl)
+    if "--tray" not in argv:
+        win.show()
+    code = app.exec()
+    server.close()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
