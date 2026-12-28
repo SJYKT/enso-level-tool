@@ -3,42 +3,44 @@ on: pull_request
 jobs:
   hang:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         way: [old, new]
+        kind: [silent, slow]
     env:
       PKGS: ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libpulse0
     steps:
-      - name: Try with a mirror that hangs at first
+      - name: Try while the first mirror in the list hangs
         shell: bash
         run: |
           out=/tmp/out.txt; : > $out
           say() { echo "$*" | tee -a $out; }
-          say "$(. /etc/os-release; echo $PRETTY_NAME), $(apt-get --version | head -1), $(timeout --version | head -1), $(sudo --version | head -1)"
-          say "sources: $(cat /etc/apt/apt-mirrors.txt 2>/dev/null | tr '\n' ' ') / $(grep -rhE '^(URIs:|deb )' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | sort | uniq | head -5 | tr '\n' ' ')"
-          python3 -c "
-          import socket, time
-          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', 8099)); s.listen(50); keep = []
-          while True: keep.append(s.accept())
-          " & sleep 1
-          sudo cp -r /etc/apt /tmp/apt.good
-          sudo rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
-          echo "deb http://127.0.0.1:8099/ubuntu $(. /etc/os-release; echo $VERSION_CODENAME) main universe" | sudo tee /etc/apt/sources.list >/dev/null
-          good() { sudo rm -rf /etc/apt; sudo cp -r /tmp/apt.good /etc/apt; }
+          cat > /tmp/hole.py <<'P'
+          import socket, sys, threading, time
+          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 8099)); s.listen(50)
+          keep = []
+          def drip(c):
+              try:
+                  c.recv(4096); c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5000000\r\n\r\n")
+                  while True: c.sendall(b"x"); time.sleep(5)
+              except OSError: pass
+          while True:
+              c = s.accept()[0]; keep.append(c)
+              if sys.argv[1] == "slow": threading.Thread(target=drip, args=(c,), daemon=True).start()
+          P
+          python3 /tmp/hole.py ${{ matrix.kind }} & sleep 1
+          sudo sed -i '1s#^[^[:space:]]*#http://127.0.0.1:8099/ubuntu/#' /etc/apt/apt-mirrors.txt
+          say "mirrors: $(tr '\n' ' ' < /etc/apt/apt-mirrors.txt)"
           for i in 1 2 3; do
             a=$(date +%s); code=0
-            if [ ${{ matrix.way }} = old ]; then
-              timeout 40 sh -c "sudo apt-get update && sudo apt-get install -y $PKGS" > /tmp/log$i 2>&1 || code=$?
-            else
-              { sudo timeout -k 5 40 sh -c "apt-get update && apt-get install -y --download-only $PKGS" && sudo apt-get install -y $PKGS; } > /tmp/log$i 2>&1 || code=$?
-            fi
-            say "try $i: exit $code after $(( $(date +%s) - a ))s | $(tail -2 /tmp/log$i | tr '\n' ' ' | cut -c1-300)"
-            say "   still running: $(ps -eo user,pid,etimes,args | grep '[a]pt-get' | grep -v 'grep\|bash' | cut -c1-110 | tr '\n' ';')"
+            if [ ${{ matrix.way }} = old ]; then n=300; else n=120; fi
+            timeout $n sh -c "sudo apt-get update && sudo apt-get install -y $PKGS" > /tmp/log$i 2>&1 || code=$?
+            say "try $i: exit $code after $(( $(date +%s) - a ))s | $(grep -vE '^(Get|Hit|Selecting|Preparing|Unpacking|Setting|Processing)' /tmp/log$i | grep . | head -4 | tr '\n' ' ' | cut -c1-420)"
             [ $code = 0 ] && break
-            [ $i = 1 ] && good && say "   (mirror works again from here)"
-            sleep 3
+            [ ${{ matrix.way }} = new ] && sudo sed -i 1d /etc/apt/apt-mirrors.txt
+            sleep 10
           done
           say "ffmpeg: $(ffmpeg -version 2>/dev/null | head -1 | cut -c1-40)"
-          t=$(cat $out); t=${t//'%'/'%25'}; echo "::notice title=${{ matrix.way }}::${t//$'\n'/'%0A'}"
+          t=$(cat $out); t=${t//'%'/'%25'}; echo "::notice title=${{ matrix.way }} ${{ matrix.kind }}::${t//$'\n'/'%0A'}"
