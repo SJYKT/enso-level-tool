@@ -71,12 +71,41 @@ def notice(title, text, kind="notice"):
     print(f"::{kind} title={title}::{text}", flush=True)
 
 
+def with_adapter(n):
+    """그래픽카드가 없는 러너용: 소프트웨어 어댑터를 번호로 골라서 쓴다."""
+    real = recorder.capture_args
+
+    def args(m, t):
+        head = ["-init_hw_device", f"d3d11va=dx:{n}", "-filter_hw_device", "dx"] if m.capture in ("wgc", "dda") else []
+        return head + real(m, t)
+    recorder.capture_args = args
+    return real
+
+
+def raw_log(target, name):
+    m = recorder.method_by_name(name)
+    r = media._run([media._bin("ffmpeg"), "-hide_banner", "-loglevel", "verbose", "-nostats",
+                    *recorder.capture_args(m, target), "-t", "0.5", "-f", "null", "-"], timeout=20)
+    lines = [x for x in r.stderr.decode("utf-8", "replace").splitlines() if not recorder._STAMP.match(x)]
+    return "\n".join(lines)[-3500:]
+
+
 def work(win, target, out):
+    for n in (None, 0, 1):
+        real = with_adapter(n) if n is not None else recorder.capture_args
+        for name in ("wgc-x264", "dda-x264"):
+            ok, why = recorder.probe_method(target, recorder.method_by_name(name))
+            out.append((f"어댑터 {n} {name} {'OK' if ok else 'no'}", why if ok else raw_log(target, name)))
+            if ok:
+                break
+        if ok:
+            break
+        recorder.capture_args = real
     lines = []
     ok = {}
     for m in recorder.methods():
         ok[m.name], why = recorder.probe_method(target, m)
-        lines.append(f"{m.name}: {'OK' if ok[m.name] else 'no'} {why[-230:]}")
+        lines.append(f"{m.name}: {'OK' if ok[m.name] else 'no'} {why[-300:]}")
     out.append(("녹화 방법", "\n".join(lines)))
     first = next((n for n, good in ok.items() if good), None)
     if first is None:

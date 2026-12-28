@@ -281,7 +281,7 @@ class Game:
 @pytest.fixture
 def rig(app, home, monkeypatch):
     monkeypatch.setattr(ctl_mod, "Recorder", FakeRecorder)
-    monkeypatch.setattr(ctl_mod, "find_method", lambda t, first="", log=None: methods()[0])
+    monkeypatch.setattr(ctl_mod, "find_method", lambda *a: methods()[0])
     monkeypatch.setattr(ctl_mod, "RESULT_SECONDS", 0.05)
     FakeRecorder.made = []
     sv = server.BridgeServer(0)

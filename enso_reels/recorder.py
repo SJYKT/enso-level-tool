@@ -62,19 +62,24 @@ _ENC = {
 }
 
 
-def methods() -> list[Method]:
-    """좋은 순서대로 해 볼 녹화 방법."""
+def methods(screen: bool = False) -> list[Method]:
+    """좋은 순서대로 해 볼 녹화 방법. wgc 는 창만, dda 는 화면에서 창 자리를 잘라서 녹화한다 (screen 이면 dda 먼저)."""
     if not WIN:
         return [Method("x11-x264", "x11", False, _ENC["x264"])]
-    out = [Method(f"wgc-{k}-gpu", "wgc", True, _ENC[k]) for k in ("nvenc", "amf")]
-    out += [Method(f"wgc-{k}", "wgc", False, _ENC[k]) for k in ("nvenc", "amf", "qsv", "mf", "x264")]
-    out += [Method(f"dda-{k}", "dda", False, _ENC[k]) for k in ("nvenc", "amf", "qsv", "x264")]
-    out += [Method("gdi-x264", "gdi", False, _ENC["x264"])]
-    return out
+    by = {c: [Method(f"{c}-{k}-gpu", c, True, _ENC[k]) for k in ("nvenc", "amf")]
+          + [Method(f"{c}-{k}", c, False, _ENC[k]) for k in ("nvenc", "amf", "qsv", "mf", "x264")]
+          for c in ("wgc", "dda")}
+    order = by["dda"] + by["wgc"] if screen else by["wgc"] + by["dda"]
+    return [*order, Method("gdi-x264", "gdi", False, _ENC["x264"])]
 
 
 def method_by_name(name: str) -> Method | None:
     return next((m for m in methods() if m.name == name), None)
+
+
+def shows_border() -> bool:
+    """창만 녹화할 때 Windows 가 창 둘레에 노란 테두리를 그리는지 (Windows 10 에서는 못 끈다)."""
+    return WIN and sys.getwindowsversion().build < 20348
 
 
 def _client_origin(hwnd: int) -> tuple[int, int]:
@@ -118,7 +123,8 @@ def capture_args(m: Method, t: Target) -> list[str]:
         i, l, top = _monitor_of(x + 1, y + 1)
         src = (f"ddagrab=output_idx={i}:framerate={FPS}:draw_mouse=1:offset_x={max(0, x - l)}"
                f":offset_y={max(0, y - top)}:video_size={t.width // 2 * 2}x{t.height // 2 * 2}")
-        return ["-filter_complex", f"{src},{_CLOCK},fps={FPS},hwdownload,format=bgra,{to_yuv}"]
+        tail = "" if m.gpu else f",hwdownload,format=bgra,{to_yuv}"
+        return ["-filter_complex", f"{src},{_CLOCK},fps={FPS}{tail}"]
     if m.capture == "gdi":
         x, y = _client_origin(t.hwnd)
         return ["-f", "gdigrab", "-framerate", str(FPS), "-draw_mouse", "1", "-offset_x", str(x), "-offset_y", str(y),
@@ -194,6 +200,8 @@ class VideoRecorder:
 
 def probe_method(target: Target, m: Method, seconds: float = 0.6) -> tuple[bool, str]:
     """그 방법으로 정말 녹화가 되는지 짧게 돌려 본다."""
+    if m.capture == "dda" and m.gpu and (t := target.out_size()) != (target.width // 2 * 2, target.height // 2 * 2):
+        return False, f"{t[0]}x{t[1]} 로 줄여야 해서 건너뜀"
     args = [media._bin("ffmpeg"), "-hide_banner", "-loglevel", "info", "-nostats",
             *capture_args(m, target), "-t", str(seconds), *_encode_args(m), "-f", "null", "-"]
     try:
@@ -204,13 +212,22 @@ def probe_method(target: Target, m: Method, seconds: float = 0.6) -> tuple[bool,
     n = len(_STAMP.findall(err))
     if r.returncode == 0 and n > 0:
         return True, f"{n} frames"
-    lines = [x for x in err.splitlines() if x.strip() and not _STAMP.match(x)]
-    return False, " / ".join(lines[-4:])[-400:]
+    return False, " / ".join(reasons(err)[-4:])[-500:]
 
 
-def find_method(target: Target, first: str = "", log=None) -> Method | None:
+_NOISE = re.compile(r"^(frame=|Conversion failed|Stream mapping|Press \[q\]|Input #|Output #|  )|Nothing was written"
+                    r"|Terminating thread|^\[out#")
+
+
+def reasons(log: str) -> list[str]:
+    """ffmpeg 기록에서 왜 안 됐는지 알 수 있는 줄만."""
+    lines = [x.rstrip() for x in log.splitlines()]
+    return [re.sub(r" @ [0-9a-fx]+\]", "]", x) for x in lines if x and not _STAMP.match(x) and not _NOISE.search(x)]
+
+
+def find_method(target: Target, first: str = "", log=None, screen: bool = False) -> Method | None:
     """이 PC 에서 되는 가장 좋은 방법."""
-    order = sorted(methods(), key=lambda m: m.name != first)
+    order = sorted(methods(screen), key=lambda m: m.name != first)
     for m in order:
         ok, why = probe_method(target, m)
         if log:
@@ -281,6 +298,7 @@ class Recorded:
     height: int
     has_audio: bool
     audio_error: str = ""
+    black: bool = False     # 화면이 통째로 까맣게 찍혔다
 
 
 class RecordError(RuntimeError):
@@ -315,7 +333,7 @@ class Recorder:
         self.audio.stop()
         t0 = self.video.t0()
         if not ok or t0 is None:
-            raise RecordError("화면 녹화가 안 됐어요: " + " / ".join(self.video.log[-3:])[-300:])
+            raise RecordError("화면 녹화가 안 됐어요: " + " / ".join(reasons("\n".join(self.video.log))[-3:])[-300:])
         src, out = self.video.path, os.path.join(self.folder, VIDEO)
         pr = media.probe(src)
         dur = pr.duration_ms / 1000
@@ -332,4 +350,15 @@ class Recorder:
         for f in (src, wav):
             if os.path.isfile(f):
                 os.remove(f)
-        return Recorded(out, t0, dur, pr.width, pr.height, has_audio, self.audio.error)
+        return Recorded(out, t0, dur, pr.width, pr.height, has_audio, self.audio.error, is_black(out, dur))
+
+
+def is_black(path: str, seconds: float) -> bool:
+    """군데군데 봐서 전부 까만지 (전체 화면 방식에 따라 창 녹화가 까맣게 되는 PC 가 있다)."""
+    for k in (0.5, 0.8, 0.3, 0.65):
+        r = media._run([media._bin("ffmpeg"), "-v", "error", "-ss", f"{seconds * k:.2f}", "-i", path, "-frames:v", "1",
+                        "-vf", "scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-"])
+        a = np.frombuffer(r.stdout, np.uint8)
+        if not len(a) or a.max() > 8:
+            return False
+    return True

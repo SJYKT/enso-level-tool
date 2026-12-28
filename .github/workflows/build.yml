@@ -109,10 +109,15 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist/ENSO Reels/ENSO Reels.exe" -ArgumentList "--selftest" -Wait -PassThru
-          $t = Get-Content "dist/ENSO Reels/selftest.txt" -Raw -Encoding utf8
+          $f = "dist/ENSO Reels/selftest.txt"
+          $t = "no selftest.txt"
+          if (Test-Path $f) { $t = Get-Content $f -Raw -Encoding utf8; Remove-Item $f }
           Write-Host $t
-          Remove-Item "dist/ENSO Reels/selftest.txt"
-          if ($p.ExitCode -ne 0) { Write-Host "::error title=selftest::$($t.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A"))"; exit 1 }
+          if ($p.ExitCode -ne 0) {
+            $t = "exit $($p.ExitCode)`n$t".Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
+            Write-Host "::error title=selftest::$t"
+            exit 1
+          }
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path "dist/ENSO Reels" -DestinationPath ENSO-Reels-win64.zip

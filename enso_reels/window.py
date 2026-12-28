@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QH
 from . import APP_TITLE, __version__, link, paths
 from .controller import Controller, open_path
 from .play import Play
+from .recorder import shows_border
 from .ui import app_icon, button, card, clock_text, label, thumb
 
 DOT = {"on": "#5ad19a", "rec": "#ff4d5e", "off": "#6b7288", "wait": "#f2c04c", "error": "#ff7a6b"}
@@ -351,6 +352,9 @@ class SettingsDialog(QDialog):
         self.auto = self._check(v, "ENSO 를 켜면 이 프로그램도 같이 켜기", self.s.start_with_game)
         self.folder = self._check(v, "릴스를 다 만들면 폴더 열기", self.s.open_folder)
         self.level = self._check(v, "소리 크기를 다른 릴스와 비슷하게 맞추기", self.s.level_sound)
+        self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게 (창 위에 뜬 알림도 같이 찍혀요)",
+                                      self.s.screen_capture)
+        self.screen_cap.setVisible(shows_border() or self.s.screen_capture)
         v.addWidget(label("저장 위치", "muted"))
         row = QHBoxLayout()
         self.out = QLineEdit(self.s.out_dir)
@@ -412,11 +416,7 @@ class SettingsDialog(QDialog):
             self.out.setText(os.path.normpath(d))
 
     def _find(self) -> None:
-        self.s.encoder = {}
-        self.s.save()
-        if self.win.ctl.server.connected:
-            self.win.ctl.method = None
-            self.win.ctl._find(self.win.ctl._target(), skip_cache=True)
+        self.win.ctl.find_again()
         QMessageBox.information(self, APP_TITLE, "ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요.")
 
     def _log(self) -> None:
@@ -430,7 +430,11 @@ class SettingsDialog(QDialog):
         s.open_folder, s.level_sound = self.folder.isChecked(), self.level.isChecked()
         s.out_dir = self.out.text().strip() or paths.default_out_dir()
         s.handle = self.handle.text().strip()
+        other = s.screen_capture != self.screen_cap.isChecked()
+        s.screen_capture = self.screen_cap.isChecked()
         s.save()
+        if other:
+            self.win.ctl.find_again()
         self.win.ctl.apply_config()
         if link.is_linked(s.game_dir):
             link.write_script(s.start_with_game, s.show_dp)

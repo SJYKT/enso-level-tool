@@ -42,6 +42,7 @@ class Take:
     error: str = ""
     want_make: bool = False
     heard: bool = True          # 게임 소리가 녹음됐는지
+    black: bool = False         # 화면이 까맣게 녹화됐는지
     play: Play | None = None
 
 
@@ -159,6 +160,14 @@ class Controller(QObject):
         w = h.get("win") or [1920, 1080, 0]
         return Target(int(h.get("hwnd") or 0), int(h.get("pid") or 0), int(w[0]), int(w[1]))
 
+    def find_again(self) -> None:
+        """녹화 방법을 처음부터 다시 찾는다 (ENSO 가 꺼져 있으면 다음에 켤 때)."""
+        self.settings.encoder = {}
+        self.settings.save()
+        self.method, self.method_error = None, ""
+        if self.server.connected and not self.recording:
+            self._find(self._target(), skip_cache=True)
+
     def _find(self, target: Target, skip_cache: bool = False, then=None) -> None:
         if self._finding:
             return
@@ -181,7 +190,8 @@ class Controller(QObject):
             self.status_changed.emit()
             if m and then:
                 then()
-        self._thread(lambda: find_method(target, known, self.log), done)
+        screen = self.settings.screen_capture
+        self._thread(lambda: find_method(target, known, self.log, screen), done)
 
     # ------------------------------------------------------------ 게임 소식
     def _on_online(self, on: bool) -> None:
@@ -341,7 +351,7 @@ class Controller(QObject):
 
         def work():
             rec = take.recorder.finish()
-            take.heard = rec.has_audio
+            take.heard, take.black = rec.has_audio, rec.black
             return build_play(take, rec, clock.local, handle)
 
         def done(play, err):
@@ -358,6 +368,8 @@ class Controller(QObject):
                 if not take.heard:
                     self.log("녹음된 소리가 없어서 레벨 음원을 넣음" if play.has_audio else "소리 없이 저장됨")
                 self.log(f"저장: {play.title} {play.duration:.1f}초 {play.width}x{play.height}")
+                if take.black:
+                    self._was_black()
                 self.store.prune(self.settings.keep, self._in_use() | {take.folder})
                 if take.want_make:
                     self.make(play)
@@ -365,6 +377,14 @@ class Controller(QObject):
             self.plays_changed.emit()
             self.status_changed.emit()
         self._thread(work, done)
+
+    def _was_black(self) -> None:
+        """창 녹화가 까맣게 나오는 PC 면 다음 판부터 화면에서 잘라 녹화한다."""
+        self.log("화면이 까맣게 녹화됨")
+        self.notify.emit("화면이 까맣게 녹화됐어요", "다음 판부터 다른 방법으로 녹화해요. 또 그러면 게임을 창 모드로 바꿔 주세요.")
+        if not self.settings.screen_capture:
+            self.settings.screen_capture = True
+            self.find_again()
 
     def _in_use(self) -> set[str]:
         out = set(self.busy) | {p.dir for p, _, _ in self._queue}

@@ -16,6 +16,7 @@ class Settings:
     start_with_game: bool = True       # ENSO 를 켜면 이 프로그램도 켜기
     open_folder: bool = True           # 다 만들면 폴더 열기
     level_sound: bool = True           # 소리 크기 맞추기
+    screen_capture: bool = False       # 창 대신 화면에서 잘라 녹화 (Windows 10 의 노란 테두리를 피할 때)
     keep: int = 5                      # 남겨 둘 녹화 수
     handle: str = ""                   # 소개 글 @아이디 (비면 레벨 도구에 저장한 것)
     layout: dict = field(default_factory=dict)     # layout.Layout
