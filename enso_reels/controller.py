@@ -139,7 +139,10 @@ class Controller(QObject):
             except Exception as e:  # noqa: BLE001
                 res, err = None, e
                 self.log("".join(traceback.format_exception(e))[-1500:])
-            self._posted.emit(lambda: done(res, err))
+            try:
+                self._posted.emit(lambda: done(res, err))
+            except RuntimeError:            # 그새 프로그램을 껐다
+                pass
         threading.Thread(target=run, daemon=True).start()
 
     def apply_config(self) -> None:

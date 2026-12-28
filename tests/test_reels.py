@@ -10,16 +10,18 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtNetwork import QTcpSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from enso_reels import align, audio, dp, link, paths, server  # noqa: E402
+from enso_reels import align, audio, backdrop, dp, link, paths, server  # noqa: E402
+from enso_reels.backdrop import MOVIE, PHOTO, Backdrop  # noqa: E402
 from enso_reels import controller as ctl_mod  # noqa: E402
 from enso_reels.layout import BASIC, FILL, H, W, Layout  # noqa: E402
-from enso_reels.play import (HOLD, LATENCY, RESULT_SECONDS, Edit, Play, out_to_rec, rec_to_out, stat_changes,  # noqa: E402
-                             total)
+from enso_reels.play import (HOLD, LATENCY, RESULT_SECONDS, Edit, Play, frame_counts, out_to_rec,  # noqa: E402
+                             rec_to_out, stat_changes, total)
 from enso_reels.recorder import Recorded, Target, methods, write_wav  # noqa: E402
-from enso_reels.selftest import fake_play  # noqa: E402
+from enso_reels.selftest import fake_play, lavfi  # noqa: E402
 from enso_reels.settings import Settings  # noqa: E402
 from enso_reels.store import Store  # noqa: E402
 from enso_reels.timeline import merge  # noqa: E402
@@ -98,6 +100,15 @@ def test_song_position_moves_with_pause():
     assert p.song_to_t(5.0) == pytest.approx(9.0)
     fast = play(rate=2.0, song=[[2.0, 0.0]])
     assert fast.song_to_t(10.0) == pytest.approx(7.0)
+    for pos in (-1.0, 1.0, 5.0):
+        assert p.t_to_song(p.song_to_t(pos)) == pytest.approx(pos)
+    assert fast.t_to_song(7.0) == pytest.approx(10.0) and play(song=[]).t_to_song(3.0) is None
+
+
+def test_many_cuts_do_not_drift():
+    segs = [(i, i + 0.5083) for i in range(40)]
+    n = np.cumsum(frame_counts(segs)) / 60
+    assert np.abs(n - np.cumsum([b - a for a, b in segs])).max() <= 0.5 / 60 + 1e-9
 
 
 def test_stat_changes_cover_whole_reel():
@@ -303,11 +314,11 @@ def rig(app, home, monkeypatch):
 CHART = {"title": "곡", "diff": "hard", "bpm": 120, "stars": 5.0, "notes": 2, "length": 20.0}
 
 
-def play_one(app, c, g, clear=True):
+def play_one(app, c, g, clear=True, chart=CHART, **song):
     n = len(FakeRecorder.made)
-    g.say("start", chart=CHART, mods={"speed": 1.0})
+    g.say("start", chart=chart, mods={"speed": 1.0})
     assert wait(app, lambda: len(FakeRecorder.made) > n and c.recording)
-    g.say("song", pos=0.0, rate=1.0)
+    g.say("song", pos=0.0, rate=1.0, **song)
     g.say("hit", c=[1, 0, 0, 0, 0], combo=1, max=1, acc=100.0, dp=3)
     if clear:
         g.say("clear", c=[2, 0, 0, 0, 0], acc=100.0, score=1000000, dp=7, max=2, live=7)
@@ -330,6 +341,21 @@ def test_clear_is_saved_and_others_are_dropped(rig, app):
     g.s.disconnectFromHost()
     assert wait(app, lambda: not c.server.connected)
     assert len(c.store.all()) == 1
+
+
+def test_level_video_is_kept_with_the_recording(rig, app, tmp_path):
+    c, g, _root = rig
+    level = tmp_path / "level"
+    level.mkdir()
+    (level / "hard.enso").write_text("[METADATA]\nname = 곡\nvideo_bg = ./배경.ogv\n", encoding="utf-8")
+    (level / "배경.ogv").write_bytes(b"movie")
+    back = {"kind": "movie", "amount": 0.077, "sway": False}
+    play_one(app, c, g, chart={**CHART, "file": str(level / "hard.enso")}, back=back)
+    (level / "배경.ogv").unlink()                            # 맵을 지워도 릴스는 만들 수 있다
+    p = c.store.all()[0]
+    assert p.back == back and open(p.path(p.movie), "rb").read() == b"movie"
+    play_one(app, c, g)                                      # 영상이 없는 맵, 배경을 안 알려 주는 옛 연결
+    assert (c.store.all()[0].movie, c.store.all()[0].back) == ("", {})
 
 
 def test_keeps_latest_five(rig, app):
@@ -423,6 +449,140 @@ def test_reel_without_recorded_sound_uses_level_song(app, tmp_path):
     assert first == pytest.approx(p.song_start, abs=0.01)
 
 
+# ------------------------------------------------------------ 플레이 뒤의 배경
+def test_dim_is_how_much_to_add():
+    b = Backdrop(movie="m", photo="p")
+    assert b.gains(70) == {MOVIE: pytest.approx(0.3)} and b.gains(100) == {}
+    assert Backdrop(photo="p").gains(70) == {PHOTO: pytest.approx(0.3)}
+    # 게임에 이미 보이던 만큼은 뺀다 (뺄 것이 먼저)
+    b.shown, b.shown_kind = 0.2, PHOTO
+    assert list(b.gains(70).items()) == [(PHOTO, -0.2), (MOVIE, pytest.approx(0.3))]
+    b.movie = ""
+    assert [b.gains(d).get(PHOTO, 0) for d in (70, 80, 90)] == [pytest.approx(0.1), 0, pytest.approx(-0.1)]
+
+
+def test_background_sits_like_in_the_game():
+    b = Backdrop(photo="p")
+    r = b.part(PHOTO, 1000, 1000, 16 / 9)                    # 화면을 꽉 채우고 1.1배
+    assert (r.width(), r.height()) == (pytest.approx(1000 / 1.1), pytest.approx(562.5 / 1.1))
+    assert (r.center().x(), r.center().y()) == (pytest.approx(500), pytest.approx(500))
+    r = b.part(MOVIE, 1920, 1080, 16 / 9, (0.25, 0, 0.5, 1))
+    assert r.getRect() == (480, 0, 960, 1080)
+
+
+def test_mixing_keeps_notes_and_changes_only_the_background():
+    under, note = np.array([200, 100, 40.0]), np.array([240, 255, 90.0])
+    img = QImage(3, 1, QImage.Format.Format_RGB32)
+    for x, a in enumerate((0.0, 0.5, 1.0)):                  # 배경만, 반투명한 노트, 노트
+        img.setPixelColor(x, 0, QColor(*[round(v) for v in a * note + (1 - a) * under * 0.2]))
+    pic = QImage(3, 1, QImage.Format.Format_RGB32)
+    pic.fill(QColor(200, 100, 40))
+    backdrop.mix(img, backdrop.light(pic, 0.3 - 0.2), 0.2)
+    got = [QColor(img.pixel(x, 0)).getRgb()[:3] for x in range(3)]
+    assert np.abs(got[0] - under * 0.3).max() <= 1 and got[2] == (240, 255, 90)
+    assert np.abs(got[1] - (note * 0.5 + under * 0.15)).max() <= 3
+
+
+def test_choosing_the_background(app, tmp_path):
+    p = fake_play(str(tmp_path), 3.0, "320x180", dark=True)
+    pic = QImage(320, 180, QImage.Format.Format_RGB32)
+    pic.fill(QColor("orange"))
+    pic.save(str(tmp_path / "cover.png"))
+    assert backdrop.look(p) is None                          # 깔 것이 없다
+    p.cover = "cover.png"
+    b = backdrop.look(p)                                     # 까맣게 치던 녹화
+    assert b.gains(70) == {PHOTO: pytest.approx(0.3)} and b.until == pytest.approx(p.clear, abs=0.02)
+    p.back = {"kind": "photo", "amount": 0.2, "sway": False}
+    assert backdrop.look(p).gains(70) == {PHOTO: pytest.approx(0.1)}
+    for back in ({"kind": "photo", "amount": 0.2, "sway": True}, {"kind": "other", "amount": 0.2},
+                 {"kind": "movie", "amount": 0.08}, {"kind": "photo", "amount": 1.0}):
+        p.back = back                                        # 무엇이 보이는지 정확히 모르면 녹화한 그대로
+        assert backdrop.look(p) is None
+    p.back = {"kind": "photo", "amount": 0.0}
+    (tmp_path / "movie.ogv").write_bytes(b"broken")
+    p.movie = "movie.ogv"
+    assert backdrop.look(p).gains(70) == {PHOTO: pytest.approx(0.3)}
+    lavfi(str(tmp_path / "movie.mp4"), 1.0, "color=s=64x36:r=30")
+    p.movie = "movie.mp4"
+    b = backdrop.look(p)
+    assert b.gains(70) == {MOVIE: pytest.approx(0.3)} and b.size == (64, 36) and b.length == pytest.approx(1.0, abs=0.05)
+    os.makedirs(tmp_path / "b")
+    bright = fake_play(str(tmp_path / "b"), 3.0, "320x180")
+    bright.cover = str(tmp_path / "cover.png")
+    assert backdrop.look(bright) is None                     # 배경이 있는 채로 따로 녹화한 영상
+
+
+def counting_movie(path, seconds):
+    """장면 번호를 2진수 막대로 그린 영상 (1초에 30장)."""
+    lavfi(path, seconds, "nullsrc=s=160x90:r=30,geq=lum='16+219*mod(floor(N/pow(2,floor(X/20))),2)':cb=128:cr=128",
+          "-pix_fmt", "yuv420p", *(("-c:v", "libtheora", "-q:v", "8") if path.endswith("ogv") else ("-c:v", "libx264")))
+
+
+@pytest.mark.parametrize("ext", ["ogv", "mp4"])
+def test_reel_shows_the_level_video_in_time(app, tmp_path, ext):
+    """까만 배경에서 친 녹화 → 곡에 맞는 장면이 dim 만큼 어둡게. 노트와 클리어 화면은 그대로."""
+    from enso_reels.render import Job
+    p = fake_play(str(tmp_path), 5.0, "320x180", dark=True)
+    counting_movie(str(tmp_path / f"movie.{ext}"), 5.0)
+    p.movie, p.back, p.rate = f"movie.{ext}", {"kind": "movie", "amount": 0.0}, 1.5
+    p.song, p.pauses = [[0.6, 0.0], [2.2, 1.5]], [[1.6, 2.2]]
+    e = Edit(start=0.2, end=5.0, cuts=[[2.895, 3.3]], fade_out=0, hold=0)
+    made = Job(p, Layout(), e, out_dir=str(tmp_path / "out")).run()
+    assert not made.note
+    x, y, w, h = Layout().video_rect(p.aspect)
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-i", made.video, "-vf",
+                    f"crop={w}:{h}:{x}:{y},scale=160:90:flags=area,format=gray,scale=out_range=pc", "-f", "rawvideo", "-"])
+    f = np.frombuffer(r.stdout, np.uint8).reshape(-1, 90, 160)
+    segs = e.segments(p)
+    assert len(f) == sum(frame_counts(segs))
+    until = round(rec_to_out(segs, p.clear) * 60)
+    bars = f[:until, 10:30].reshape(until, 20, 8, 20)[..., 5:15].mean(axis=(1, 3))
+    assert np.abs(bars - np.where(bars > 38, 255 * 0.3, 0)).max() < 6
+    got = (bars > 38) @ (1 << np.arange(8))
+    want = [max(0, int((p.t_to_song(out_to_rec(segs, i / 60) - LATENCY)) * 30 + 1e-6)) for i in range(until)]
+    late = got - np.array(want)
+    assert np.abs(late).max() <= 1 and abs(late.mean()) < 0.6, late.tolist()
+    assert f[:until, 41:49, 76:84].min() > 250               # 노트
+    assert np.abs(f[until:].astype(int) - 128).max() <= 2    # 클리어 화면
+
+
+@pytest.mark.parametrize("kind,shown,dim", [(BASIC, 0.0, 70), (FILL, 0.0, 40), (BASIC, 0.2, 70), (BASIC, 0.2, 90)])
+def test_preview_looks_like_the_reel(app, tmp_path, kind, shown, dim):
+    from enso_reels.canvas import Canvas
+    from enso_reels.render import Job, grab_frame
+    pic = str(tmp_path / "cover.png")
+    lavfi(pic, 1, "testsrc=s=800x600", "-frames:v", "1")
+    p = fake_play(str(tmp_path), 3.0, "1280x720", dark=True)
+    p.cover, p.back = "cover.png", {"kind": "photo", "amount": shown, "sway": False}
+    if shown:                                                # 게임이 사진을 흐리게 보여 주던 녹화
+        img = QImage(pic)
+        scene = backdrop.cut(img, Backdrop().part(PHOTO, 800, 600, p.aspect), 1280, 720)
+        backdrop.pixels(scene)[..., :3] = backdrop.light(scene, shown)
+        q = QPainter(scene)
+        q.fillRect(568, 288, 144, 144, QColor("white"))
+        q.end()
+        scene.save(str(tmp_path / "scene.png"))
+        r = media._run([media._bin("ffmpeg"), "-v", "error", "-y", "-loop", "1", "-r", "60", "-i", str(tmp_path / "scene.png"),
+                        "-i", p.video_path, "-map", "0:v", "-map", "1:a", "-t", "3", "-vf",
+                        "scale=out_color_matrix=bt709", "-colorspace", "bt709", "-c:v", "libx264", "-crf", "10", "-pix_fmt",
+                        "yuv420p", "-c:a", "copy", str(tmp_path / "shown.mkv")])
+        assert r.returncode == 0, r.stderr
+        p.video = "shown.mkv"
+    lay = Layout(kind=kind, dim=dim)
+    made = Job(p, lay, Edit(start=1.0, end=1.6, fade_out=0, hold=0), out_dir=str(tmp_path / "out")).run()
+    assert not made.note
+    reel = grab_frame(Play(video=made.video), 0.3).scaledToWidth(540)
+    cv = Canvas(p, lay)
+    cv.resize(540, 960)
+    cv.guides = False
+    cv.set_back(backdrop.look(p))
+    cv.image, cv.t = grab_frame(p, 1.3), 1.3
+    a, b = (backdrop.pixels(x.convertToFormat(QImage.Format.Format_RGB32))[..., :3].astype(int)
+            for x in (reel, cv.grab().toImage()))
+    assert a.shape == b.shape
+    assert np.abs(a - b).mean() < 3
+
+
 # ------------------------------------------------------------ 창
 def test_editor_changes_reach_the_reel(rig, app, tmp_path):
     from PySide6.QtCore import QPointF
@@ -440,11 +600,12 @@ def test_editor_changes_reach_the_reel(rig, app, tmp_path):
     ed.cut_btn.click()
     ed.items["bpm"].setChecked(False)
     ed.volume.setValue(50)
+    ed.back.dim.setValue(55)
     ed.canvas._move("panel", ed.lay.panel[BASIC], QPointF(-30, 40))
     ed._make()
     _play, edit, lay = calls[0]
     assert edit.cuts == [[1.0, 1.5]] and edit.volume == 0.5
-    assert lay.hide == ["bpm"] and lay.panel[BASIC] == [35, 324, 950]
+    assert lay.hide == ["bpm"] and lay.panel[BASIC] == [35, 324, 950] and (lay.backdrop, lay.dim) == (True, 55)
     assert Layout.from_dict(c.settings.layout) == lay        # 다음 릴스에도 쓴다
     ed.high_len.setValue(5)
     ed._highlight()
@@ -463,6 +624,28 @@ def test_main_window_lists_plays(rig, app):
     play_one(app, c, g)
     assert wait(app, lambda: len(w.rows) == 1)
     assert w.empty.isHidden()
+    w.tray.hide()
+
+
+def test_settings_change_the_dim(rig, app, tmp_path):
+    from enso_reels.window import MainWindow, SettingsDialog
+    c, _g, _root = rig
+    c.settings.layout = Layout(kind=FILL).to_dict()
+    d = tmp_path / "p"
+    d.mkdir()
+    w = MainWindow(c)
+    w.open_editor(fake_play(str(d), 3.0, "320x180"))
+    s = SettingsDialog(w)
+    assert s.back.on.isChecked() and s.back.dim.value() == 70
+    s.back.dim.setValue(45)
+    s.accept()
+    assert Layout.from_dict(Settings.load().layout) == Layout(kind=FILL, dim=45)
+    assert w.editors[0].lay.dim == 45                        # 열려 있는 편집 창에도
+    s = SettingsDialog(w)
+    s.back.on.setChecked(False)
+    s.accept()
+    assert not Layout.from_dict(c.settings.layout).backdrop
+    w.editors[0].close()
     w.tray.hide()
 
 

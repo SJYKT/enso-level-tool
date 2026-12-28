@@ -8,18 +8,24 @@ import time
 import traceback
 
 
-def fake_play(folder: str, seconds: float = 4.0, size: str = "1280x720"):
-    """시험용 녹화: 움직이는 무늬 + 소리 + 판정 기록."""
+def lavfi(path: str, seconds: float, *args: str) -> None:
+    """ffmpeg 가 그린 그림으로 영상을 만든다."""
     from enso_tool import media
-
-    from .play import VIDEO, Play
-    path = os.path.join(folder, VIDEO)
-    r = media._run([media._bin("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=60",
-                    "-f", "lavfi", "-i", "sine=f=440:r=48000", "-t", str(seconds), "-c:v", "libx264", "-preset",
-                    "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-ac", "2", path])
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", *args, "-t", str(seconds), path])
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode("utf-8", "replace")[-300:])
+
+
+def fake_play(folder: str, seconds: float = 4.0, size: str = "1280x720", dark: bool = False):
+    """시험용 녹화: 움직이는 무늬 + 소리 + 판정 기록. dark = 까만 배경에 흰 노트 하나, 마지막 1초는 회색 클리어 화면."""
+    from .play import VIDEO, Play
     w, h = map(int, size.split("x"))
+    src = f"testsrc2=s={size}:r=60"
+    if dark:
+        src = (f"color=black:s={size}:r=60,drawbox=x={w // 2 - h // 10}:y={h // 2 - h // 10}:w={h // 5}:h={h // 5}:c=white"
+               f":t=fill,drawbox=c=gray:t=fill:enable='gte(t,{seconds - 1})'")
+    lavfi(os.path.join(folder, VIDEO), seconds, src, "-f", "lavfi", "-i", "sine=f=440:r=48000", "-c:v", "libx264",
+          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "flac", "-ac", "2")
     p = Play(id="test", created="2026-01-01T00:00:00", width=w, height=h, duration=seconds, dir=folder,
              chart={"title": "시험 곡 テスト", "source": "Artist", "mapper": "mapper", "bpm": 174.5, "diff": "hard",
                     "stars": 7.25, "colors": ["#ff8844"], "preview": 1.0, "length": seconds - 1.5})
@@ -77,15 +83,27 @@ def check_link(out) -> None:
         assert put(game, False) and os.listdir(game) == [link.EXE], os.listdir(game)
 
 
+def _orange_movie(play) -> None:
+    """까만 배경에서 친 판에 주황색 맵 영상을 넣는다."""
+    lavfi(os.path.join(play.dir, "movie.ogv"), play.duration, "color=0xff8040:s=640x360:r=30", "-c:v", "libtheora", "-q:v", "9")
+    play.movie, play.back = "movie.ogv", {"kind": "movie", "amount": 0.0, "sway": False}
+
+
 def check_reel(out) -> None:
+    from PySide6.QtGui import QColor
+
     from enso_tool import media
 
     from .layout import BASIC, FILL, Layout
-    from .render import Job
+    from .play import Play
+    from .render import Job, grab_frame
     with tempfile.TemporaryDirectory() as d:
-        p = fake_play(d)
-        for kind in (BASIC, FILL):
+        p = fake_play(d, dark=True)
+        _orange_movie(p)
+        for kind, spot in ((BASIC, (200, 800)), (FILL, (540, 300))):
             made = Job(p, Layout(kind=kind), out_dir=os.path.join(d, "out")).run()
+            c = QColor(grab_frame(Play(video=made.video), 1.5).pixel(*spot)).getRgb()[:3]
+            assert not made.note and all(abs(a - b * 0.3) < 6 for a, b in zip(c, (255, 128, 64))), (made.note, c)
             pr = media.probe(made.video)
             assert (pr.width, pr.height) == (1080, 1920) and pr.has_audio, pr
             assert abs(pr.duration_ms / 1000 - made.seconds) < 0.05, (pr, made.seconds)
@@ -93,7 +111,7 @@ def check_reel(out) -> None:
 
 
 def check_windows(out) -> None:
-    """메인 창·편집 창이 열리고 미리보기 장면이 나오는지."""
+    """메인 창·편집 창이 열리고 미리보기 장면(녹화와 맵 영상)이 나오는지."""
     from PySide6.QtWidgets import QApplication
 
     from .controller import Controller
@@ -105,7 +123,9 @@ def check_windows(out) -> None:
     app = QApplication.instance()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.makedirs(os.path.join(d, "r"))
-        p = fake_play(os.path.join(d, "r"))
+        p = fake_play(os.path.join(d, "r"), dark=True)
+        _orange_movie(p)
+        p.save()
         ctl = Controller(Settings(out_dir=d), BridgeServer(0), Store(d))
         ctl.settings.save = lambda: None
         win = MainWindow(ctl)
@@ -117,6 +137,7 @@ def check_windows(out) -> None:
         shots = []
         ed.player.frame.connect(lambda f, t: shots.append(t))
         assert _wait(app, lambda: shots, 20), "미리보기 장면이 안 나옴"
+        assert _wait(app, lambda: "movie" in ed.canvas.under, 20), "미리보기에 맵 영상이 안 나옴"
         ed.player.play()
         assert _wait(app, lambda: len(shots) > 10, 20), "미리보기가 재생되지 않음"
         _wait(app, lambda: False, 0.2)

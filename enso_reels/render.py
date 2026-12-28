@@ -157,16 +157,16 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
     for (a, b), n in zip(segs, counts):
         k = g.input("-ss", f"{a:.6f}", "-t", f"{b - a + 0.2:.6f}", play.video_path)
         g.add(f"[{k}:v]setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={n},setpts=PTS-STARTPTS[s{k}]")
-    joined = "[s0]" if len(segs) == 1 else "".join(f"[s{i}]" for i in range(len(segs))) + f"concat=n={len(segs)}:v=1:a=0,"
+    joined = "".join(f"[s{i}]" for i in range(len(segs))) + backdrop.join(len(segs))
     yuv = "out_color_matrix=bt709:out_range=tv,format="
     if layout.kind == BASIC:
         x, y, w, h = layout.video_rect(play.aspect)
         region, big = backdrop.WHOLE, ""
-        g.add(f"{joined}scale={w}:{h}:flags=bicubic:{yuv}yuv420p,setsar=1[rec]")
+        g.add(f"{joined},scale={w}:{h}:flags=bicubic:{yuv}yuv420p,setsar=1[rec]")
     else:                           # 배경은 키우기 전에 깔아야 빠르다
         x, y, w, h = layout.fill_crop(play.width, play.height)
         region, big = (x / play.width, y / play.height, w / play.width, h / play.height), f"scale={W}:{H}:flags=bicubic,"
-        g.add(f"{joined}crop={w}:{h}:{x}:{y},scale={yuv}yuv420p,setsar=1[rec]")
+        g.add(f"{joined},crop={w}:{h}:{x}:{y},scale={yuv}yuv420p,setsar=1[rec]")
     last = "rec"
     if back is not None:
         last = backdrop.lay(g, back, play, layout.dim, segs, counts, last, (w, h), region, tmp)

@@ -59,7 +59,10 @@ def look(play: Play) -> Backdrop | None:
     out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "")
     for path in (play.path(play.movie), level_video(play.chart)):
         if path and os.path.isfile(path) and play.song and not out.movie:
-            p = media.probe(path)
+            try:
+                p = media.probe(path)
+            except RuntimeError:                    # 망가진 영상이면 사진으로
+                continue
             if p.has_video and p.width and p.height:
                 out.movie, out.size, out.length = path, (p.width, p.height), p.duration_ms / 1000
     if not out.movie and not out.photo:
@@ -175,7 +178,12 @@ def _movie(g, back: Backdrop, play: Play, gain: float, segs, counts, size, regio
               f"tpad=start={wait}:start_mode=clone:stop=-1:stop_mode=clone,trim=end_frame={frames},"
               f"setpts=PTS-STARTPTS[{out}p{i}]")
         names.append(f"[{out}p{i}]")
-    g.add("".join(names) + (f"concat=n={len(names)}:v=1:a=0" if len(names) > 1 else "null") + f"[{out}]")
+    g.add(f"{''.join(names)}{join(len(names))}[{out}]")
+
+
+def join(n: int) -> str:
+    """조각들을 잇는 필터. 이으면 시각이 조금씩 틀어져서 다른 그림과 한 장 어긋날 수 있으니 장 번호로 다시 매긴다."""
+    return f"concat=n={n}:v=1:a=0,settb=1/{FPS},setpts=N" if n > 1 else "null"
 
 
 def pieces(play: Play, segs, counts) -> list[tuple[float, int]]:
