@@ -126,19 +126,19 @@ jobs:
             Write-Host "::error title=selftest::$t"
             exit 1
           }
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path "dist/ENSO Reels" -DestinationPath ENSO-Reels-win64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ENSO-Reels-win64
-          path: ENSO-Reels-win64.zip
+          path: dist
       - name: Read version
         id: ver
         shell: pwsh
         run: |
           $v = (Select-String -Path enso_reels/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
           "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist/ENSO Reels" -DestinationPath ENSO-Reels-win64.zip
       - name: Release (main only, tag reels-v<version>)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -149,31 +149,3 @@ jobs:
           files: ENSO-Reels-win64.zip
           overwrite_files: true
           make_latest: "false"
-
-  record-check:       # 임시: 진짜 Windows 에서 화면·소리 녹화가 되는지
-    runs-on: windows-latest
-    continue-on-error: true
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Python packages
-        run: pip install -r requirements-reels.txt
-      - name: Download ffmpeg
-        shell: pwsh
-        run: .github/scripts/get_ffmpeg.ps1
-      - name: Virtual sound card
-        continue-on-error: true
-        uses: LABSN/sound-ci-helpers@v1
-      - name: Record
-        shell: pwsh
-        run: |
-          $env:PATH = "$pwd\ffmpeg;$env:PATH"
-          $env:PYTHONUTF8 = "1"
-          python tests/win_record_check.py

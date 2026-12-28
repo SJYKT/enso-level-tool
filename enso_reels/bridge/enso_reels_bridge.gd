@@ -9,7 +9,8 @@ const COVER_PATH := "user://enso_reels_cover.png"
 const GAME_SCENE := "res://scenes/gameplay/game.tscn"
 const WIN_SCENE := "res://scenes/gameplay/win_screen.tscn"
 const RESULT_SECONDS := 2.4        # 클리어 화면을 이만큼 녹화한 뒤에 버튼을 띄운다 (숫자 애니메이션 약 1.9초)
-const RETRY_MS := 2000
+const RETRY_MS := 1500
+const WAIT_MS := 700               # 같은 PC 라서 켜져 있으면 바로 연결된다. Windows 는 꺼져 있어도 오류 없이 계속 기다린다
 
 var cfg := {"port": 47631, "exe": "", "autostart": true, "dp": true, "button": true}
 
@@ -18,6 +19,7 @@ var _tcp: StreamPeerTCP = null
 var _rx := PackedByteArray()
 var _online := false
 var _next_try := 0
+var _give_up := 0
 var _launched := false
 var _seen := false             # 이번에 게임을 켠 뒤로 연결된 적이 있음
 
@@ -92,16 +94,14 @@ func _link() -> void:
 	if _tcp == null:
 		if now < _next_try:
 			return
-		_next_try = now + RETRY_MS
+		_give_up = now + WAIT_MS
 		_tcp = StreamPeerTCP.new()
 		if _tcp.connect_to_host("127.0.0.1", int(cfg.get("port", 47631))) != OK:
 			_drop()
 		return
 	_tcp.poll()
 	var st := _tcp.get_status()
-	if st == StreamPeerTCP.STATUS_CONNECTING:
-		if now > _next_try + RETRY_MS:
-			_drop()
+	if st == StreamPeerTCP.STATUS_CONNECTING and now < _give_up:
 		return
 	if st != StreamPeerTCP.STATUS_CONNECTED:
 		_drop()

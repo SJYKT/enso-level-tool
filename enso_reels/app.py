@@ -1,6 +1,7 @@
 """프로그램 시작."""
 from __future__ import annotations
 
+import os
 import sys
 
 
@@ -23,13 +24,15 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("enso.reels")
+    if getattr(sys, "frozen", False):   # 게임이 켜 줬으면 현재 폴더가 게임 폴더라서, 붙잡고 있지 않게 옮긴다
+        os.chdir(os.path.dirname(sys.executable))
     app = QApplication([APP_NAME])
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_TITLE)
     app.setQuitOnLastWindowClosed(False)
     server = BridgeServer()
     if not server.listen():             # 이미 켜져 있으면 그 창을 띄우고 끝
-        if ask_running_to_show(server.port):
+        if "--tray" in argv or ask_running_to_show(server.port):
             return 0
         error_box("다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요.")
         return 1

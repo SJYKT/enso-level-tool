@@ -20,7 +20,7 @@ RESULT_SECONDS = 2.4    # 클리어 화면은 이만큼 (bridge 의 RESULT_SECON
 @dataclass
 class Stat:
     combo: int = 0
-    acc: float = 0.0
+    acc: float = 100.0          # 게임도 100% 에서 시작한다
     dp: int = 0
     max_combo: int = 0
     counts: tuple = (0, 0, 0, 0, 0)

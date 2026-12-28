@@ -104,7 +104,7 @@ def test_stat_changes_cover_whole_reel():
     p = play()
     segs = Edit.auto(p).segments(p)
     ch = stat_changes(p, segs, hold=1.0)
-    assert ch[0][0] == 0
+    assert ch[0][0] == 0 and ch[0][2].acc == 100.0
     for (a, d, _), (b, _, _) in zip(ch, ch[1:]):
         assert a + d == pytest.approx(b)
     assert ch[-1][0] + ch[-1][1] == pytest.approx(total(segs) + 1.0)
