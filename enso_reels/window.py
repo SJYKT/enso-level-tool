@@ -112,6 +112,8 @@ class PlayRow(QWidget):
             bits.append(f"{r.get('max', 0)}x")
         elif not p.has_stats:
             bits.append("따로 녹화한 영상")
+        if not p.heard:
+            bits.append("히트 사운드 없음")
         bits.append(p.created[5:16].replace("-", "/").replace("T", " "))
         return "  ·  ".join(bits)
 

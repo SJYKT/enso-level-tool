@@ -38,6 +38,7 @@ class Play:
     height: int = 1080
     duration: float = 0.0
     has_audio: bool = True
+    heard: bool = True                                  # 게임 소리(히트 사운드)가 녹음됐는지. 아니면 맵 음원만 있다
     events: list = field(default_factory=list)          # [t, 판정 5개, 콤보, 최대 콤보, 정확도, DP]
     pauses: list = field(default_factory=list)          # [[멈춤, 다시 시작], ...]
     song: list = field(default_factory=list)            # [[t, 곡 위치], ...]

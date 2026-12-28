@@ -5,6 +5,7 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -18,7 +19,7 @@ from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtNetwork import QTcpSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from enso_reels import align, audio, backdrop, colors, dp, link, panel, paths, rear, server  # noqa: E402
+from enso_reels import align, audio, backdrop, colors, dp, link, panel, paths, rear, server, wasapi  # noqa: E402
 from enso_reels.backdrop import Backdrop  # noqa: E402
 from enso_reels import controller as ctl_mod  # noqa: E402
 from enso_reels.layout import BASIC, FILL, MOVIE, PHOTO, PLAY, H, W, Layout  # noqa: E402
@@ -379,15 +380,102 @@ def test_find_song_in_recording(tmp_path):
     assert align.find_song(str(tmp_path / "rec.wav"), str(tmp_path / "other.wav")) is None
 
 
+# ------------------------------------------------------------ ENSO 소리 녹음
+class OldWindows:
+    """Windows 11 24H2 전처럼: 이미 열어 둔 게임의 소리를 또 열면 거절한다 (Windows Server 2022 에서 확인한 것).
+
+    broken 번까지는 무조건 못 열고, lost 번째 조각에서 한 번 끊긴다."""
+
+    def __init__(self, monkeypatch, broken=0, lost=0):
+        self.held, self.tries, self.refused, self.broken, self.lost, self.sent = [], 0, 0, broken, lost, 0
+        self.sound = (wasapi.C.c_float * 960)(*[0.5] * 960)
+        dll = type("Dll", (), {"CoInitializeEx": staticmethod(lambda *a: 0), "CoUninitialize": staticmethod(lambda: 0)})
+        monkeypatch.setattr(wasapi.C, "WinDLL", lambda name: dll, raising=False)
+        monkeypatch.setattr(wasapi, "_process_client", lambda pid: {"next": 0.0})
+        monkeypatch.setattr(wasapi, "_release", self.release)
+        monkeypatch.setattr(wasapi, "_call", self.call)
+
+    def release(self, obj):
+        if obj in self.held:
+            time.sleep(0.03)            # 닫는 데 걸리는 시간
+            self.held.remove(obj)
+
+    def call(self, obj, index, *args, types=()):
+        if isinstance(obj, dict):       # IAudioClient
+            if index == 3:              # Initialize
+                self.tries += 1
+                if self.held or self.tries <= self.broken:
+                    self.refused += 1
+                    return 0x8000FFFF - 2 ** 32
+                self.held.append(obj)
+            return 0
+        if index == 5:                  # GetNextPacketSize: 10ms 마다 하나
+            new = time.perf_counter() > self.held[0]["next"]
+            args[0]._obj.value = 480 if new else 0
+            self.sent += new
+            if new and self.sent == self.lost:
+                return 0x88890004 - 2 ** 32
+        elif index == 3:                # GetBuffer
+            now = time.perf_counter()
+            self.held[0]["next"] = now + 0.01
+            for ref, v in zip(args, (wasapi.C.addressof(self.sound), 480, 0, 0, int(now * 1e7))):
+                ref._obj.value = v
+        return 0
+
+
+def test_restart_opens_the_sound_after_the_last_one_closed(monkeypatch):
+    win, old = OldWindows(monkeypatch), None
+    for _ in range(5):
+        new = wasapi.LoopbackRecorder(1)
+        if old is not None:             # 다시 하기: 앞 판은 다른 스레드에서 끄고 새 판을 바로 켠다
+            threading.Thread(target=old.stop).start()
+        new.start()
+        assert new.started.wait(3)
+        time.sleep(0.05)
+        assert not new.error and len(new.packets) > 1 and new.packets[0][1].max() == 0.5
+        old = new
+    old.stop()
+    assert win.refused == 0 and not win.held
+
+
+def test_sound_is_opened_again_until_it_works(monkeypatch):
+    win = OldWindows(monkeypatch, broken=5)
+    r = wasapi.LoopbackRecorder(1)
+    r.start()
+    assert r.started.wait(3)
+    time.sleep(0.05)
+    r.stop()
+    assert r.packets and r.error == "Initialize 0x8000FFFF" and not win.held
+
+    # 끝까지 안 되면: 쉬지 않고 두드리지 않고, 끄면 바로 끝난다
+    win = OldWindows(monkeypatch, broken=10 ** 6)
+    r = wasapi.LoopbackRecorder(1)
+    r.start()
+    time.sleep(0.6)
+    began = time.perf_counter()
+    r.stop()
+    assert time.perf_counter() - began < 0.5 and not r.packets and 4 <= win.tries <= 20
+
+
+def test_sound_comes_back_after_it_was_cut(monkeypatch):
+    win = OldWindows(monkeypatch, lost=5)
+    r = wasapi.LoopbackRecorder(1)
+    r.start()
+    time.sleep(0.4)
+    r.stop()
+    assert len(r.packets) > 10 and r.error == "GetNextPacketSize 0x88890004" and not win.held
+
+
 # ------------------------------------------------------------ 게임 소식 → 녹화
 class FakeRecorder:
     made = []
+    sound = ""                  # 소리를 못 녹음한 이유
 
     def __init__(self, target, folder, method):
         self.folder, self.target, self.state = folder, target, "new"
         self.began = time.perf_counter()
         self.video = type("V", (), {"log": []})()
-        self.audio = type("A", (), {"error": ""})()
+        self.audio = type("A", (), {"error": self.sound})()
         self.running = True
         FakeRecorder.made.append(self)
 
@@ -401,7 +489,7 @@ class FakeRecorder:
     def finish(self):
         self.state = "done"
         open(os.path.join(self.folder, "play.mkv"), "wb").close()
-        return Recorded(os.path.join(self.folder, "play.mkv"), self.began, 30.0, 1920, 1080, True)
+        return Recorded(os.path.join(self.folder, "play.mkv"), self.began, 30.0, 1920, 1080, not self.sound)
 
 
 class Game:
@@ -467,6 +555,22 @@ def test_clear_is_saved_and_others_are_dropped(rig, app):
     g.s.disconnectFromHost()
     assert wait(app, lambda: not c.server.connected)
     assert len(c.store.all()) == 1
+
+
+def test_play_without_the_game_sound_says_so(rig, app, monkeypatch):
+    from enso_reels.window import PlayRow
+    c, g, _ = rig
+    told = []
+    c.notify.connect(lambda title, text: told.append(title))
+    play_one(app, c, g)
+    assert c.take.play.heard and not told
+    monkeypatch.setattr(FakeRecorder, "sound", "Initialize 0x8000FFFF")
+    play_one(app, c, g)
+    assert told == ["ENSO 소리가 녹음되지 않았어요"]
+    row = type("Row", (), {"play": c.store.all()[0]})
+    assert not row.play.heard and "히트 사운드 없음" in PlayRow._numbers(row)
+    assert wait(app, lambda: g.got[-1].get("text") == "릴스로 제작 (히트 사운드 없음)" and g.got[-1]["action"] == "make")
+
 
 
 def test_level_video_is_kept_with_the_recording(rig, app, tmp_path):

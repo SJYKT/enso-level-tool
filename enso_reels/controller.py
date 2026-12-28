@@ -42,7 +42,6 @@ class Take:
     state: str = "rec"          # rec → saving → saved | failed
     error: str = ""
     want_make: bool = False
-    heard: bool = True          # 게임 소리가 녹음됐는지
     black: bool = False         # 화면이 까맣게 녹화됐는지
     play: Play | None = None
 
@@ -54,7 +53,7 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
 
     p = Play(id=os.path.basename(take.folder), created=_dt.datetime.now().isoformat(timespec="seconds"),
              chart=take.chart, mods=take.mods, width=rec.width, height=rec.height, duration=rec.duration,
-             has_audio=rec.has_audio, rate=take.rate, dir=take.folder)
+             has_audio=rec.has_audio, heard=rec.has_audio, rate=take.rate, dir=take.folder)
     p.events = [[at(u), *c, combo, best, round(acc, 4), dp] for u, c, combo, best, acc, dp in take.hits]
     p.song = [[at(u), round(pos, 4)] for u, pos in take.song]
     p.pauses = [[at(a), at(b)] for a, b in take.pauses if b is not None]
@@ -373,7 +372,7 @@ class Controller(QObject):
 
         def work():
             rec = take.recorder.finish()
-            take.heard, take.black = rec.has_audio, rec.black
+            take.black = rec.black
             return build_play(take, rec, clock.local, handle)
 
         def done(play, err):
@@ -385,11 +384,14 @@ class Controller(QObject):
                     self._tell_game("fail", take.error)
             else:
                 take.state, take.play = "saved", play
-                if take.recorder.audio.error:
-                    self.log(f"소리 녹음: {take.recorder.audio.error}")
-                if not take.heard:
+                why = take.recorder.audio.error
+                if why:
+                    self.log(f"소리 녹음: {why}" + (" (다시 열어서 녹음함)" if play.heard else ""))
+                if not play.heard:
                     self.log("녹음된 소리가 없어서 레벨 음원을 넣음" if play.has_audio else "소리 없이 저장됨")
                 self.log(f"저장: {play.title} {play.duration:.1f}초 {play.width}x{play.height}")
+                if why and not play.heard:
+                    self._was_silent(take)
                 if take.black:
                     self._was_black()
                 self.store.prune(self.settings.keep, self._in_use() | {take.folder})
@@ -399,6 +401,12 @@ class Controller(QObject):
             self.plays_changed.emit()
             self.status_changed.emit()
         self._thread(work, done)
+
+    def _was_silent(self, take: Take) -> None:
+        """게임 소리를 못 녹음한 판이라고 알린다 (맵 음원만 들어가서 히트 사운드가 없다)."""
+        self.notify.emit("ENSO 소리가 녹음되지 않았어요", "맵 음원만 넣었어요. 히트 사운드가 필요하면 다시 쳐 주세요.")
+        if take is self.take and not take.want_make:
+            self._tell_game("silent", "릴스로 제작 (히트 사운드 없음)", "make")
 
     def _was_black(self) -> None:
         """창 녹화가 까맣게 나오는 PC 면 다음 판부터 화면에서 잘라 녹화한다."""

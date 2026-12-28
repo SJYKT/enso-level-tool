@@ -48,6 +48,10 @@ STREAM_AUTOCONVERT = 0x80000000 | 0x08000000
 FLAG_SILENT = 2
 FLAG_BAD_TIME = 4
 
+# Windows 11 24H2 전에는 한 프로그램이 같은 게임의 소리를 겹쳐서 열면 두 번째가 0x8000FFFF 로 거절된다.
+# 다시 하기를 누르면 앞 판의 녹음이 꺼지는 중에 새 판이 시작되므로, 앞의 것을 다 닫은 뒤에 연다.
+_ONE = threading.Lock()
+
 
 class WAVEFORMATEX(C.Structure):
     _pack_ = 1
@@ -86,8 +90,10 @@ def _release(obj) -> None:
 
 class _Handler:
     """IActivateAudioInterfaceCompletionHandler (끝나면 이벤트만 켠다). 다른 스레드에서 불려서 IAgileObject 도 답해야 한다."""
+    alive: list["_Handler"] = []        # Windows 가 언제 놓을지 몰라서 지우지 않는다 (녹화 한 번에 하나, 1KB 쯤)
 
     def __init__(self):
+        self.alive.append(self)
         self.done = threading.Event()
         qi = FUNC(HRESULT, C.c_void_p, C.POINTER(GUID), C.POINTER(C.c_void_p))
         ref = FUNC(C.c_ulong, C.c_void_p)
@@ -162,12 +168,12 @@ def _device_client():
 
 
 class LoopbackRecorder:
-    """켜면 스레드에서 소리를 모으고, 끄면 (float32 스테레오 48kHz, 첫 샘플의 perf_counter 시각)을 준다."""
+    """켜면 스레드에서 소리를 packets 에 모은다. 못 열거나 중간에 끊기면 끌 때까지 다시 열어 본다."""
 
     def __init__(self, pid: int, device: bool = False):
         self.pid = pid
         self.device = device
-        self.error = ""
+        self.error = ""                                         # 마지막으로 안 된 이유 (다시 열렸어도 남긴다)
         self.packets: list[tuple[float, np.ndarray]] = []       # (시각, 샘플)
         self.started = threading.Event()
         self._stop = threading.Event()
@@ -185,6 +191,24 @@ class LoopbackRecorder:
     def _main(self) -> None:
         ole = C.WinDLL("ole32.dll")
         ole.CoInitializeEx(None, 0)
+        mine = _ONE.acquire(timeout=5)
+        again = 0.05
+        try:
+            while not self._stop.is_set():
+                try:
+                    self._listen()
+                except Exception as e:  # noqa: BLE001  (소리만 못 쓰고 녹화는 계속)
+                    self.error = str(e)
+                    self._stop.wait(again)
+                    again = min(1.0, again * 1.5)
+        finally:
+            if mine:
+                _ONE.release()
+            ole.CoUninitialize()
+            self.started.set()
+
+    def _listen(self) -> None:
+        """열어서 끌 때까지 받는다."""
         client = capture = None
         try:
             client, is_float = self._open()
@@ -199,13 +223,9 @@ class LoopbackRecorder:
                 time.sleep(0.008)
             self._drain(capture, is_float, off)
             _call(client, 11)
-        except Exception as e:  # noqa: BLE001  (소리만 못 쓰고 녹화는 계속)
-            self.error = str(e)
         finally:
             _release(capture)
             _release(client)
-            ole.CoUninitialize()
-            self.started.set()
 
     def _open(self):
         err = None
@@ -223,13 +243,17 @@ class LoopbackRecorder:
 
     def _drain(self, capture, is_float: bool, off: float) -> None:
         size = C.c_uint32()
-        while _call(capture, 5, C.byref(size), types=(C.POINTER(C.c_uint32),)) == 0 and size.value:
+        while True:
+            _check(_call(capture, 5, C.byref(size), types=(C.POINTER(C.c_uint32),)), "GetNextPacketSize")
+            if not size.value:
+                break
             data, frames, flags = C.c_void_p(), C.c_uint32(), C.c_uint32()
             pos, qpc = C.c_uint64(), C.c_uint64()
             hr = _call(capture, 3, C.byref(data), C.byref(frames), C.byref(flags), C.byref(pos), C.byref(qpc),
                        types=(C.POINTER(C.c_void_p), C.POINTER(C.c_uint32), C.POINTER(C.c_uint32),
                               C.POINTER(C.c_uint64), C.POINTER(C.c_uint64)))
             now = time.perf_counter()
+            _check(hr, "GetBuffer")
             if hr != 0 or not frames.value:
                 break
             n = frames.value

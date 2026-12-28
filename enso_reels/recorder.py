@@ -322,8 +322,8 @@ class Recorder:
         return self.video.running
 
     def cancel(self) -> None:
+        self.audio.stop()           # 소리부터: 다시 하기면 새 판의 녹음이 이게 꺼지기를 기다린다
         self.video.kill()
-        self.audio.stop()
 
     def finish(self) -> Recorded:
         """녹화를 끝내고 소리를 영상 시간에 맞춰 합친다 (play.mkv)."""
