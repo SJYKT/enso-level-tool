@@ -787,6 +787,13 @@ def counting_movie(path, seconds):
           "-pix_fmt", "yuv420p", *(("-c:v", "libtheora", "-q:v", "8") if path.endswith("ogv") else ("-c:v", "libx264")))
 
 
+def luma(path, x, y, w, h):
+    """영상 한 부분의 밝기를 저장된 그대로 16~235 로 (장, 줄, 칸). ffmpeg 로 0~255 로 바꾸면 버전마다 다르게 반올림된다."""
+    r = media._run([media._bin("ffmpeg"), "-v", "error", "-i", path, "-vf", f"extractplanes=y,crop={w}:{h}:{x}:{y}",
+                    "-f", "rawvideo", "-"])
+    return np.frombuffer(r.stdout, np.uint8).reshape(-1, h, w)
+
+
 @pytest.mark.parametrize("ext,behind", [("ogv", PHOTO), ("mp4", MOVIE)])
 def test_reel_shows_the_level_video_in_time(app, tmp_path, ext, behind):
     """까만 배경에서 친 녹화 → 곡에 맞는 장면이 dim 만큼 어둡게. 노트와 클리어 화면은 그대로. 뒷배경도 같은 장면."""
@@ -798,21 +805,18 @@ def test_reel_shows_the_level_video_in_time(app, tmp_path, ext, behind):
     e = Edit(start=0.2, end=5.0, cuts=[[2.895, 3.3]], fade_out=0, hold=0)
     made = Job(p, Layout(rear=behind, blur=0, shadow=0), e, out_dir=str(tmp_path / "out")).run()
     assert not made.note
-    x, y, w, h = Layout().video_rect(p.aspect)
-    r = media._run([media._bin("ffmpeg"), "-v", "error", "-i", made.video, "-vf",
-                    f"crop={w}:{h}:{x}:{y},scale=160:90:flags=area,format=gray,scale=out_range=pc", "-f", "rawvideo", "-"])
-    f = np.frombuffer(r.stdout, np.uint8).reshape(-1, 90, 160)
+    f = luma(made.video, *Layout().video_rect(p.aspect))     # 1080x608
     segs = e.segments(p)
     assert len(f) == sum(frame_counts(segs))
     until = round(rec_to_out(segs, p.clear) * 60)
-    bars = f[:until, 10:30].reshape(until, 20, 8, 20)[..., 5:15].mean(axis=(1, 3))
+    bars = (f[:until, 68:203].reshape(until, 135, 8, 135)[..., 34:101].mean(axis=(1, 3)) - 16) * 255 / 219
     assert np.abs(bars - np.where(bars > 38, 255 * 0.3, 0)).max() < 6
     got = (bars > 38) @ (1 << np.arange(8))
     want = [max(0, int((p.t_to_song(out_to_rec(segs, i / 60) - LATENCY)) * 30 + 1e-6)) for i in range(until)]
     late = got - np.array(want)
     assert np.abs(late).max() <= 1 and abs(late.mean()) < 0.6, late.tolist()
-    assert f[:until, 41:49, 76:84].min() > 250               # 노트
-    assert np.abs(f[until:].astype(int) - 128).max() <= 2    # 클리어 화면
+    assert f[:until, 277:331, 513:567].mean(axis=(1, 2)).min() > 233                                # 노트 (235)
+    assert np.abs(f[until:].reshape(-1, 76, 8, 135, 8).mean(axis=(2, 4)) - 126).max() < 2           # 클리어 화면
     if behind == MOVIE:                                      # 영상 아래에 보이는 넷째·다섯째 막대가 같은 장면
         r = media._run([media._bin("ffmpeg"), "-v", "error", "-i", made.video, "-vf",
                         "crop=1080:100:0:1400,scale=54:1:flags=area,format=gray", "-f", "rawvideo", "-"])
