@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel,
+                               QPushButton, QSlider, QVBoxLayout, QWidget)
 
+from .layout import MOVIE, REARS, Layout
 from .panel import draw_art, font_family
 
 BG, CARD, LINE, TEXT, MUTED, ACCENT = "#12141c", "#1b1e2a", "#2b3042", "#e9ebf3", "#9aa1b6", "#7aa2ff"
@@ -49,6 +50,8 @@ QAbstractSpinBox::down-arrow, QComboBox::down-arrow {{ image: url(PIC_down); wid
 QSlider::groove:horizontal {{ background: #2a2f42; height: 5px; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: white; width: 15px; height: 15px; margin: -5px 0; border-radius: 7px; }}
+QSlider::sub-page:horizontal:disabled {{ background: #3a4260; }}
+QSlider::handle:horizontal:disabled {{ background: #6b7288; }}
 QMenu {{ background: {CARD}; border: 1px solid {LINE}; padding: 5px; }}
 QMenu::item {{ padding: 6px 22px; border-radius: 5px; }}
 QMenu::item:selected {{ background: #33447a; }}
@@ -108,37 +111,105 @@ def slider(lo: int, hi: int, value: int, on) -> QSlider:
     return s
 
 
-class BackdropBox(QWidget):
-    """맵 영상·사진을 깔지와 그 어둡기 (설정 창과 편집 창이 같이 쓴다)."""
+class _Box(QWidget):
+    """설정 창과 편집 창이 같이 쓰는 고르는 칸들. load 로 보여 주고 store 로 적는다."""
     changed = Signal()
 
-    def __init__(self, on: bool, dim: int):
+    def __init__(self):
         super().__init__()
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(9)
-        self.on = QCheckBox("플레이 뒤에 맵 영상 깔기 (없으면 사진)")
-        self.on.setChecked(on)
-        self.on.toggled.connect(self._show)
-        v.addWidget(self.on)
-        row = QHBoxLayout()
-        row.addWidget(label("어둡기 (dim)", "muted"))
-        self.dim = slider(0, 100, dim, self._show)
-        row.addWidget(self.dim, 1)
-        self.text = label("", "muted")
-        self.text.setFixedWidth(42)
-        row.addWidget(self.text)
-        v.addLayout(row)
-        self._show()
+        self.rows = QVBoxLayout(self)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(9)
 
-    def _show(self, *_a) -> None:
-        self.dim.setEnabled(self.on.isChecked())
-        self.text.setText(f"{self.dim.value()}%")
+    def percent(self, name: str) -> QSlider:
+        row, text = QHBoxLayout(), label("", "muted")
+        s = slider(0, 100, 0, lambda: (text.setText(f"{s.value()}%"), self.changed.emit()))
+        text.setFixedWidth(42)
+        head = label(name, "muted")
+        head.setFixedWidth(78)
+        for w, stretch in ((head, 0), (s, 1), (text, 0)):
+            row.addWidget(w, stretch)
+        self.rows.addLayout(row)
+        return s
+
+
+class BackdropBox(_Box):
+    """플레이 뒤에 맵 영상·사진을 깔지와 그 어둡기."""
+
+    def __init__(self, lay: Layout):
+        super().__init__()
+        self.on = QCheckBox("플레이 뒤에 맵 영상 깔기 (없으면 사진)")
+        self.rows.addWidget(self.on)
+        self.dim = self.percent("어둡기 (dim)")
+        self.on.toggled.connect(self._toggled)
+        self.load(lay)
+
+    def _toggled(self, on: bool) -> None:
+        self.dim.setEnabled(on)
         self.changed.emit()
 
-    def set(self, on: bool, dim: int) -> None:
-        self.on.setChecked(on)
-        self.dim.setValue(dim)
+    def load(self, lay: Layout) -> None:
+        self.on.setChecked(lay.backdrop)
+        self.dim.setEnabled(lay.backdrop)
+        self.dim.setValue(lay.dim)
+
+    def store(self, lay: Layout) -> None:
+        lay.backdrop, lay.dim = self.on.isChecked(), self.dim.value()
+
+
+class RearBox(_Box):
+    """영상과 인포 창 뒤에 무엇을 얼마나 흐리게 깔지, 그림자는 얼마나 넣을지."""
+
+    def __init__(self, lay: Layout):
+        super().__init__()
+        row, self.kinds = QHBoxLayout(), QButtonGroup(self)
+        for k, name in REARS.items():
+            b = button(name, tip="영상이 없는 맵은 사진으로 깔아요" if k == MOVIE else "")
+            b.setCheckable(True)
+            b.kind = k
+            self.kinds.addButton(b)
+            row.addWidget(b, 1)
+        self.kinds.buttonClicked.connect(lambda _b: self.changed.emit())
+        self.rows.addLayout(row)
+        self.blur, self.shadow = self.percent("흐림"), self.percent("그림자")
+        self.load(lay)
+
+    def load(self, lay: Layout) -> None:
+        for b in self.kinds.buttons():
+            b.setChecked(b.kind == lay.rear)
+        self.blur.setValue(lay.blur)
+        self.shadow.setValue(lay.shadow)
+
+    def store(self, lay: Layout) -> None:
+        lay.rear, lay.blur, lay.shadow = self.kinds.checkedButton().kind, self.blur.value(), self.shadow.value()
+
+    def seen(self, on: bool) -> None:
+        """뒤가 안 보이는 배치에서는 그림자만 고를 수 있다."""
+        for w in (*self.kinds.buttons(), self.blur):
+            w.setEnabled(on)
+
+
+class Swatch(QAbstractButton):
+    """누르면 고르는 색. 지금 쓰는 색에는 고리를 두른다."""
+
+    def __init__(self, color: str, on):
+        super().__init__()
+        self.color = QColor(color)
+        self.setCheckable(True)
+        self.setFixedSize(28, 28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(lambda *_: on())
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.color)
+        p.drawEllipse(QRectF(5, 5, 18, 18))
+        if self.isChecked() or self.underMouse():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 235 if self.isChecked() else 90), 2))
+            p.drawEllipse(QRectF(2, 2, 24, 24))
 
 
 def card() -> QFrame:

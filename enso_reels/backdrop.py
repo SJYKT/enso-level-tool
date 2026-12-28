@@ -16,10 +16,10 @@ from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
+from .layout import MOVIE, PHOTO
 from .leveldata import level_video
 from .play import FPS, LATENCY, Play
 
-MOVIE, PHOTO = "movie", "photo"
 ZOOM = 1.1                      # 게임은 사진을 화면에 꽉 채운 다음 이만큼 더 키운다
 WHOLE = (0.0, 0.0, 1.0, 1.0)
 
@@ -27,6 +27,7 @@ WHOLE = (0.0, 0.0, 1.0, 1.0)
 @dataclass
 class Backdrop:
     """한 판에 깔 수 있는 배경."""
+    fits: bool = True                   # 플레이 뒤에 깔 수 있는지 (아니면 뒷배경에만 쓴다)
     movie: str = ""
     photo: str = ""
     size: tuple[int, int] = (0, 0)      # 영상 크기
@@ -36,7 +37,9 @@ class Backdrop:
     until: float = math.inf             # 녹화 시간으로 이때부터는 클리어 화면이라 그대로 둔다
 
     def gains(self, dim: int) -> dict[str, float]:
-        """무엇을 얼마나 더할지 (음수면 뺀다). 뺄 것이 먼저."""
+        """플레이 뒤에 무엇을 얼마나 더할지 (음수면 뺀다). 뺄 것이 먼저."""
+        if not self.fits:
+            return {}
         out = {MOVIE if self.movie else PHOTO: 1 - dim / 100}
         if self.shown:
             out[self.shown_kind] = out.get(self.shown_kind, 0.0) - self.shown
@@ -54,8 +57,8 @@ class Backdrop:
 
 
 # ------------------------------------------------------------ 살펴보기
-def look(play: Play) -> Backdrop | None:
-    """녹화 하나에 깔 배경을 찾는다. 깔 것이 없거나 녹화한 그대로 두는 게 나으면 None. (ffmpeg 를 몇 번 불러서 느리다)"""
+def look(play: Play) -> Backdrop:
+    """녹화 하나에 깔 배경을 찾는다. (ffmpeg 를 몇 번 불러서 느리다)"""
     out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "")
     for path in (play.path(play.movie), level_video(play.chart)):
         if path and os.path.isfile(path) and play.song and not out.movie:
@@ -65,18 +68,19 @@ def look(play: Play) -> Backdrop | None:
                 continue
             if p.has_video and p.width and p.height:
                 out.movie, out.size, out.length = path, (p.width, p.height), p.duration_ms / 1000
-    if not out.movie and not out.photo:
-        return None
     out.until = _result_screen(play)
-    if not play.back:                               # 게임이 알려 주지 않은 녹화 (따로 녹화한 영상 등)
-        return out if _is_dark(play, out.until) else None
-    out.shown = float(play.back.get("amount") or 0)
-    if out.shown < 0.004:
-        out.shown = 0.0
-        return out
     out.shown_kind = play.back.get("kind") or ""
-    known = {MOVIE: out.movie, PHOTO: out.photo and not play.back.get("sway")}.get(out.shown_kind)
-    return out if known and out.shown < 0.9 and abs(play.aspect - 16 / 9) < 0.01 else None
+    if play.back:
+        out.shown = float(play.back.get("amount") or 0)
+        least = 0.004
+    else:                                           # 게임이 알려 주지 않은 녹화 (따로 녹화한 영상 등)
+        out.shown, least = _brightness(play, out.until), 0.07
+    if out.shown < least:                           # 까맣게 가리고 친 녹화
+        out.shown, out.fits = 0.0, bool(out.movie or out.photo)
+    else:                                           # 무엇이 보이는지 정확히 모르면 녹화한 그대로 둔다
+        known = {MOVIE: out.movie, PHOTO: out.photo and not play.back.get("sway")}.get(out.shown_kind)
+        out.fits = bool(known) and out.shown < 0.9 and abs(play.aspect - 16 / 9) < 0.01
+    return out
 
 
 def _gray(path: str, t: float, seconds: float, more: str = "") -> np.ndarray:
@@ -106,12 +110,13 @@ def _result_screen(play: Play) -> float:
     return a + (i + 1) / FPS if d[i] > 3 else usual
 
 
-def _is_dark(play: Play, end: float) -> bool:
-    """노트 말고는 까만 녹화인지: 띄엄띄엄 본 장면에서 내내 그대로인 밝기로 정한다."""
+def _brightness(play: Play, end: float) -> float:
+    """노트 말고 배경이 얼마나 환한 녹화인지 어림 (0 까맘 ~ 1): 띄엄띄엄 본 장면에서 내내 그대로인 밝기로."""
     a, b = play.auto_range()
     b = min(b, end)
-    shots = [f[0] for f in (_gray(play.video_path, a + (b - a) * x, 0.1) for x in (0.1, 0.3, 0.5, 0.7, 0.9)) if len(f)]
-    return bool(shots) and float(np.percentile(np.median(shots, axis=0), 75)) < 10
+    shots = [_gray(play.video_path, a + (b - a) * x, 0.1)[:1] for x in (0.1, 0.3, 0.5, 0.7, 0.9)]
+    shots = [f[0] for f in shots if len(f)]
+    return min(1.0, float(np.percentile(np.median(shots, axis=0), 75)) / 150) if shots else 1.0
 
 
 # ------------------------------------------------------------ 릴스 (ffmpeg)
@@ -131,7 +136,8 @@ def lay(g, back: Backdrop, play: Play, dim: int, segs, counts, rec: str, size, r
           + "".join(f"[bz{i}]" for i in range(n)))
     for i, (kind, gain) in enumerate(gains.items()):
         if kind == MOVIE:
-            _movie(g, back, play, abs(gain), segs, counts, size, region, f"bg{i}")
+            movie(g, back, play, segs, counts, back.part(MOVIE, *back.size, play.aspect, region), size, f"bg{i}",
+                  "," + _light(abs(gain)))
         else:
             _photo(g, back, play, abs(gain), size, region, tmp, f"bg{i}")
         off = f",lutyuv=y=0:u=128:v=128:enable='gte(n,{last})'" if last < sum(counts) else ""
@@ -164,17 +170,18 @@ def _photo(g, back: Backdrop, play: Play, gain: float, size, region, tmp: str, o
     g.add(f"[{k}:v]scale=out_color_matrix=bt709:out_range=tv,{_light(gain)},loop=-1:1:0,fps={FPS}[{out}]")
 
 
-def _movie(g, back: Backdrop, play: Play, gain: float, segs, counts, size, region, out: str) -> None:
-    r = back.part(MOVIE, *back.size, play.aspect, region)
+def movie(g, back: Backdrop, play: Play, segs, counts, part: QRectF, size, out: str, look: str = "") -> None:
+    """맵 영상의 part 를 size 크기로, 릴스의 장면마다 곡 위치에 맞춰서 [out] 으로. look = 장면마다 더 할 필터."""
     old = os.path.splitext(back.movie)[1].lower() in (".ogv", ".ogg") or back.size[1] < 720
     names = []
     for i, (pos, frames) in enumerate(pieces(play, segs, counts)):
         wait = min(frames, round(max(0.0, -pos) / play.rate * FPS))         # 곡이 시작하기 전에는 첫 장면
         at = min(max(0.0, pos), max(0.0, back.length - 0.2))                # 영상이 먼저 끝나면 마지막 장면
         k = g.input("-noautorotate", "-ss", f"{at:.6f}", "-t", f"{(frames - wait) / FPS * play.rate + 1:.6f}", back.movie)
-        g.add(f"[{k}:v]settb=AVTB,setpts=PTS/{play.rate:.6f},crop={r.width():.0f}:{r.height():.0f}:{r.x():.0f}:{r.y():.0f},"
+        g.add(f"[{k}:v]settb=AVTB,setpts=PTS/{play.rate:.6f},"
+              f"crop={part.width():.0f}:{part.height():.0f}:{part.x():.0f}:{part.y():.0f},"
               f"scale={size[0]}:{size[1]}:flags=bilinear:in_color_matrix={'bt601' if old else 'bt709'}"
-              f":out_color_matrix=bt709:out_range=tv,{_light(gain)},setsar=1,fps={FPS}:start_time=0,"
+              f":out_color_matrix=bt709:out_range=tv,format=yuv420p{look},setsar=1,fps={FPS}:start_time=0,"
               f"tpad=start={wait}:start_mode=clone:stop=-1:stop_mode=clone,trim=end_frame={frames},"
               f"setpts=PTS-STARTPTS[{out}p{i}]")
         names.append(f"[{out}p{i}]")

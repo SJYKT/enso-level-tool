@@ -15,7 +15,7 @@ from .controller import Controller, open_path
 from .layout import Layout
 from .play import Play
 from .recorder import shows_border
-from .ui import BackdropBox, app_icon, button, card, clock_text, label, thumb
+from .ui import BackdropBox, RearBox, app_icon, button, card, label, thumb
 
 DOT = {"on": "#5ad19a", "rec": "#ff4d5e", "off": "#6b7288", "wait": "#f2c04c", "error": "#ff7a6b"}
 
@@ -347,21 +347,35 @@ class SettingsDialog(QDialog):
         super().__init__(win)
         self.win, self.s = win, win.ctl.settings
         self.setWindowTitle("설정")
-        self.setMinimumWidth(480)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(11)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(20, 18, 20, 18)
+        whole.setSpacing(14)
+        two = QHBoxLayout()
+        two.setSpacing(28)
+        whole.addLayout(two)
+        v, look = QVBoxLayout(), QVBoxLayout()          # 왼쪽: 프로그램, 오른쪽: 릴스 모양
+        for col in (v, look):
+            col.setSpacing(11)
+            box = QWidget()
+            box.setFixedWidth(400)
+            box.setLayout(col)
+            col.setContentsMargins(0, 0, 0, 0)
+            two.addWidget(box)
         self.dp = self._check(v, "게임 화면에 실시간 DP 보이기", self.s.show_dp)
         self.auto = self._check(v, "ENSO 를 켜면 이 프로그램도 같이 켜기", self.s.start_with_game)
         self.folder = self._check(v, "릴스를 다 만들면 폴더 열기", self.s.open_folder)
         self.level = self._check(v, "소리 크기를 다른 릴스와 비슷하게 맞추기", self.s.level_sound)
-        self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게 (창 위에 뜬 알림도 같이 찍혀요)",
-                                      self.s.screen_capture)
+        self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게", self.s.screen_capture)
+        self.screen_cap.setToolTip("대신 창 위에 뜬 알림도 같이 찍혀요")
         self.screen_cap.setVisible(shows_border() or self.s.screen_capture)
-        v.addWidget(label("릴스의 플레이 배경", "muted"))
         lay = Layout.from_dict(self.s.layout)
-        self.back = BackdropBox(lay.backdrop, lay.dim)
-        v.addWidget(self.back)
+        self.back, self.rear = BackdropBox(lay), RearBox(lay)
+        for name, box in (("릴스의 플레이 배경", self.back), ("릴스의 뒷배경", self.rear)):
+            look.addWidget(label(name, "h2"))
+            look.addWidget(box)
+        look.addWidget(label("릴스의 인포 창", "h2"))
+        self.star = self._check(look, "난이도 표시는 난이도 색으로", lay.star_color)
+        look.addStretch(1)
         v.addWidget(label("저장 위치", "muted"))
         row = QHBoxLayout()
         self.out = QLineEdit(self.s.out_dir)
@@ -384,13 +398,14 @@ class SettingsDialog(QDialog):
         row.addWidget(button("녹화 방법 다시 찾기", self._find, "flat"))
         row.addWidget(button("기록 보기", self._log, "flat"))
         row.addStretch(1)
-        row.addWidget(label(f"v{__version__}", "muted"))
         v.addLayout(row)
+        v.addStretch(1)
         row = QHBoxLayout()
+        row.addWidget(label(f"v{__version__}", "muted"))
         row.addStretch(1)
         row.addWidget(button("취소", self.reject))
         row.addWidget(button("저장", self.accept, "primary"))
-        v.addLayout(row)
+        whole.addLayout(row)
         self._show_link()
 
     @staticmethod
@@ -437,10 +452,15 @@ class SettingsDialog(QDialog):
         s.open_folder, s.level_sound = self.folder.isChecked(), self.level.isChecked()
         s.out_dir = self.out.text().strip() or paths.default_out_dir()
         s.handle = self.handle.text().strip()
-        on, dim = self.back.on.isChecked(), self.back.dim.value()
-        s.layout = {**Layout.from_dict(s.layout).to_dict(), "backdrop": on, "dim": dim}
+        lay = Layout.from_dict(s.layout)
+        self.back.store(lay)
+        self.rear.store(lay)
+        lay.star_color = self.star.isChecked()
+        s.layout = lay.to_dict()
         for w in self.win.editors:          # 열려 있는 편집 창에도 바로
-            w.back.set(on, dim)
+            w.back.load(lay)
+            w.rear.load(lay)
+            w.star.setChecked(lay.star_color)
         other = s.screen_capture != self.screen_cap.isChecked()
         s.screen_capture = self.screen_cap.isChecked()
         s.save()

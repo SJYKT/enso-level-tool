@@ -5,9 +5,10 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import backdrop, panel
-from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, W, Layout
-from .play import Play
+from . import backdrop, panel, rear
+from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PHOTO, PLAY, W, Layout
+from .play import Edit, Play, rec_to_out
+from .rolling import Rolling
 
 SNAP = 14               # 가운데·가장자리에 붙는 거리 (릴스 픽셀)
 KEEP = 90               # 화면 밖으로 끌어도 이만큼은 남긴다
@@ -22,6 +23,7 @@ class Canvas(QWidget):
         super().__init__()
         self.play, self.lay = play, lay
         self.info = panel.Info.of(play, lay)
+        self.segments = Edit.of(play).segments(play)    # 릴스에 남는 구간
         self.image = QImage()               # 지금 장면
         self.back: backdrop.Backdrop | None = None      # 뒤에 깔 배경
         self.under: dict[str, QImage] = {}              # 배경 그림: 사진, 영상의 지금 장면
@@ -32,6 +34,7 @@ class Canvas(QWidget):
         self._frame = self._movie = None
         self._pics: dict[str, tuple] = {}   # 이름 → (열쇠, 그림)
         self._parts: dict[str, tuple] = {}  # 배경 그림에서 보이는 곳만 화면 크기로: 종류 → (열쇠, 그림)
+        self._rolling = None                # (구간, 구르는 숫자)
         self._grab = None                   # 끄는 중: (무엇, 모서리, 시작점, 처음 값)
         self._moved = False
         self._over = None
@@ -54,12 +57,17 @@ class Canvas(QWidget):
 
     def set_back(self, back: backdrop.Backdrop | None) -> None:
         self.back = back
-        self.under = {backdrop.PHOTO: QImage(back.photo)} if back and back.photo else {}
+        self.under = {PHOTO: QImage(back.photo)} if back and back.photo else {}
+        self.update()
+
+    def set_segments(self, segs) -> None:
+        self.segments = segs
         self.update()
 
     def refresh(self) -> None:
         """배치·색·항목이 바뀌었을 때."""
         self.info = panel.Info.of(self.play, self.lay)
+        self._rolling = None
         self.update()
 
     # ------------------------------------------------------------ 좌표
@@ -116,14 +124,13 @@ class Canvas(QWidget):
     def _scene(self, w: float, h: float, src: QRectF) -> tuple[QImage, QRectF]:
         """지금 장면(src 부분)을 화면에 w x h 로 그릴 그림. 배경을 깔 때는 그 크기로 미리 섞는다."""
         img, lay, back = self.image, self.lay, self.back
-        if self._movie is not None:
-            self.under[backdrop.MOVIE], self._movie = self._movie.toImage(), None
-        if back is None or not lay.backdrop or self.t >= back.until or min(w, h) < 2:
+        gains = back.gains(lay.dim) if back is not None and lay.backdrop and self.t < back.until else {}
+        if not gains or min(w, h) < 2:
             return img, src
         w, h = round(w), round(h)
         region = (src.x() / img.width(), src.y() / img.height(), src.width() / img.width(), src.height() / img.height())
         add = 0
-        for kind, gain in back.gains(lay.dim).items():
+        for kind, gain in gains.items():
             pic = self.under.get(kind)
             if pic is None or pic.isNull():
                 return img, src
@@ -148,7 +155,7 @@ class Canvas(QWidget):
         p.setClipRect(full)
         lay = self.lay
         if self.cover:
-            pm = self._pic("cover", (s, lay.accent), W * s, H * s,
+            pm = self._pic("cover", (s, self.info.accent.name(), self.info.pill.name()), W * s, H * s,
                            lambda q: q.drawImage(QRectF(0, 0, W * s, H * s), panel.cover_image(self.info, self.play)))
             p.drawPixmap(full, pm, QRectF(pm.rect()))
             if self.guides:
@@ -156,22 +163,25 @@ class Canvas(QWidget):
             return
         if self._frame is not None:
             self.image, self._frame = self._frame.toImage(), None
+        if self._movie is not None:
+            self.under[MOVIE], self._movie = self._movie.toImage(), None
         img = self.image
         if lay.kind == BASIC:
-            bg = self._pic("bg", (s, self.info.accent.name()), W * s, H * s,
-                           lambda q: q.drawImage(QRectF(0, 0, W * s, H * s), panel.background(self.info, lay)))
-            p.drawPixmap(full, bg, QRectF(bg.rect()))
             r = QRectF(*lay.video_rect(self.aspect))
+            scene = (img, QRectF()) if img.isNull() else self._scene(r.width() * s, r.height() * s, QRectF(img.rect()))
+            self._behind(p, s, scene[0])
             p.fillRect(r, QColor("black"))
             if not img.isNull():
-                p.drawImage(r, *self._scene(r.width() * s, r.height() * s, QRectF(img.rect())))
+                p.drawImage(r, *scene)
         else:
             p.fillRect(full, QColor("black"))
             if not img.isNull():
                 p.drawImage(full, *self._scene(W * s, H * s, QRectF(*lay.fill_crop(img.width(), img.height()))))
+        if not panel.apart(self.info, lay, self.aspect):
+            panel.draw_panel_shadow(p, self.info, lay)
         r = panel.panel_rect(self.info, lay)
-        kind = lay.kind
-        key = (s, lay.panel[kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(), kind)
+        key = (s, lay.panel[lay.kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(),
+               self.info.pill.name(), lay.kind)
 
         def draw(q):
             q.scale(s, s)
@@ -179,13 +189,52 @@ class Canvas(QWidget):
             panel.draw_panel(q, self.info, lay)
         pm = self._pic("panel", key, r.width() * s, r.height() * s, draw)
         p.drawPixmap(r, pm, QRectF(pm.rect()))
-        cleared = self.play.clear is not None and self.t >= self.play.clear
-        panel.draw_stats(p, self.info, lay, self.play.stat_at(self.t), cleared)
+        if panel.stat_items(self.info, lay):
+            self._numbers(p, s)
         if self.dark > 0:
             p.fillRect(full, QColor(0, 0, 0, int(255 * self.dark)))
         if self.guides:
             self._covered(p, k)
         self._handles(p, k)
+
+    def _behind(self, p: QPainter, s: float, scene: QImage) -> None:
+        """영상과 인포 창 뒤. scene = 지금 플레이 화면."""
+        lay, info, full, w, h = self.lay, self.info, QRectF(0, 0, W, H), round(W * s), round(H * s)
+        what, soft = rear.kind(lay, self.back), rear.sigma(lay.blur) * s
+        img = {PLAY: scene, MOVIE: self.under.get(MOVIE)}.get(what)
+        key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.panel[lay.kind]))
+
+        def shade(q, k):                # 어둡기와 그림자
+            q.scale(k, k)
+            panel.draw_behind(q, info, lay, self.aspect, what)
+        if img is None:                 # 사진, 또는 맵 영상의 첫 장면이 아직 안 나왔을 때
+            accent = info.accent.name()
+            photo = self._pic("photo", (s, lay.blur, accent), w, h,
+                              lambda q: q.drawImage(0, 0, rear.photo(info.cover, info.accent, w, h, soft)))
+            pm = self._pic("rear", (key, accent), w, h, lambda q: (q.drawPixmap(0, 0, photo), shade(q, s)))
+            p.drawPixmap(full, pm, QRectF(pm.rect()))
+        elif img.isNull():
+            p.fillRect(full, QColor("black"))
+        else:
+            img = rear.blurred(img, w, h, soft, rear.gain(lay, self.back) if what == PLAY else 1.0, small=True)
+            pm = self._pic("shade", key, img.width(), img.height(), lambda q: shade(q, img.width() / W))
+            on = QPainter(img)
+            on.drawPixmap(0, 0, pm)
+            on.end()
+            p.drawImage(full, img)
+
+    def _numbers(self, p: QPainter, s: float) -> None:
+        """구르는 숫자. 릴스에서 뺀 곳에서는 그때의 값 그대로."""
+        segs = self.segments
+        if not any(a <= self.t < b for a, b in segs):
+            segs = [(self.t, self.t + 1)]
+        if self._rolling is None or self._rolling[0] != segs:
+            self._rolling = segs, Rolling(self.info, self.lay, self.play, segs)
+        n = self._rolling[1]
+        img = n.image(rec_to_out(segs, self.t))
+        r = QRectF(n.x, n.y, img.width(), img.height())
+        p.drawImage(r, img.scaled(max(1, round(r.width() * s)), max(1, round(r.height() * s)),
+                                  Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
 
     def _covered(self, p: QPainter, k: float) -> None:
         p.save()

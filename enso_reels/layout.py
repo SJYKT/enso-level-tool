@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-W, H = 1080, 1920
+W, H = 1080, 1920                   # 릴스에 얹는 것은 다 짝수 자리에 둔다 (영상은 색을 두 화소씩 묶어서, 홀수면 한 화소 밀린다)
 BASIC, FILL = "basic", "fill"
 KINDS = {BASIC: "기본", FILL: "꽉 채우기"}
+PHOTO, MOVIE, PLAY = "photo", "movie", "play"
+REARS = {PHOTO: "사진", MOVIE: "맵 영상", PLAY: "플레이 영상"}
 
 # 인스타그램 화면이 덮는 곳 (편집 창에만 표시): 위, 아래, 오른쪽 버튼 줄
 COVERED = [(0, 0, W, 270), (0, 1250, W, 670), (850, 1000, 230, 250)]
@@ -29,8 +31,12 @@ class Layout:
     focus: float = 0.5                                         # 꽉 채우기에서 보여 줄 곳 (0 왼쪽 ~ 1 오른쪽)
     backdrop: bool = True                                      # 플레이 뒤에 맵 영상(없으면 사진) 깔기
     dim: int = 70                                              # 그 배경의 어둡기 % (100 = 까맣게)
+    rear: str = PHOTO                                          # 기본 배치에서 영상과 인포 창 뒤에 흐리게 깔 것
+    blur: int = 50                                             # 그 흐림 % (0 = 또렷하게)
+    shadow: int = 50                                           # 영상과 인포 창 뒤의 그림자 %
     hide: list = field(default_factory=list)                   # 안 보일 항목
-    accent: str = ""                                           # "" = 레벨 색
+    accent: str = ""                                           # 강조색: "" = 알아서, bg1 bg2 = 배경에서 뽑은 색, note1… = 노트 색, #색
+    star_color: bool = False                                   # 난이도 표시를 게임의 난이도 색으로
     panel_color: str = "#0e1120"
     panel_alpha: float = 0.8
     volume: float = 1.0
@@ -45,12 +51,15 @@ class Layout:
                 setattr(out, k, v)
         if out.kind not in KINDS:
             out.kind = BASIC
+        if out.rear not in REARS:
+            out.rear = PHOTO
         for k, v in _panels().items():
             if len(out.panel.get(k) or []) != 3:
                 out.panel[k] = v
         if len(out.video) != 3:
             out.video = cls().video
-        out.dim = min(100, max(0, out.dim))
+        for k in ("dim", "blur", "shadow"):
+            setattr(out, k, min(100, max(0, getattr(out, k))))
         return out
 
     def to_dict(self) -> dict:
@@ -60,10 +69,10 @@ class Layout:
         return item not in self.hide
 
     def video_rect(self, aspect: float) -> tuple[int, int, int, int]:
-        """기본 배치에서 플레이 영상이 놓이는 곳 (짝수 크기)."""
-        x, y, w = self.video
-        w = max(2, int(round(w / 2)) * 2)
-        return int(round(x)), int(round(y)), w, max(2, int(round(w / aspect / 2)) * 2)
+        """기본 배치에서 플레이 영상이 놓이는 곳."""
+        x, y, w = (int(round(v / 2)) * 2 for v in self.video)
+        w = max(2, w)
+        return x, y, w, max(2, int(round(w / aspect / 2)) * 2)
 
     def fill_crop(self, width: int, height: int) -> tuple[int, int, int, int]:
         """꽉 채우기에서 원본 영상의 어디를 쓸지: x, y, w, h (원본 픽셀)."""

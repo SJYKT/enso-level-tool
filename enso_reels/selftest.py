@@ -94,16 +94,18 @@ def check_reel(out) -> None:
 
     from enso_tool import media
 
-    from .layout import BASIC, FILL, Layout
+    from .layout import FILL, MOVIE, PLAY, Layout
     from .play import Play
     from .render import Job, grab_frame
     with tempfile.TemporaryDirectory() as d:
         p = fake_play(d, dark=True)
         _orange_movie(p)
-        for kind, spot in ((BASIC, (200, 800)), (FILL, (540, 300))):
-            made = Job(p, Layout(kind=kind), out_dir=os.path.join(d, "out")).run()
-            c = QColor(grab_frame(Play(video=made.video), 1.5).pixel(*spot)).getRgb()[:3]
+        for lay, spot in ((dict(rear=MOVIE), (200, 800)), (dict(rear=PLAY), (200, 800)), (dict(kind=FILL), (540, 300))):
+            made = Job(p, Layout(**lay), out_dir=os.path.join(d, "out")).run()
+            shot = grab_frame(Play(video=made.video), 1.5)
+            c, behind = (QColor(shot.pixel(*at)).getRgb()[:3] for at in (spot, (540, 1500)))
             assert not made.note and all(abs(a - b * 0.3) < 6 for a, b in zip(c, (255, 128, 64))), (made.note, c)
+            assert behind[0] > 60 > behind[2], (lay, behind)        # 뒷배경도 주황색 맵 영상
             pr = media.probe(made.video)
             assert (pr.width, pr.height) == (1080, 1920) and pr.has_audio, pr
             assert abs(pr.duration_ms / 1000 - made.seconds) < 0.05, (pr, made.seconds)

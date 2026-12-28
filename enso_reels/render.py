@@ -9,19 +9,20 @@ import subprocess
 import sys
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
-from . import audio, backdrop, panel
+from . import audio, backdrop, panel, rear
 from .backdrop import Backdrop
-from .layout import BASIC, H, W, Layout
+from .layout import BASIC, MOVIE, PHOTO, PLAY, H, W, Layout
 from .paths import win_safe
-from .play import FPS, Edit, Play, frame_counts, stat_changes, total
+from .play import FPS, Edit, Play, frame_counts, total
 from .recorder import write_wav
+from .rolling import Rolling
 
 MAX_BYTES = 300 * 1000 * 1000       # 릴스 업로드 한도 300MB
 MAX_SECONDS = 15 * 60
@@ -71,63 +72,43 @@ def encoders(seconds: float, prefer: str = "") -> list[tuple[str, list[str]]]:
 # ------------------------------------------------------------ 그림
 @dataclass
 class _Images:
-    bg: bool = False                # bg.png (기본 배치의 배경)
-    panel: tuple | None = None      # panel.png 를 놓을 곳 x, y (배경에 이미 그렸으면 None)
-    numbers: tuple | None = None    # numbers.ffconcat 을 놓을 곳 x, y
+    rear: str                       # 뒷배경: PHOTO 면 bg.png, MOVIE PLAY 면 움직이는 화면, "" 면 없음 (꽉 채우기)
+    panel: tuple | None = None      # panel.png 를 놓을 곳 x, y (bg.png 에 이미 그렸으면 None)
+    numbers: Rolling | None = None
 
 
-def _write_images(tmp: str, play: Play, layout: Layout, segs, edit: Edit) -> _Images:
-    """배경·인포 창 그림과, 숫자가 바뀌는 그림 목록을 만든다."""
+def _write_images(tmp: str, play: Play, layout: Layout, segs, back: Backdrop | None) -> _Images:
+    """배경과 인포 창 그림을 만들고, 움직이는 숫자를 준비한다."""
     info = panel.Info.of(play, layout)
-    out = _Images()
-    box = panel.panel_rect(info, layout).toAlignedRect().adjusted(-1, -1, 1, 1) & QRect(0, 0, W, H)
-    apart = False
-    if layout.kind == BASIC:
-        out.bg = True
-        bg = panel.background(info, layout)
-        apart = not box.intersects(QRect(*layout.video_rect(play.aspect)))
+    out = _Images(rear.kind(layout, back))
+    box = panel.panel_rect(info, layout)
+    apart = panel.apart(info, layout, play.aspect)
+    if out.rear == PHOTO:
+        bg = rear.photo(info.cover, info.accent, W, H, rear.sigma(layout.blur))
+        p = QPainter(bg)
+        panel.draw_behind(p, info, layout, play.aspect, PHOTO)
         if apart:                   # 영상과 안 겹치면 배경에 미리 그려 두는 게 훨씬 빠르다
-            p = QPainter(bg)
+            panel.draw_panel(p, info, layout)
+        p.end()
+        bg.save(os.path.join(tmp, "bg.png"))
+    if out.rear != PHOTO or not apart:
+        if not apart:               # 그림자까지
+            box = box.adjusted(*(rear.SPREAD * 3 * k for k in (-1, -1, 1, 1)))
+        spot = box.toAlignedRect().adjusted(-1, -1, 1, 1)
+        spot = spot.adjusted(-(spot.x() % 2), -(spot.y() % 2), 0, 0) & QRect(0, 0, W, H)
+        if not spot.isEmpty():
+            img = panel.transparent(spot.width(), spot.height())
+            p = QPainter(img)
+            p.translate(-spot.x(), -spot.y())
+            if not apart:
+                panel.draw_panel_shadow(p, info, layout)
             panel.draw_panel(p, info, layout)
             p.end()
-        bg.save(os.path.join(tmp, "bg.png"))
-    if not apart and not box.isEmpty():
-        img = panel.transparent(box.width(), box.height())
-        p = QPainter(img)
-        p.translate(-box.x(), -box.y())
-        panel.draw_panel(p, info, layout)
-        p.end()
-        img.save(os.path.join(tmp, "panel.png"))
-        out.panel = (box.x(), box.y())
-    if not panel.stat_items(info, layout):
-        return out
-    x, y, w, h = panel.stats_box(info, layout)
-    lines = ["ffconcat version 1.0"]
-    changes = stat_changes(play, segs, edit.hold)
-    clear_at = None
-    if play.clear is not None and any(a <= play.clear < b for a, b in segs):
-        from .play import rec_to_out
-        clear_at = rec_to_out(segs, play.clear)
-    seen: dict = {}
-    for at, dur, stat in changes:
-        cleared = clear_at is not None and at >= clear_at - 1e-6
-        key = (stat.dp, f"{stat.acc:.2f}", stat.combo, cleared)
-        name = seen.get(key)
-        if name is None:
-            name = seen[key] = f"n{len(seen):05d}.png"
-            img = panel.transparent(w, h)
-            q = QPainter(img)
-            q.translate(-x, -y)
-            panel.draw_stats(q, info, layout, stat, cleared)
-            q.end()
-            img.save(os.path.join(tmp, name), "PNG", 90)
-        lines += [f"file {name}", "option framerate 1000", f"duration {max(dur, 0.001):.6f}"]
-    if changes:             # 마지막 그림은 한 번 더 적어야 길이가 지켜진다
-        lines += [f"file {name}", "option framerate 1000"]
-    with open(os.path.join(tmp, "numbers.ffconcat"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    if changes:
-        out.numbers = (x, y)
+            img.save(os.path.join(tmp, "panel.png"))
+            out.panel = (spot.x(), spot.y())
+    if panel.stat_items(info, layout):
+        out.numbers = Rolling(info, layout, play, segs)
+        out.numbers.color.save(os.path.join(tmp, "numbers.png"))
     return out
 
 
@@ -137,16 +118,27 @@ class _Graph:
     def __init__(self):
         self.args: list[str] = []
         self.filters: list[str] = []
-        self.count = 0
+        self._inputs: dict[tuple, int] = {}
 
     def input(self, *args: str) -> int:
-        """입력 하나 (마지막 값이 파일). 번호를 돌려준다."""
-        self.args += [*args[:-1], "-i", args[-1]]
-        self.count += 1
-        return self.count - 1
+        """입력 하나 (마지막 값이 파일). 번호를 돌려준다. 똑같은 입력은 한 번만 읽는다."""
+        if args not in self._inputs:
+            self._inputs[args] = len(self._inputs)
+            self.args += [*args[:-1], "-i", args[-1]]
+        return self._inputs[args]
 
     def add(self, line: str) -> None:
         self.filters.append(line)
+
+    def script(self) -> str:
+        text = ";".join(self.filters)
+        for k in range(len(self._inputs)):          # 여러 곳에서 쓰는 입력은 나눠 준다
+            pad, n = f"[{k}:v]", text.count(f"[{k}:v]")
+            if n > 1:
+                for i in range(n):
+                    text = text.replace(pad, f"[i{k}_{i}]", 1)
+                text = f"{pad}split={n}" + "".join(f"[i{k}_{i}]" for i in range(n)) + ";" + text
+        return text
 
 
 def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Images, wav: str, out: str,
@@ -168,26 +160,38 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
         region, big = (x / play.width, y / play.height, w / play.width, h / play.height), f"scale={W}:{H}:flags=bicubic,"
         g.add(f"{joined},crop={w}:{h}:{x}:{y},scale={yuv}yuv420p,setsar=1[rec]")
     last = "rec"
-    if back is not None:
+    if back is not None and layout.backdrop:
         last = backdrop.lay(g, back, play, layout.dim, segs, counts, last, (w, h), region, tmp)
-    g.add(f"[{last}]{big}setsar=1,tpad=stop_mode=clone:stop_duration={edit.hold + 0.5:.3f}[play]")
-    last = "play"
-
-    def over(k: int, spot, more: str = "") -> None:
-        nonlocal last
-        g.add(f"[{k}:v]scale={yuv}yuva420p[p{k}]")
-        g.add(f"[{last}][p{k}]overlay={spot[0]}:{spot[1]}{more}[v{k}]")
-        last = f"v{k}"
-    if images.bg:
+    # 겹치는 필터 뒤에서 늘리면 마지막 장의 시각이 한 번 더 나와서 뒤가 한 장씩 밀린다. 장 번호로 다시 매긴다.
+    longer = f"tpad=stop_mode=clone:stop_duration={edit.hold + 0.5:.3f},settb=1/{FPS},setpts=N"
+    if images.rear == PLAY:
+        g.add(f"[{last}]split[{last}a][{last}b]")
+        last += "a"
+    if images.rear in (MOVIE, PLAY):
+        info = panel.Info.of(play, layout)
+        rear.lay(g, images.rear, layout, lambda p: panel.draw_behind(p, info, layout, play.aspect, images.rear), tmp,
+                 back, play, segs, counts, last[:-1] + "b", (w, h), "rear0")
+        g.add(f"[rear0]{longer}[rear]")
+    elif images.rear == PHOTO:
         k = g.input(os.path.join(tmp, "bg.png"))
-        g.add(f"[{k}:v]scale={yuv}yuv420p,setsar=1,loop=-1:1:0,fps={FPS}[bg]")
-        g.add(f"[bg][{last}]overlay={x}:{y}:eof_action=repeat[v{k}]")
-        last = f"v{k}"
+        g.add(f"[{k}:v]scale={yuv}yuv420p,setsar=1,loop=-1:1:0,fps={FPS}[rear]")
+    g.add(f"[{last}]{big}setsar=1,{longer}[play]")
+    last = "play"
+    if images.rear:
+        g.add(f"[rear][play]overlay={x}:{y}:eof_action=repeat[both]")
+        last = "both"
     if images.panel:
-        over(g.input(os.path.join(tmp, "panel.png")), images.panel)
-    if images.numbers:
-        over(g.input("-f", "concat", "-safe", "0", os.path.join(tmp, "numbers.ffconcat")), images.numbers,
-             ":eof_action=repeat")
+        k = g.input(os.path.join(tmp, "panel.png"))
+        g.add(f"[{k}:v]scale={yuv}yuva420p[pic];[{last}][pic]overlay={images.panel[0]}:{images.panel[1]}[paneled]")
+        last = "paneled"
+    if images.numbers:              # 진하기만 장면마다 그려서 넣어 준다 (_feed)
+        n = images.numbers
+        k = g.input(os.path.join(tmp, "numbers.png"))
+        a = g.input("-f", "rawvideo", "-pixel_format", "gray", "-video_size", f"{n.color.width()}x{n.color.height()}",
+                    "-framerate", str(FPS), "pipe:0")
+        g.add(f"[{k}:v]scale={yuv}yuva420p,setsar=1,loop=-1:1:0,fps={FPS}[color];[{a}:v]setsar=1[ink];"
+              f"[color][ink]alphamerge[num];[{last}][num]overlay={n.x}:{n.y}:eof_action=repeat[numbered]")
+        last = "numbered"
     sound = g.input(wav)
     fades = ""
     if edit.fade_in > 0:
@@ -197,7 +201,7 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
         fades += f",fade=t=out:st={length - d:.3f}:d={d:.3f}"
     g.add(f"[{last}]trim=duration={length:.6f}{fades},format=yuv420p[v]")
     return [media._bin("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats",
-            *g.args, "-filter_complex", ";".join(g.filters), "-map", "[v]", "-map", f"{sound}:a",
+            *g.args, "-filter_complex", g.script(), "-map", "[v]", "-map", f"{sound}:a",
             *enc, "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{length:.6f}",
@@ -240,20 +244,28 @@ class Job:
             wav = os.path.join(tmp, "a.wav")
             write_wav(wav, audio.build(play, edit, segs, level=self.level))
             self._step(0.04)
-            images = _write_images(tmp, play, self.layout, segs, edit)
             back, note = self._backdrop()
             self._step(0.08)
             done = os.path.join(tmp, "out.mp4")
-            tries = [(b, *e) for b in ([back, None] if back else [None]) for e in encoders(length, self.prefer)]
+            looks = [(self.layout, back)]
+            plain = replace(self.layout, backdrop=False, rear=PHOTO)
+            if plain != self.layout:                        # 배경 때문에 안 되면 사진만 깔고라도 만든다
+                looks.append((plain, None))
             errs = []
-            for b, name, enc in tries:      # 배경 때문에 안 되면 배경 없이라도 만든다
-                code, err = self._encode(_command(play, self.layout, edit, segs, tmp, images, wav, done, enc, b), length)
-                if code == 0 and os.path.isfile(done) and os.path.getsize(done) <= MAX_BYTES:
-                    break
-                errs.append(f"{name}: {err[-300:] or '용량 초과'}")
+            for look, b in looks:
+                images = _write_images(tmp, play, look, segs, b)
+                for name, enc in encoders(length, self.prefer):
+                    code, err = self._encode(_command(play, look, edit, segs, tmp, images, wav, done, enc, b), length,
+                                             images.numbers)
+                    if code == 0 and os.path.isfile(done) and os.path.getsize(done) <= MAX_BYTES:
+                        break
+                    errs.append(f"{name}: {err[-300:] or '용량 초과'}")
+                else:
+                    continue
+                break
             else:
                 raise RuntimeError("영상을 만들지 못했어요. " + " / ".join(errs))
-            if back and b is None:
+            if look is not self.layout:
                 note = "배경을 깔지 못함: " + " / ".join(errs)
             info = panel.Info.of(play, self.layout)
             cover = panel.cover_image(info, play)
@@ -271,19 +283,21 @@ class Job:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _backdrop(self) -> tuple[Backdrop | None, str]:
-        if not self.layout.backdrop:
-            return None, ""
+        if not self.layout.backdrop and (self.layout.kind != BASIC or self.layout.rear == PHOTO):
+            return None, ""                 # 볼 일이 없다
         try:
             return backdrop.look(self.play), ""
         except Exception as e:  # noqa: BLE001  (배경 때문에 릴스까지 못 만들면 안 됨)
             return None, f"배경을 못 읽음: {e}"
 
-    def _encode(self, args: list[str], length: float) -> tuple[int, str]:
-        self._p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   creationflags=media._NO_WINDOW | _LOW)
+    def _encode(self, args: list[str], length: float, numbers: Rolling | None = None) -> tuple[int, str]:
+        self._p = subprocess.Popen(args, stdin=subprocess.PIPE if numbers else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=media._NO_WINDOW | _LOW)
         err: list[bytes] = []
         t = threading.Thread(target=lambda: err.append(self._p.stderr.read()), daemon=True)
         t.start()
+        if numbers:
+            threading.Thread(target=_feed, args=(self._p.stdin, numbers, round(length * FPS) + 1), daemon=True).start()
         for raw in self._p.stdout:
             m = re.match(rb"out_time_us=(\d+)", raw)
             if m:
@@ -302,6 +316,16 @@ class Job:
             path, i = os.path.join(self.out_dir, f"{base}_{i}"), i + 1
         os.makedirs(path)
         return path
+
+
+def _feed(pipe, numbers: Rolling, frames: int) -> None:
+    """구르는 숫자를 릴스 한 장마다 하나씩 ffmpeg 에 넣는다."""
+    try:
+        with pipe:
+            for i in range(frames):
+                pipe.write(numbers.draw(i / FPS))
+    except (OSError, ValueError):       # 취소했거나 ffmpeg 가 먼저 끝났다
+        pass
 
 
 def grab_frame(play: Play, t: float) -> QImage:

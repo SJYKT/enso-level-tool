@@ -8,17 +8,18 @@ from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixm
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout,
                                QProgressBar, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import APP_TITLE, backdrop
+from . import APP_TITLE, backdrop, panel
 from .canvas import Canvas
 from .controller import Controller, open_path
-from .layout import ITEMS, KINDS, Layout
+from .layout import BASIC, ITEMS, KINDS, Layout
 from .play import LATENCY, Edit, Play, out_to_rec, rec_to_out, total
 from .player import Player
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
-from .ui import BackdropBox, app_icon, button, card, clock_text, label, slider
+from .ui import BackdropBox, RearBox, Swatch, app_icon, button, card, clock_text, label, slider
 
 STATS = ("dp", "acc", "combo")
+ACROSS = 7              # 한 줄에 놓는 색 수
 
 
 class Editor(QWidget):
@@ -106,24 +107,26 @@ class Editor(QWidget):
             grid.addWidget(c, i // 2, i % 2)
         v.addLayout(grid)
 
-        v.addWidget(label("플레이 배경", "h2"))
-        self.back = BackdropBox(self.lay.backdrop, self.lay.dim)
-        self.back.changed.connect(self._look_changed)
-        v.addWidget(self.back)
+        self.back, self.rear = BackdropBox(self.lay), RearBox(self.lay)
+        for name, part in (("플레이 배경", self.back), ("뒷배경", self.rear)):
+            v.addWidget(label(name, "h2"))
+            v.addWidget(part)
+            part.changed.connect(self._look_changed)
 
-        v.addWidget(label("색", "h2"))
+        v.addWidget(label("강조색", "h2"))
+        v.addLayout(self._accents())
+        self.star = QCheckBox("난이도 표시는 난이도 색으로")
+        self.star.setChecked(self.lay.star_color)
+        self.star.toggled.connect(self._look_changed)
+        v.addWidget(self.star)
+
+        v.addWidget(label("인포 창 바탕", "h2"))
         row = QHBoxLayout()
-        self.accent_btn = button(" 강조색", self._pick_accent)
-        row.addWidget(self.accent_btn, 1)
-        self.panel_btn = button(" 인포 창", self._pick_panel)
-        row.addWidget(self.panel_btn, 1)
-        v.addLayout(row)
-        self.level_color = button("레벨 색으로", self._use_level_color, "flat")
-        self.alpha = slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
-        row = QHBoxLayout()
+        self.panel_btn = button(" 색", self._pick_panel)
+        row.addWidget(self.panel_btn)
         row.addWidget(label("진하기", "muted"))
+        self.alpha = slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
         row.addWidget(self.alpha, 1)
-        row.addWidget(self.level_color)
         v.addLayout(row)
 
         v.addWidget(label("소리와 페이드", "h2"))
@@ -165,6 +168,31 @@ class Editor(QWidget):
         out.addWidget(area, 1)
         out.addWidget(self._maker())
         return side
+
+    def _accents(self) -> QGridLayout:
+        """강조색: 직접 고르기, 그 아래 맵 배경에서 뽑은 색과 맵 노트 색."""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(2)
+        grid.setVerticalSpacing(4)
+        self.accent_btn = button(" 직접 고르기", self._pick_accent)
+        self.auto_btn = button("자동", lambda: self._use_accent(""), "flat", "맵 노트 색 가운데 가장 또렷한 색")
+        row = QHBoxLayout()
+        row.addWidget(self.accent_btn, 1)
+        row.addWidget(self.auto_btn)
+        grid.addLayout(row, 0, 0, 1, ACROSS + 2)
+        self.swatches: dict[str, Swatch] = {}
+        at = 1
+        for name, key in (("맵 배경", "bg"), ("맵 노트", "note")):
+            found = [(k, c) for k, c in panel.accent_choices(self.play).items() if k.startswith(key)]
+            if found:
+                grid.addWidget(label(name, "muted"), at, 0)
+            for i, (k, c) in enumerate(found):
+                self.swatches[k] = Swatch(c, lambda k=k: self._use_accent(k))
+                grid.addWidget(self.swatches[k], at + i // ACROSS, 1 + i % ACROSS)
+            at += -(-len(found) // ACROSS)
+        grid.setColumnMinimumWidth(0, 62)
+        grid.setColumnStretch(ACROSS + 1, 1)
+        return grid
 
     def _maker(self) -> QWidget:
         box = card()
@@ -291,6 +319,7 @@ class Editor(QWidget):
         self.edit.fit_hold(self.play)
         segs = self._segments()
         self.player.set_segments(segs)
+        self.canvas.set_segments(segs)
         n = total(segs) + self.edit.hold
         text = f"릴스 길이 {clock_text(n)}"
         if n > MAX_SECONDS:
@@ -348,11 +377,10 @@ class Editor(QWidget):
     def _pick_accent(self) -> None:
         c = QColorDialog.getColor(self.canvas.info.accent, self, "강조색")
         if c.isValid():
-            self.lay.accent = c.name()
-            self._look_changed()
+            self._use_accent(c.name())
 
-    def _use_level_color(self) -> None:
-        self.lay.accent = ""
+    def _use_accent(self, choice: str) -> None:
+        self.lay.accent = choice
         self._look_changed()
 
     def _pick_panel(self) -> None:
@@ -365,7 +393,10 @@ class Editor(QWidget):
         if self._loading:
             return
         lay = self.lay
-        lay.backdrop, lay.dim = self.back.on.isChecked(), self.back.dim.value()
+        self.back.store(lay)
+        self.rear.store(lay)
+        self.rear.seen(lay.kind == BASIC)
+        lay.star_color = self.star.isChecked()
         lay.panel_alpha = self.alpha.value() / 100
         lay.volume = self.edit.volume = self.player.volume = self.volume.value() / 100
         lay.fade_in = self.edit.fade_in = self.player.fade_in = round(self.fade_in.value(), 2)
@@ -374,7 +405,11 @@ class Editor(QWidget):
         self.canvas.refresh()
         self.accent_btn.setIcon(_swatch(self.canvas.info.accent))
         self.panel_btn.setIcon(_swatch(QColor(lay.panel_color)))
-        self.level_color.setVisible(bool(lay.accent))
+        self.auto_btn.setVisible(bool(lay.accent))
+        used = self.canvas.info.accent.name()
+        now = lay.accent or next((k for k, w in self.swatches.items() if k.startswith("note") and w.color.name() == used), "")
+        for k, w in self.swatches.items():
+            w.setChecked(k == now)
 
     def _reset_look(self) -> None:
         """배치·색·항목·소리를 처음 상태로 (자른 구간은 그대로)."""
@@ -384,7 +419,9 @@ class Editor(QWidget):
         self._loading = True
         for k, c in self.items.items():
             c.setChecked(True)
-        self.back.set(new.backdrop, new.dim)
+        self.back.load(new)
+        self.rear.load(new)
+        self.star.setChecked(new.star_color)
         self.alpha.setValue(int(new.panel_alpha * 100))
         self.volume.setValue(int(new.volume * 100))
         self.fade_in.setValue(new.fade_in)

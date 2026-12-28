@@ -1,17 +1,17 @@
-"""인포 창·배경·커버 그리기. 편집 창 미리보기와 만들어지는 영상이 같은 함수를 쓴다 (QPainter)."""
+"""인포 창과 커버 그리기. 편집 창 미리보기와 만들어지는 영상이 같은 함수를 쓴다 (QPainter)."""
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QLinearGradient, QPainter,
-                           QPainterPath, QPen)
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
+from . import colors, rear
 from .layout import BASIC, H, W, Layout
 from .paths import data_file
-from .play import Play, Stat
+from .play import Play
 
 UNIT = 950.0            # 인포 창을 그리는 기준 너비 (실제 너비에 맞춰 통째로 늘리고 줄인다)
 PAD = 28.0
@@ -45,36 +45,6 @@ def font(px: float, bold: bool = True, spacing: float = 0.0, tabular: bool = Fal
 
 
 # ------------------------------------------------------------ 내용
-def level_colors(raw) -> list[str]:
-    """.enso 의 color_scheme 글자 → 색 목록."""
-    if isinstance(raw, (list, tuple)):
-        parts = [str(x) for x in raw]
-    else:
-        try:
-            parts = [str(x) for x in json.loads(raw)]
-        except (TypeError, ValueError):
-            parts = str(raw or "").strip("[] ").replace('"', "").replace("'", "").split(",")
-    return [p.strip() for p in parts if QColor.isValidColorName(p.strip())]
-
-
-def readable(c: QColor) -> QColor:
-    """어두운 인포 창 위에서도 보이게 밝힌 색."""
-    out = QColor(c)
-    for _ in range(12):
-        if 0.2126 * out.redF() + 0.7152 * out.greenF() + 0.0722 * out.blueF() >= 0.52:
-            break
-        out = QColor.fromRgbF(*(v + (1 - v) * 0.16 for v in (out.redF(), out.greenF(), out.blueF())))
-    return out
-
-
-def accent_for(colors: list[str]) -> QColor:
-    """레벨 색 가운데 가장 또렷한 색 (전부 흰색·회색이면 기본 파랑)."""
-    best = max((QColor(c) for c in colors), key=lambda c: c.hsvSaturationF() * (0.4 + c.valueF()), default=QColor())
-    if not best.isValid() or best.hsvSaturationF() < 0.12:
-        best = QColor("#7aa2ff")
-    return readable(best)
-
-
 @dataclass
 class Info:
     title: str = ""
@@ -84,6 +54,7 @@ class Info:
     diff: str = ""
     stars: str = ""
     accent: QColor = field(default_factory=lambda: QColor("#7aa2ff"))
+    pill: QColor = field(default_factory=lambda: QColor("#7aa2ff"))         # 난이도 표시 바탕
     cover: QImage = field(default_factory=QImage)
     stats: bool = True
 
@@ -96,15 +67,41 @@ class Info:
             bpm *= rate
         info = cls(title=play.title, artist=(c.get("source") or "").strip(), mapper=(c.get("mapper") or "").strip(),
                    bpm=("%.2f" % bpm).rstrip("0").rstrip(".") if bpm > 0 else "",
-                   diff=play.diff_name, stars=play.stars_text, stats=play.has_stats,
-                   accent=accent_for(level_colors(c.get("colors"))))
+                   diff=play.diff_name, stars=play.stars_text, stats=play.has_stats)
         if rate != 1:
             info.diff += f" {rate:g}x"
-        if layout is not None and layout.accent and QColor.isValidColorName(layout.accent):
-            info.accent = readable(QColor(layout.accent))
         if play.cover and os.path.isfile(play.cover_path):
-            info.cover = QImage(play.cover_path)
+            info.cover = _picture(play.cover_path, os.path.getmtime(play.cover_path))
+        info.accent = info.pill = accent_of(play, layout.accent if layout is not None else "")
+        if layout is not None and layout.star_color and info.stars:
+            info.pill = colors.star_color(float(c["stars"]))
         return info
+
+
+@lru_cache(maxsize=8)
+def _picture(path: str, _changed: float) -> QImage:
+    return QImage(path)
+
+
+@lru_cache(maxsize=8)
+def _picture_colors(path: str, changed: float) -> list[str]:
+    return colors.picture_colors(_picture(path, changed))
+
+
+def accent_choices(play: Play) -> dict[str, str]:
+    """이 맵에서 고를 수 있는 강조색: bg1 bg2 (배경에서 뽑은 색), note1 note2 … (노트 색) → 색."""
+    path = play.cover_path
+    back = _picture_colors(path, os.path.getmtime(path)) if path and os.path.isfile(path) else []
+    notes = [colors.readable(QColor(c)).name() for c in colors.level_colors(play.chart.get("colors"))]
+    return {f"{name}{i}": c for name, group in (("bg", back), ("note", notes)) for i, c in enumerate(dict.fromkeys(group), 1)}
+
+
+def accent_of(play: Play, choice: str) -> QColor:
+    """고른 강조색. 이 맵에 그 색이 없으면 (다른 맵에서 고른 다섯째 노트 색 등) 노트 색에서 알아서."""
+    if choice.startswith("#") and QColor.isValidColorName(choice):
+        return colors.readable(QColor(choice))
+    found = accent_choices(play).get(choice) if choice else None
+    return QColor(found) if found else colors.accent_for(colors.level_colors(play.chart.get("colors")))
 
 
 # ------------------------------------------------------------ 글자
@@ -219,9 +216,19 @@ def unit_height(info: Info, layout: Layout) -> float:
     return PAD + top + gap + stats + (PAD if not stats else 18.0)
 
 
+def scale(layout: Layout) -> float:
+    return layout.panel[layout.kind][2] / UNIT
+
+
 def panel_rect(info: Info, layout: Layout) -> QRectF:
     x, y, w = layout.panel[layout.kind]
     return QRectF(x, y, w, unit_height(info, layout) * w / UNIT)
+
+
+def apart(info: Info, layout: Layout, aspect: float) -> bool:
+    """인포 창이 플레이 영상과 안 겹치는지. 겹치면 인포 창의 그림자가 영상 위로 진다."""
+    return layout.kind == BASIC and not panel_rect(info, layout).adjusted(-1, -1, 1, 1).intersects(
+        QRectF(*layout.video_rect(aspect)))
 
 
 def _stats_rect(info: Info, layout: Layout) -> QRectF:
@@ -230,10 +237,39 @@ def _stats_rect(info: Info, layout: Layout) -> QRectF:
 
 def stats_box(info: Info, layout: Layout) -> tuple[int, int, int, int]:
     """움직이는 숫자가 놓이는 곳 (릴스 화면의 정수 좌표)."""
-    r, s = panel_rect(info, layout), layout.panel[layout.kind][2] / UNIT
+    r, s = panel_rect(info, layout), scale(layout)
     b = _stats_rect(info, layout)
-    x, y = int(r.x() + b.x() * s), int(r.y() + b.y() * s)
-    return x, y, int(b.width() * s) + 2, int(b.height() * s) + 2
+    x, y = (int(v // 2) * 2 for v in (r.x() + b.x() * s, r.y() + b.y() * s))
+    return x, y, int(b.width() * s) + 3, int(b.height() * s) + 3
+
+
+def stat_columns(info: Info, layout: Layout) -> list[tuple[str, float, float]]:
+    """숫자 칸: (항목, 왼쪽, 너비). 인포 창 안의 기준 크기 좌표."""
+    items, b = stat_items(info, layout), _stats_rect(info, layout)
+    out, x = [], b.x() + 4
+    for k in items:
+        w = b.width() * STAT_COLS[k] / sum(STAT_COLS[i] for i in items)
+        out.append((k, x, min(w, b.right() - x)))
+        x += w
+    return out
+
+
+def value_top(info: Info, layout: Layout) -> float:
+    """숫자가 있는 줄의 위쪽 (기준 크기 좌표). 그 위는 항목 이름."""
+    return _stats_rect(info, layout).y() + 28
+
+
+def draw_behind(p: QPainter, info: Info, layout: Layout, aspect: float, what: str) -> None:
+    """뒷배경(what) 바로 위: 어둡기와 그림자. 영상과 인포 창은 그다음에 올린다."""
+    rear.draw_shade(p, rear.DARK[what])
+    rear.draw_shadow(p, QRectF(*layout.video_rect(aspect)), 0, layout.shadow / 100)
+    if apart(info, layout, aspect):
+        draw_panel_shadow(p, info, layout)
+
+
+def draw_panel_shadow(p: QPainter, info: Info, layout: Layout) -> None:
+    """인포 창의 그림자. 인포 창이 투명할수록 옅다."""
+    rear.draw_shadow(p, panel_rect(info, layout), 34 * scale(layout), layout.shadow / 100 * min(1.0, layout.panel_alpha * 2))
 
 
 def draw_panel(p: QPainter, info: Info, layout: Layout) -> None:
@@ -286,7 +322,7 @@ def draw_panel(p: QPainter, info: Info, layout: Layout) -> None:
 
 
 def _pill(p: QPainter, x: float, y: float, width: float, info: Info, h: float, center: bool = False) -> None:
-    """난이도 이름 + 별 (레벨 색 바탕)."""
+    """난이도 이름 + 별 (강조색이나 난이도 색 바탕)."""
     star = f"★ {info.stars}" if info.stars else ""
     px = h * 0.6
     f, name = fit(info.diff, width - (QFontMetricsF(font(px)).horizontalAdvance(star) + h * 1.3), px, px * 0.7)
@@ -294,85 +330,27 @@ def _pill(p: QPainter, x: float, y: float, width: float, info: Info, h: float, c
     w = QFontMetricsF(f).horizontalAdvance(text) + h * 0.8
     if center:
         x += (width - w) / 2
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(info.accent)
+    ink = colors.ink_on(info.pill)
+    p.setPen(QPen(_white(0.28), 2) if ink == _white(1) else Qt.PenStyle.NoPen)      # 어두운 난이도 색은 테두리로 보이게
+    p.setBrush(info.pill)
     p.drawRoundedRect(QRectF(x, y, w, h), h * 0.32, h * 0.32)
-    _text(p, f, x + h * 0.4, y, h, text, QColor("#0b0d16"))
+    _text(p, f, x + h * 0.4, y, h, text, ink)
 
 
-def draw_stats(p: QPainter, info: Info, layout: Layout, stat: Stat, cleared: bool = False) -> None:
-    """DP · 정확도 · 콤보. 인포 창 위에 겹쳐 그린다."""
-    items = stat_items(info, layout)
-    if not items:
-        return
-    r = panel_rect(info, layout)
-    s = r.width() / UNIT
-    b = _stats_rect(info, layout)
+def draw_labels(p: QPainter, info: Info, layout: Layout, cleared: bool = False) -> None:
+    """숫자 위의 항목 이름. 숫자는 rolling.py 가 그린다."""
+    names = {"dp": "DP", "acc": "ACCURACY", "combo": "MAX COMBO" if cleared else "COMBO"}
+    s = scale(layout)
     p.save()
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
-    p.translate(r.topLeft())
+    p.translate(panel_rect(info, layout).topLeft())
     p.scale(s, s)
-    text = {"dp": ("DP", f"{stat.dp}"), "acc": ("ACCURACY", f"{stat.acc:.2f}%"),
-            "combo": ("MAX COMBO" if cleared else "COMBO", f"{stat.combo}x")}
-    x = b.x() + 4
-    for k in items:
-        col = b.width() * STAT_COLS[k] / sum(STAT_COLS[i] for i in items)
-        label, value = text[k]
-        _text(p, font(21, False, 1.5), x, b.y(), 26, label, _white(0.62))
-        f = font(58, True, tabular=True)
-        w = QFontMetricsF(f).horizontalAdvance(value)
-        if w > col - 16:
-            f = font(58 * (col - 16) / w, True, tabular=True)
-        _text(p, f, x, b.y() + 28, 62, value, info.accent if k == "dp" else _white(1))
-        x += col
+    for k, x, _w in stat_columns(info, layout):
+        _text(p, font(21, False, 1.5), x, value_top(info, layout) - 28, 26, names[k], _white(0.62))
     p.restore()
 
 
-# ------------------------------------------------------------ 배경, 커버
-def blurred(cover: QImage, accent: QColor, w: int = W, h: int = H, dark: float = 0.46) -> QImage:
-    """흐린 커버 배경."""
-    out = QImage(w, h, QImage.Format.Format_RGB32)
-    p = QPainter(out)
-    if cover.isNull():
-        g = QLinearGradient(0, 0, 0, h)
-        g.setColorAt(0, accent.darker(260))
-        g.setColorAt(1, QColor("#0b0d16"))
-        p.fillRect(0, 0, w, h, g)
-    else:
-        img = _blur_image(cover, w, h)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.drawImage(QRectF(0, 0, w, h), img)
-        p.fillRect(0, 0, w, h, QColor(8, 10, 18, int(255 * dark)))
-        g = QLinearGradient(0, 0, 0, h)
-        g.setColorAt(0, QColor(8, 10, 18, 70))
-        g.setColorAt(0.35, QColor(8, 10, 18, 0))
-        g.setColorAt(0.65, QColor(8, 10, 18, 0))
-        g.setColorAt(1, QColor(8, 10, 18, 120))
-        p.fillRect(0, 0, w, h, g)
-    p.end()
-    return out
-
-
-def _blur_image(cover: QImage, w: int, h: int) -> QImage:
-    """작게 줄여서 흐린 뒤 키운다 (빠르고 매끄럽다)."""
-    from PIL import Image, ImageFilter
-    k = 4
-    sw, sh = w // k, h // k
-    img = cover.scaled(sw, sh, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                       Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_RGB888)
-    x, y = (img.width() - sw) // 2, (img.height() - sh) // 2
-    img = img.copy(x, y, sw, sh)
-    pil = Image.frombytes("RGB", (sw, sh), bytes(img.constBits()), "raw", "RGB", img.bytesPerLine())
-    pil = pil.filter(ImageFilter.GaussianBlur(13)).resize((w, h), Image.Resampling.BICUBIC)
-    data = pil.tobytes()
-    return QImage(data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
-
-
-def background(info: Info, layout: Layout) -> QImage:
-    """기본 배치에서 영상 뒤에 깔리는 그림. 인포 창이 영상과 안 겹쳐도 인포 창은 따로 올린다."""
-    return blurred(info.cover, info.accent)
-
-
+# ------------------------------------------------------------ 커버
 def transparent(w: int, h: int) -> QImage:
     img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(0)
@@ -381,10 +359,11 @@ def transparent(w: int, h: int) -> QImage:
 
 def cover_image(info: Info, play: Play) -> QImage:
     """릴스 커버. 프로필 격자는 가운데 3:4 만 보여 줘서 글자는 전부 그 안에 둔다."""
-    img = blurred(info.cover, info.accent, dark=0.4)
+    img = rear.photo(info.cover, info.accent, W, H, rear.sigma(50))
     p = QPainter(img)
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
                      | QPainter.RenderHint.SmoothPixmapTransform)
+    rear.draw_shade(p, 0.4)
     art, x0, width = 700.0, 90.0, W - 180.0
     f, lines = wrap(info.title, width, 88, 50)
     lh = QFontMetricsF(f).height() * 1.02
@@ -411,20 +390,3 @@ def cover_image(info: Info, play: Play) -> QImage:
         _pill(p, x0, y, width, info, 84, center=True)
     p.end()
     return img
-
-
-def compose_still(info: Info, layout: Layout, frame: QImage, stat: Stat, cleared: bool = False) -> QImage:
-    """한 장면을 그대로 그린다 (미리보기 그림, 검사용)."""
-    out = background(info, layout) if layout.kind == BASIC else QImage(W, H, QImage.Format.Format_RGB32)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    if layout.kind == BASIC:
-        x, y, w, h = layout.video_rect(frame.width() / max(1, frame.height()))
-        p.drawImage(QRectF(x, y, w, h), frame)
-    else:
-        x, y, w, h = layout.fill_crop(frame.width(), frame.height())
-        p.drawImage(QRectF(0, 0, W, H), frame, QRectF(x, y, w, h))
-    draw_panel(p, info, layout)
-    draw_stats(p, info, layout, stat, cleared)
-    p.end()
-    return out

@@ -240,9 +240,9 @@ def rec_to_out(segments, t: float) -> float:
     return acc
 
 
-def stat_changes(play: Play, segments, hold: float = 0.0) -> list[tuple[float, float, Stat]]:
-    """릴스 시간 순서로 (시작, 길이, 값): 숫자가 바뀔 때마다 하나."""
-    out: list[list] = []
+def stat_changes(play: Play, segments) -> list[tuple[float, Stat]]:
+    """릴스 시간 순서로 (바뀌는 때, 값)."""
+    out: list[tuple[float, Stat]] = []
     at = 0.0
     for a, b in segments:
         marks = [a] + [e[0] for e in play.events if a < e[0] < b]
@@ -254,9 +254,7 @@ def stat_changes(play: Play, segments, hold: float = 0.0) -> list[tuple[float, f
             if out and out[-1][1] == s:
                 continue
             if out and o - out[-1][0] < 1e-3:
-                out[-1][1] = s
-                continue
-            out.append([o, s])
+                out.pop()
+            out.append((o, s))
         at += b - a
-    end = at + hold
-    return [(o, (out[i + 1][0] if i + 1 < len(out) else end) - o, s) for i, (o, s) in enumerate(out)]
+    return out
