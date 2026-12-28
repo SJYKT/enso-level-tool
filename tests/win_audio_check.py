@@ -1,15 +1,27 @@
-"""임시: 진짜 Windows 에서 프로세스 녹음이 언제 실패하는지 (GitHub Actions 전용, 끝나면 지운다)."""
-import collections
-import ctypes as C
+"""임시: 진짜 Windows 에서 다시 하기를 눌러도 게임 소리가 녹음되는지, 프로그램의 녹화 흐름 그대로.
+
+win_audio_check.py <코드 폴더> <이름>. 소리를 내는 다른 프로그램을 ENSO 인 척 녹화한다."""
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from enso_reels import wasapi as w  # noqa: E402
+ROOT, NAME = os.path.abspath(sys.argv[1]), sys.argv[2]
+sys.path.insert(0, ROOT)
+os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
+
+import numpy as np  # noqa: E402
+from PySide6.QtNetwork import QTcpSocket  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+
+from enso_reels import controller, server, wasapi  # noqa: E402
+from enso_reels.audio import decode  # noqa: E402
+from enso_reels.settings import Settings  # noqa: E402
+from enso_reels.store import Store  # noqa: E402
 
 TONE = r"""
 import winsound, wave, struct, math, tempfile, os, time
@@ -20,270 +32,161 @@ winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_
 print("ready", flush=True)
 time.sleep(600)
 """
-HOLD = r"""
-import sys, time
-sys.path.insert(0, sys.argv[2])
-from enso_reels import wasapi as w
-r = w.LoopbackRecorder(int(sys.argv[1])); r.start(); r.started.wait(5); time.sleep(.3)
-print("hold", len(r.packets), repr(r.error), flush=True)
-time.sleep(float(sys.argv[3])); r.stop()
-"""
-FLAGS = w.STREAM_LOOPBACK | w.STREAM_AUTOCONVERT
-tries = []                  # (이름, hr) : _open 이 해 본 것 전부
-
-
-def spy(self):
-    err = None
-    for is_float in (True, False):
-        client = w._process_client(self.pid)
-        hr = init(client, is_float)
-        tries.append(hr & 0xFFFFFFFF)
-        if hr >= 0:
-            return client, is_float
-        err = hr
-        w._release(client)
-    w._check(err, "Initialize")
-
-
-def init(client, is_float=True):
-    fmt = w._format(is_float)
-    return w._call(client, 3, 0, FLAGS, 2000000, 0, C.byref(fmt), None,
-                   types=(C.c_int, C.c_uint32, C.c_longlong, C.c_longlong, C.c_void_p, C.c_void_p))
-
-
-w.LoopbackRecorder._open = spy
+CHART = {"title": "시험", "diff": "hard", "bpm": 120, "stars": 5.0, "notes": 2, "length": 20.0}
+app = QApplication([])
 
 
 def notice(title, text, kind="notice"):
     print(f"--- {title}\n{text}", flush=True)
-    text = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-    print(f"::{kind} title={title}::{text}", flush=True)
+    text = text[:3900].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::{kind} title={NAME} {title}::{text}", flush=True)
 
 
-def count(xs):
-    return dict(collections.Counter(xs).most_common())
+def wait(cond, sec=8.0):
+    end = time.perf_counter() + sec
+    while time.perf_counter() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.004)
+    return False
 
 
-def rec(pid):
-    r = w.LoopbackRecorder(pid)
-    r.start()
-    return r
+class Game:
+    def __init__(self, port):
+        self.s = QTcpSocket()
+        self.s.connectToHost("127.0.0.1", port)
+        assert wait(lambda: self.s.state() == QTcpSocket.SocketState.ConnectedState)
+
+    def say(self, e, **kw):
+        self.s.write((json.dumps({"e": e, "u": time.perf_counter() * 1e6, "run": 1, **kw}) + "\n").encode())
+        self.s.flush()
 
 
-def loud(r):
-    return max((float(abs(a).max()) for _, a in r.packets), default=0.0)
+def heard(rec):
+    a = rec.audio
+    if not a.packets:
+        return f"소리 없음 ({a.error})"
+    top = max(float(np.abs(x).max()) for _, x in list(a.packets))
+    return f"소리 {top:.2f}, 켠 뒤 {a.packets[0][0] - rec.began:.2f}초부터" + (f" ({a.error})" if a.error else "")
 
 
-def one(r):
-    return r.error or f"ok"
+def saved(c):
+    p = c.take.play if c.take is not None else None
+    return file_sound(p) if p is not None else "저장 안 됨"
 
 
-def sequential(pid, n, gap):
+def file_sound(p):
+    try:
+        a = np.abs(decode(p.video_path)[:, 0])
+    except RuntimeError:
+        return f"파일 {p.duration:.2f}초, 소리 없음"
+    on = np.flatnonzero(a > 0.05) / 48000
+    gaps = np.diff(on).max() if len(on) > 1 else 0
+    return (f"파일 {p.duration:.2f}초, 소리 {on[0]:.2f}~{on[-1]:.2f}초, 가장 긴 빈틈 {gaps * 1000:.0f}ms" if len(on)
+            else f"파일 {p.duration:.2f}초, 무음")
+
+
+def restarts(c, g):
+    """치다가 다시 하기를 6번, 마지막 판은 클리어."""
     out = []
-    for _ in range(n):
-        r = rec(pid)
-        r.started.wait(5)
-        time.sleep(0.12)
-        r.stop()
-        out.append(one(r) + (" 무음" if not loud(r) else ""))
-        time.sleep(gap)
-    return count(out)
+    g.say("start", chart=CHART, mods={})
+    for i in range(7):
+        old = c.take
+        assert wait(lambda: c.recording and c.take is not old and c.take.recorder is not None)
+        wait(lambda: False, 1.0)
+        out.append(f"{i + 1}번째 판: {heard(c.take.recorder)}")
+        if i < 6:
+            g.say("end", why="restart")
+            g.say("start", chart=CHART, mods={})
+    g.say("clear", c=[2, 0, 0, 0, 0], acc=100.0, score=1, dp=7, max=2, live=7)
+    wait(lambda: c.take.state in ("saved", "failed"), 15)
+    return "\n".join([*out, f"저장: {saved(c)}"])
 
 
-def overlap(pid, other, n):
-    """앞의 것이 켜져 있는 채로 하나 더."""
+def from_result(c, g):
+    """클리어 화면에서 바로 다시 하기: 앞 판은 저장하는 중, 새 판은 바로 녹화."""
     out = []
-    for _ in range(n):
-        a = rec(pid)
-        a.started.wait(5)
+    for _ in range(3):
+        g.say("start", chart=CHART, mods={})
+        assert wait(lambda: c.recording and c.take.recorder is not None)
+        wait(lambda: False, 1.2)
+        g.say("clear", c=[2, 0, 0, 0, 0], acc=100.0, score=1, dp=7, max=2, live=7)
+        wait(lambda: False, 0.3)
+        first = c.take
+        g.say("leave")
+        g.say("start", chart=CHART, mods={})
+        assert wait(lambda: c.recording and c.take is not first and c.take.recorder is not None)
+        wait(lambda: first.state in ("saved", "failed"), 10)
+        wait(lambda: False, 0.8)
+        out.append(f"앞 판: {file_sound(first.play) if first.play else first.error} / 새 판: {heard(c.take.recorder)}")
+        g.say("end", why="quit")
+        wait(lambda: not c.recording)
+        wait(lambda: False, 0.3)
+    return "\n".join(out)
+
+
+def burst(c, g):
+    """아주 빠르게 다시 하기를 5번."""
+    for _ in range(5):
+        g.say("start", chart=CHART, mods={})
+        wait(lambda: False, 0.04)
+        g.say("end", why="restart")
+    g.say("start", chart=CHART, mods={})
+    wait(lambda: False, 2.0)
+    text = heard(c.take.recorder)
+    g.say("end", why="quit")
+    wait(lambda: not c.recording)
+    wait(lambda: False, 0.5)
+    return text
+
+
+def raw(pid):
+    """소리 녹음만 40번: 앞의 것을 다른 스레드에서 끄면서 바로 새로 켠다."""
+    bad, late, old = [], [], None
+    for i in range(40):
+        new = wasapi.LoopbackRecorder(pid)
+        if old is not None:
+            threading.Thread(target=lambda r=old, w=i % 5 * 0.01: (time.sleep(w), r.stop())).start()
+        t = time.perf_counter()
+        new.start()
+        new.started.wait(5)
+        late.append(time.perf_counter() - t)
         time.sleep(0.2)
-        k = len(tries)
-        b = rec(other)
-        b.started.wait(5)
-        time.sleep(0.25)
-        n0 = len(a.packets)
-        time.sleep(0.1)
-        b.stop()
-        a.stop()
-        out.append(f"{one(a)}|{one(b)} {[hex(x) for x in tries[k:]]} b소리={loud(b) > 0} a계속={len(a.packets) > n0}")
-    return count(out)
-
-
-def race(pid, wait, n):
-    """프로그램이 하던 그대로: 앞의 것은 다른 스레드에서 끄고, 바로 새로 켠다."""
-    out, after = [], []
-    for _ in range(n):
-        a = rec(pid)
-        a.started.wait(5)
-        time.sleep(0.25)
-        k = len(tries)
-        t = threading.Thread(target=lambda: (time.sleep(wait), a.stop()))
-        t.start()
-        b = rec(pid)
-        b.started.wait(5)
-        t.join()
-        time.sleep(0.12)
-        b.stop()
-        out.append(f"{one(b)} {[hex(x) for x in tries[k:]]}")
-        if b.error:                     # 실패한 뒤 얼마나 있어야 다시 되는지
-            t0 = time.perf_counter()
-            for i in range(60):
-                c = rec(pid)
-                c.started.wait(5)
-                ok = not c.error
-                c.stop()
-                if ok:
-                    break
-                time.sleep(0.05)
-            after.append(f"{i + 1}번째 {time.perf_counter() - t0:.2f}초" if ok else "끝까지 안 됨")
-    return f"{count(out)} 다시: {count(after)}"
-
-
-def raw_overlap(pid):
-    """하나씩: 만들기만 / 초기화까지 / 켜기까지 한 상태에서 두 번째를 초기화하면."""
-    out = []
-    for stage in ("activate", "init", "start", "stopped"):
-        a = w._process_client(pid)
-        if stage != "activate":
-            h = init(a)
-            if stage in ("start", "stopped") and h >= 0:
-                w._call(a, 10)
-                time.sleep(0.1)
-            if stage == "stopped":
-                w._call(a, 11)
-        b = w._process_client(pid)
-        hb = [hex(init(b) & 0xFFFFFFFF)]
-        hb.append(hex(init(b) & 0xFFFFFFFF))        # 같은 것에 한 번 더
-        w._release(b)
-        w._release(a)
-        c = w._process_client(pid)
-        hc = hex(init(c) & 0xFFFFFFFF)
-        w._release(c)
-        out.append(f"{stage}: 두 번째 {hb} / 다 놓은 뒤 {hc}")
-    return "\n".join(out)
-
-
-def spoiled(pid):
-    """켤 때 준 값(params)을 초기화 전에 망가뜨리면: Windows 가 복사하지 않고 주소만 들고 있는지."""
-    out = []
-    real = w.LoopbackParams
-    for what in ("그대로", "pid=0", "쓰레기"):
-        kept = []
-
-        def make(*a):
-            kept.append(real(*a))
-            return kept[-1]
-        w.LoopbackParams = make
-        C_addr = C.addressof
-        try:
-            c = w._process_client(pid)
-        finally:
-            w.LoopbackParams = real
-        x = kept[-1]
-        if what == "pid=0":
-            x.pid = 0
-        elif what == "쓰레기":
-            C.memset(C_addr(x), 0xCC, C.sizeof(x))
-        out.append(f"{what}: {hex(init(c) & 0xFFFFFFFF)}")
-        w._release(c)
-    return "\n".join(out)
-
-
-def restless(root):
-    """소리를 짧게 틀었다 껐다 하는 프로그램을 차례로 녹음."""
-    p = subprocess.Popen([sys.executable, "-c", TONE.replace("time.sleep(600)", """
-for i in range(400):
-    winsound.PlaySound(None, 0); time.sleep(.02)
-    winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP); time.sleep(.03)
-""")], stdout=subprocess.PIPE, text=True)
-    p.stdout.readline()
-    k = len(tries)
-    a = race(p.pid, 0, 10)
-    p.kill()
-    return f"{a} {count(hex(x) for x in tries[k:])}"
-
-
-def device_change(pid):
-    """소리 장치가 꺼졌다 켜지는 동안."""
-    ps = "$d = Get-PnpDevice -Class AudioEndpoint -Status OK; $m = Get-PnpDevice -Class MEDIA -Status OK; " \
-         "1..3 | % { $m | Disable-PnpDevice -Confirm:$false; Start-Sleep -Milliseconds 700; " \
-         "$m | Enable-PnpDevice -Confirm:$false; Start-Sleep -Milliseconds 1200 }"
-    p = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    k, out, t0 = len(tries), [], time.perf_counter()
-    long = rec(pid)
-    while p.poll() is None and time.perf_counter() - t0 < 25:
-        r = rec(pid)
-        r.started.wait(5)
-        time.sleep(0.05)
-        r.stop()
-        out.append(one(r))
-    n = len(long.packets)
-    time.sleep(0.5)
-    more = len(long.packets) - n
-    long.stop()
-    return f"{count(out)} {count(hex(x) for x in tries[k:])} 계속 켜 둔 것: {one(long)} 끝에도 조각 {more}개 " \
-           f"{p.stdout.read().decode('utf-8', 'replace')[-300:]}"
-
-
-def many(pid, n):
-    k = len(tries)
-    rs = [rec(pid) for _ in range(n)]
-    for r in rs:
-        r.started.wait(8)
-    time.sleep(0.2)
-    for r in rs:
-        r.stop()
-    return f"{count(one(r) for r in rs)} {count(hex(x) for x in tries[k:])}"
+        if new.error or not new.packets:
+            bad.append(new.error or "조각 없음")
+        old = new
+    old.stop()
+    return f"40번 중 실패 {len(bad)}번 {sorted(set(bad))}, 여는 데 가장 오래 {max(late) * 1000:.0f}ms"
 
 
 def main():
-    C.WinDLL("ole32.dll").CoInitializeEx(None, 0)
     v = sys.getwindowsversion()
-    tone = [subprocess.Popen([sys.executable, "-c", TONE], stdout=subprocess.PIPE, text=True) for _ in range(2)]
-    for p in tone:
-        p.stdout.readline()
-    time.sleep(1)
-    pid, pid2 = tone[0].pid, tone[1].pid
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-    def outside():
-        """다른 프로그램(Discord 방송 등)이 같은 게임 소리를 녹음하고 있을 때."""
-        h = subprocess.Popen([sys.executable, "-c", HOLD, str(pid), root, "3"], stdout=subprocess.PIPE, text=True)
-        first = h.stdout.readline().strip()
-        k = len(tries)
-        s = sequential(pid, 5, 0)
-        h.wait()
-        return f"{first} / 여기서: {s} {count(hex(x) for x in tries[k:])}"
-
-    steps = [
-        ("하나씩 차례로", lambda: f"간격 0: {sequential(pid, 25, 0)}\n간격 0.2: {sequential(pid, 8, 0.2)}"),
-        ("겹쳐서 (같은 프로그램)", lambda: overlap(pid, pid, 8)),
-        ("겹쳐서 (다른 프로그램)", lambda: overlap(pid, pid2, 6)),
-        ("단계별로 겹치기", lambda: raw_overlap(pid)),
-        ("다시 하기처럼", lambda: "\n".join(f"{int(x * 1000)}ms: {race(pid, x, 8)}" for x in (0, .01, .03, .1))),
-        ("한꺼번에 6개", lambda: many(pid, 6)),
-        ("다른 프로그램이 녹음 중", outside),
-        ("없는 pid", lambda: sequential(999999, 3, 0)),
-        ("켤 때 준 값 망가뜨리기", lambda: spoiled(pid)),
-        ("껐다 켰다 하는 소리", lambda: restless(root)),
-        ("소리 장치 껐다 켜기", lambda: device_change(pid)),
-    ]
-    first = rec(pid)
-    first.started.wait(5)
+    tone = subprocess.Popen([sys.executable, "-c", TONE], stdout=subprocess.PIPE, text=True)
+    tone.stdout.readline()
     time.sleep(0.5)
-    first.stop()
-    print("::group::x\n::endgroup::")
-    notice("Windows", f"{v.major}.{v.minor}.{v.build} 소리 장치 {C.WinDLL('winmm').waveOutGetNumDevs()}개, 첫 녹음 {one(first)} 가장 큰 소리 {loud(first):.3f}")
-    half = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    for title, fn in (steps[:6], steps[6:])[half]:
-        t0 = time.perf_counter()
+    win = QWidget()
+    win.setGeometry(0, 0, 640, 360)
+    win.show()
+    d = tempfile.mkdtemp()
+    s = Settings(out_dir=d, open_folder=False)
+    s.encoder = {"name": "gdi-x264"}
+    sv = server.BridgeServer(0)
+    assert sv.listen()
+    c = controller.Controller(s, sv, Store(os.path.join(d, "rec")))
+    g = Game(sv._srv.serverPort())
+    g.say("hello", pid=tone.pid, hwnd=str(int(win.winId())), win=[640, 360, 0], game="시험")
+    assert wait(lambda: c.method is not None)
+    notice("Windows", f"{v.major}.{v.minor}.{v.build}, 녹화 방법 {c.method.name}")
+    for title, fn in (("다시 하기 6번", lambda: restarts(c, g)), ("클리어 화면에서 다시 하기", lambda: from_result(c, g)),
+                      ("연달아 빠르게", lambda: burst(c, g)), ("소리만 40번", lambda: raw(tone.pid))):
         try:
-            text = str(fn())
+            notice(title, fn())
         except Exception:  # noqa: BLE001
-            text = traceback.format_exc()
-        notice(title, f"{text}\n({time.perf_counter() - t0:.1f}초)")
-    for p in tone:
-        p.kill()
+            notice(title, traceback.format_exc() + "\n".join(c.log_lines[-12:]), "warning")
+    notice("기록", "\n".join(x for x in c.log_lines if "녹화 시작" not in x and "판 끝" not in x)[-3500:])
+    c.shutdown()
+    tone.kill()
 
 
 if __name__ == "__main__":

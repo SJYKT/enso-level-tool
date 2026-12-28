@@ -12,22 +12,32 @@ jobs:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy
+      - run: pip install -r requirements-reels.txt
+      - name: Download ffmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/get_ffmpeg.ps1
       - uses: LABSN/sound-ci-helpers@v1
         continue-on-error: true
-      - run: python -X utf8 tests/win_audio_check.py 0
-      - run: python -X utf8 tests/win_audio_check.py 1
+      - name: v0.3.0
+        shell: pwsh
+        run: |
+          $env:PATH = "$pwd\ffmpeg;$env:PATH"
+          git fetch -q --depth=1 origin 8d95e6a1b82db8d055ec060644629633caad80e6
+          git worktree add -q ..\old FETCH_HEAD
+          python tests/win_audio_check.py ..\old v0.3.0
+      - name: now
         if: always()
-  look:
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - run: python -X utf8 tests/win_audio_look.py
+        shell: pwsh
+        run: |
+          $env:PATH = "$pwd\ffmpeg;$env:PATH"
+          python tests/win_audio_check.py . now
