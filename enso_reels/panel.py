@@ -190,8 +190,11 @@ def draw_art(p: QPainter, r: QRectF, img: QImage, radius: float, accent: QColor)
 
 
 # ------------------------------------------------------------ 인포 창
+STAT_COLS = {"dp": 0.85, "acc": 1.2, "combo": 1.0}         # 숫자 칸 너비 비율 (정확도가 가장 길다)
+
+
 def stat_items(info: Info, layout: Layout) -> list[str]:
-    return [k for k in ("dp", "acc", "combo") if layout.shows(k)] if info.stats else []
+    return [k for k in STAT_COLS if layout.shows(k)] if info.stats else []
 
 
 def _rows(info: Info, layout: Layout) -> list[tuple[str, float]]:
@@ -311,9 +314,9 @@ def draw_stats(p: QPainter, info: Info, layout: Layout, stat: Stat, cleared: boo
     p.scale(s, s)
     text = {"dp": ("DP", f"{stat.dp}"), "acc": ("ACCURACY", f"{stat.acc:.2f}%"),
             "combo": ("MAX COMBO" if cleared else "COMBO", f"{stat.combo}x")}
-    col = b.width() / len(items)
-    for i, k in enumerate(items):
-        x = b.x() + col * i + 4
+    x = b.x() + 4
+    for k in items:
+        col = b.width() * STAT_COLS[k] / sum(STAT_COLS[i] for i in items)
         label, value = text[k]
         _text(p, font(21, False, 1.5), x, b.y(), 26, label, _white(0.62))
         f = font(58, True, tabular=True)
@@ -321,6 +324,7 @@ def draw_stats(p: QPainter, info: Info, layout: Layout, stat: Stat, cleared: boo
         if w > col - 16:
             f = font(58 * (col - 16) / w, True, tabular=True)
         _text(p, f, x, b.y() + 28, 62, value, info.accent if k == "dp" else _white(1))
+        x += col
     p.restore()
 
 

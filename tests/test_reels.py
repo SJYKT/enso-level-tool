@@ -102,6 +102,7 @@ def test_song_position_moves_with_pause():
 
 def test_stat_changes_cover_whole_reel():
     p = play()
+    p.events.insert(0, [0.5, 0, 0, 0, 0, 0, 0, 0, 0.0, 0])       # 게임은 첫 노트 전에 정확도 0 을 보낸다
     segs = Edit.auto(p).segments(p)
     ch = stat_changes(p, segs, hold=1.0)
     assert ch[0][0] == 0 and ch[0][2].acc == 100.0

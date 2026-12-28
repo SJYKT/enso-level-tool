@@ -112,6 +112,8 @@ class Play:
         if i < 0:
             return Stat()
         e = self.events[i]
+        if not any(e[1:6]):             # 첫 노트 전
+            return Stat()
         return Stat(int(e[6]), float(e[8]), int(e[9]), int(e[7]), tuple(e[1:6]))
 
     @property
