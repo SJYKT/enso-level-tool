@@ -25,6 +25,7 @@ from enso_reels import controller as ctl_mod  # noqa: E402
 from enso_reels.layout import BASIC, FILL, MOVIE, PHOTO, PLAY, H, W, Layout  # noqa: E402
 from enso_reels.play import (HOLD, LATENCY, RESULT_SECONDS, Edit, Play, frame_counts, out_to_rec,  # noqa: E402
                              rec_to_out, stat_changes, total)
+from enso_reels.player import Player  # noqa: E402
 from enso_reels.recorder import Recorded, Target, methods, write_wav  # noqa: E402
 from enso_reels.rolling import SETTLE, Rolling  # noqa: E402
 from enso_reels.selftest import fake_play, lavfi  # noqa: E402
@@ -906,6 +907,30 @@ def test_editor_changes_reach_the_reel(rig, app, tmp_path):
     app.processEvents()
     assert p.dir not in c.busy
     assert Play.load(str(d)).edit == p.edit
+
+
+def test_playing_from_the_start_of_a_part_goes_forward(app, tmp_path):
+    """구간의 처음이 1000분의 1초로 안 떨어져도 처음과 잘린 곳에서 되돌아가지 않는다. (드드드드 반복되던 버그)"""
+    class Counted(Player):
+        moves = 0
+
+        def _send(self):
+            before = self._sent
+            super()._send()
+            self.moves += self._sent != before
+
+    fake_play(str(tmp_path), 3.0, "320x180")
+    p = Counted(str(tmp_path / "play.mkv"))
+    p.set_segments([(0.5004, 1.0), (1.5004, 2.5)])
+    p.seek(0.5004)
+    assert wait(app, lambda: p._ready and not p.seeking)
+    seen = []
+    p.moved.connect(seen.append)
+    p.play()
+    done = wait(app, lambda: p.t > 1.8, 8)
+    p.close()
+    assert done and p.moves == 2                    # 처음으로 한 번, 잘린 곳을 건너뛰느라 한 번
+    assert seen == sorted(seen) and min(seen) == 0.5004
 
 
 def test_main_window_lists_plays(rig, app):

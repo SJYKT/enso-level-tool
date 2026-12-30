@@ -28,6 +28,7 @@ class Player(QObject):
         self._sent = 0.0
         self.lag = 0.0                          # 옮기는 데 걸린 시간
         self._jump: float | None = None         # 이 위치로 옮기는 중 (그 전 장면은 버린다)
+        self._from = 0.0                        # 마지막으로 옮긴 곳
         self._ready = False
         self._out = QAudioOutput(self) if sound else None
         self._sink = QVideoSink(self)
@@ -73,7 +74,7 @@ class Player(QObject):
     def _send(self) -> None:
         if not self._ready or self._want is None or time.perf_counter() - self._sent < SEEK_GAP:
             return
-        self._jump = self._want
+        self._jump = self._from = self._want
         self._p.setPosition(int(round(self._want * 1000)))
         self._want = None
         self._sent = time.perf_counter()
@@ -128,7 +129,10 @@ class Player(QObject):
                 self._timer.stop()
             return
         if self._want is None and self._jump is None:
-            self.t = self._p.position() / 1000
+            t = self._p.position() / 1000
+            # 옮긴 곳보다 조금 앞을 알려 줄 때가 있다 (1000분의 1초로 반올림, 그 장면이 시작한 때). 그대로 믿으면
+            # 구간의 처음이 아직 빼는 곳으로 보여서 처음으로 끝없이 되돌아간다.
+            self.t = self._from if self._from - 0.5 < t < self._from else t
         if self.segments and self._jump is None:
             if self.t >= self.segments[-1][1]:
                 self.pause()
