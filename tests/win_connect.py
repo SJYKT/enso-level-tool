@@ -125,13 +125,24 @@ def window_of(pid):
     return [w for w in Desktop(backend="win32").windows() if w.process_id() == pid and w.is_visible()]
 
 
+def inside(w, kind):
+    """창 안의 것들. 보는 사이에 창이 닫혔으면 없는 것으로 친다."""
+    try:
+        return [(c, c.window_text()) for c in w.descendants(control_type=kind)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def windows():
     pids = {p.pid for p in named("enso reels.exe")}
-    return [w for w in Desktop(backend="uia").windows() if w.process_id() in pids]
+    try:
+        return [w for w in Desktop(backend="uia").windows() if w.process_id() in pids]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def texts(w, kind="Text"):
-    return [c.window_text().replace("\n", " ") for c in w.descendants(control_type=kind) if c.window_text().strip()]
+    return [t.replace("\n", " ") for _c, t in inside(w, kind) if t.strip()]
 
 
 def main_window(seconds=60):
@@ -156,11 +167,12 @@ def state():
 def press(name, seconds=15):
     end = time.time() + seconds
     while time.time() < end:
-        for w in windows():
-            for c in w.descendants(control_type="Button"):
-                if c.window_text() == name:
-                    c.invoke()
-                    return
+        for c in (c for w in windows() for c, t in inside(w, "Button") if t == name):
+            try:
+                c.invoke()
+            except Exception:  # noqa: BLE001
+                pass                # 눌러서 창이 닫히면 오류가 나기도 한다
+            return
         time.sleep(0.3)
     raise RuntimeError(f"버튼 없음: {name} / {[(texts(w), texts(w, 'Button')) for w in windows()]}")
 
@@ -170,7 +182,7 @@ def message(seconds=15):
     end = time.time() + seconds
     while time.time() < end:
         for w in windows():
-            for d in w.descendants(control_type="Window") if HOME in texts(w) else [w]:
+            for d in [c for c, _t in inside(w, "Window")] if HOME in texts(w) else [w]:
                 if t := texts(d):
                     return " ".join(t)
         time.sleep(0.3)
