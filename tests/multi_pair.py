@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "room", "queue", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "room", "queue", "solo", "personal", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
@@ -145,7 +145,7 @@ class Pair:
                 make_level(user + "/levels/One", 1, **small)
             elif self.what == "queue":
                 make_level(user + "/levels/Two", 2, **small)
-            elif self.what in ("keep", "crash", "hole", "alone"):
+            elif self.what in ("keep", "crash", "hole", "alone", "solo"):
                 make_level(user + "/levels/One", 1, notes=39 if self.what == "keep" else 40, **small)
         while True:
             again = False
