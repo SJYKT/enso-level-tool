@@ -15,6 +15,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from enso_multi import link  # noqa: E402
+
 ALL = ["play", "keep", "slow", "crash", "hole", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
@@ -99,15 +101,18 @@ class Pair:
         if not os.path.exists(user):
             os.makedirs(user)
             shutil.copy(os.path.join(ROOT, "enso_multi", "bridge", "enso_multi.gd"), user)
-            from enso_multi import link
-            if hasattr(link, "write_ca"):
-                link.write_ca(user)
+            link.write_ca(user)
+            if self.what == "ca":           # 우리 서버와 상관없는 인증서 하나만 든 목록
+                with open(os.path.join(user, link.CA), encoding="utf-8") as f, open(user + "/bad_ca.pem", "w") as g:
+                    g.write(f.read().split("Amazon Root CA 1", 1)[1].split("-----END", 1)[0].split("-----BEGIN", 1)[1].join(["-----BEGIN", "-----END CERTIFICATE-----\n"]))
             if not server:
                 net = Net(self.a.port)
                 server = f"ws://127.0.0.1:{await net.open()}"
+                for cmd in self.a.net:
+                    net.do(*cmd.split())
             with open(user + "/enso_multi.json", "w", encoding="utf-8") as f:
                 json.dump({"server": server, "name": who}, f)
-            small = dict(song=1_500_000, video=50_000) if self.what == "slow" else {}
+            small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)
             elif self.what in ("keep", "crash", "hole", "alone"):
@@ -190,6 +195,8 @@ async def main():
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--gap", type=int, default=120, help="두 게임의 시작 시각 차이 허용(ms)")
     p.add_argument("--limit", type=float, default=100)
+    p.add_argument("--net", action="append", default=[], help="처음부터 이런 인터넷으로 (예: 'delay 100')")
+    p.add_argument("--video", type=int, default=6_000_000)
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("what", nargs="*", default=ALL)
     a = p.parse_args()

@@ -125,7 +125,7 @@ func play_host() -> void:
 
 func play_friend() -> void:
 	await join()
-	await ready_up()
+	await until("레벨 있음", func(): return m._path != "", 60)
 	check("새 폴더에 넣음", m._path == "user://levels/One/hard.enso" and folders() == ["One"])
 	for f in ["hard.enso", "easy.enso", "bg.png", "media/song.ogg"]:
 		check("같은 파일 " + f, FileAccess.file_exists("user://levels/One/" + f))
@@ -133,6 +133,7 @@ func play_friend() -> void:
 	check("목록을 새로 읽음", get_tree().current_scene.get_node("%Level List").selected == m._path)
 	check("미리 보기", get_tree().current_scene.shown == m._path)
 	await until("영상도 뒤따라 옴", func(): return FileAccess.file_exists("user://levels/One/video.mp4") and m._dl.is_empty(), 60)
+	m._toggle_ready()
 	await until("시작", func(): return m._run != 0 and not m._hold)
 	await until("방장 점수가 온다", func(): return m._scores[1]["c"] > 0)
 	await sleep(0.5)
@@ -303,3 +304,25 @@ func refuse_friend() -> void:
 
 func cfg_server(url: String) -> void:
 	m.cfg["server"] = url
+
+
+# ------------------------------------------------------------ 인증서 두 가지 (진짜 서버로만): 같이 넣은 목록, PC 의 목록, 엉뚱한 목록
+func ca_host() -> void:
+	for mode in ["mine", "pc", "bad"]:
+		m.cfg["ca"] = "mine" if mode == "bad" else mode
+		if mode == "bad":
+			DirAccess.copy_absolute("user://bad_ca.pem", m.CA_PATH)
+			m._ca = null
+		var t := Time.get_ticks_msec()
+		m._connect_room("")
+		await until("연결 끝 " + mode, func(): return m._online or not m._want, 60)
+		print("CA %s: 들어감 %s (%s), %d ms" % [mode, m._online, "mine" if m._ca_mine else "pc", Time.get_ticks_msec() - t])
+		if mode == "mine":
+			check("같이 넣은 목록으로 한 번에", m._online and m._ca_mine)
+		m._leave()
+		await sleep(0.5)
+	print("CODE 0")
+
+
+func ca_friend() -> void:
+	pass

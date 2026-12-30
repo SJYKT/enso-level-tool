@@ -25,7 +25,7 @@ jobs:
             echo "apt-get attempt $i failed or hung, retrying"; sleep 10
           done
           exit 1
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest certifi
       - run: python -m pytest -q tests
 
   build:
@@ -112,8 +112,56 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # 연결 스크립트를 넣은 가짜 게임 두 개로 끝까지 해 본다. 줄을 끊고 느리게도 한다.
+  # live: 저장소의 서버와 올라가 있는 서버의 버전이 같으면, 진짜 윈도우에서 진짜 인터넷으로 한 번 더.
+  multi-game:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install certifi
+      - name: Download Godot
+        run: |
+          v=4.8-stable
+          if [ "$RUNNER_OS" = Windows ]; then f=win64.exe; g=win64_console.exe; else f=linux.x86_64; g=linux.x86_64; fi
+          mkdir -p godot && cd godot
+          curl -fsSL --retry 3 -o godot.zip "https://github.com/godotengine/godot/releases/download/$v/Godot_v${v}_$f.zip"
+          python -m zipfile -e godot.zip . && chmod +x Godot_*
+          echo "GODOT=$PWD/Godot_v${v}_$g" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: enso_multi/server
+      - name: Two games with a local server
+        run: |
+          (cd enso_multi/server && npx wrangler dev --port 8787 --ip 127.0.0.1 > ../../server.log 2>&1 &)
+          for i in $(seq 60); do curl -fs http://127.0.0.1:8787/ && break; sleep 1; done
+          python tests/multi_pair.py --godot "$GODOT" --gap 250 || { tail -50 server.log; exit 1; }
+      - name: Two games with the live server
+        run: |
+          url=$(python -c "from enso_multi import SERVER; print(SERVER)")
+          want=$(grep -oP 'const VERSION = "\K[^"]+' enso_multi/server/src/index.js)
+          live=$(curl -fsS "https://${url#wss://}/")
+          echo "live: $live / repo: $want"
+          case "$live" in *"($want)"*) ;; *) echo "::notice title=live server::아직 $want 가 아니라서 실제 서버 시험은 건너뜀 ($live)"; exit 0;; esac
+          python tests/multi_pair.py --godot "$GODOT" --server "$url" --gap 250 -v play keep crash ca
+
   multi:
-    needs: [test, multi-server]
+    needs: [test, multi-server, multi-game]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -121,17 +169,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller
+      - run: pip install pyinstaller certifi
       - name: Build
         run: >
           pyinstaller --noconfirm --windowed --onefile --name "ENSO Multi"
           --add-data "enso_multi/bridge;enso_multi/bridge"
+          --exclude-module ssl --exclude-module _ssl --exclude-module _hashlib --exclude-module _socket
+          --exclude-module _bz2 --exclude-module _lzma --exclude-module _decimal --exclude-module unicodedata
           run_enso_multi.py
-      - name: Smoke test
+      - name: Smoke test (10 MB = Discord limit)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist/ENSO Multi.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit 1 }
+          $mb = (Get-Item "dist/ENSO Multi.exe").Length / 1MB
+          "{0:N2} MB" -f $mb
+          if ($mb -ge 10) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: ENSO-Multi-win64

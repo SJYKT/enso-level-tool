@@ -57,7 +57,7 @@ var _me := 0
 # ---- 시계
 var _next_ping := 0
 var _burst := 0
-var _samples := []                 # 최근 [왕복 시간, 서버 시각 - 내 시계]
+var _samples := []                 # 최근 [왕복 시간의 절반, 서버 시각 - 내 시계, 언제]
 var _offset := 0.0
 
 # ---- 방
@@ -361,7 +361,6 @@ func _on_message(d: Dictionary) -> void:
 			cfg.merge({"room": code, "key": _key, "at": Time.get_unix_time_from_system(), "ca": "mine" if _ca_mine else "pc"}, true)
 			_save_cfg()
 			_say("")
-			_samples = []
 			_queue = []
 			_sync_clock(6)
 			if back:
@@ -376,14 +375,15 @@ func _on_message(d: Dictionary) -> void:
 		"pong":
 			var now := _clock()
 			var rtt := now - float(d.get("c", now))
-			_samples.append([rtt, float(d.get("now", 0.0)) + rtt / 2.0 - now])
-			if _samples.size() > 12:
+			_samples.append([rtt / 2.0, float(d.get("now", 0.0)) + rtt / 2.0 - now, now])
+			if _samples.size() > 60:
 				_samples.pop_front()
-			var best = _samples[0]             # 가장 빨리 돌아온 것이 가장 정확하다
+			var best := INF                    # 빨리 돌아온 것일수록 정확하다. 오래된 것은 시계가 어긋난 만큼(1초에 0.05ms) 덜 믿는다
 			for x in _samples:
-				if x[0] < best[0]:
-					best = x
-			_offset = best[1]
+				var err: float = x[0] + (now - x[2]) * 0.00005
+				if err < best:
+					best = err
+					_offset = x[1]
 		"room":
 			_on_room(d)
 		"load":
@@ -808,9 +808,10 @@ func _on_chunk(raw: PackedByteArray) -> void:
 		f["file"].close()
 		f["file"] = null
 	var took: int = now - int(_dl["times"].pop_front()) if not _dl["times"].is_empty() else 0
-	if took < 800:                     # 밀리지 않는 동안은 더 많이, 밀리면 적게 부탁한다
+	_dl["base"] = mini(took, int(_dl.get("base", took)))       # 안 밀릴 때 걸리는 시간
+	if took - _dl["base"] < 80:        # 안 밀리면 더 많이, 밀리면 적게 부탁한다. 줄이 길면 시작 신호도 늦게 온다
 		_dl["win"] = mini(_dl["win"] + CHUNK, WINDOW)
-	elif took > 2000:
+	elif took - _dl["base"] > 250:
 		_dl["win"] = maxi(_dl["win"] - CHUNK, CHUNK)
 	_dl["at"] = now
 	_dl["tries"] = 0
@@ -1408,7 +1409,7 @@ func _update_lobby() -> void:
 			off = str(p.get("name", ""))
 		elif str(p.get("state", "lobby")) != "lobby":
 			state = {"quit": "그만뒀어요", "done": "끝"}.get(str(p.get("state")), "치는 중")
-		elif not boss and picked and not bool(p.get("have")):
+		elif not boss and picked and not (_path != "" if id == _me else bool(p.get("have"))):
 			var n = _get_percent() if id == _me and int(_dl.get("from", 0)) != 0 else p.get("get")
 			state = "레벨 없음" if n == null else "레벨 받는 중 %d%%" % int(n)
 			getting = str(p.get("name", "")) if n != null else getting

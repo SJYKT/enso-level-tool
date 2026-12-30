@@ -1,7 +1,8 @@
 import json
 import os
+import re
 
-from enso_multi import link
+from enso_multi import __version__, link
 
 REELS = 'config_version=5\n\n[autoload]\n\nEnsoReels="*user://enso_reels_bridge.gd"\n'
 
@@ -28,6 +29,14 @@ def test_install_and_remove(tmp_path, monkeypatch):
     with open(cfg, encoding="utf-8") as f:
         assert json.load(f) == {"name": "상준", "server": link.SERVER}
     assert os.path.isfile(os.path.join(link.game_user_dir(), link.SCRIPT))
+    with open(os.path.join(link.game_user_dir(), link.CA), encoding="utf-8") as f:
+        assert f.read().count("BEGIN CERTIFICATE") > 50
+    os.makedirs(os.path.join(link.game_user_dir(), "enso_multi_tmp", "x"))
     assert link.set_link(str(game), False)
     assert (game / link.OVERRIDE).read_text(encoding="utf-8").split() == REELS.split()
-    assert not os.path.exists(cfg)
+    assert os.listdir(link.game_user_dir()) == []
+
+
+def test_versions_match():
+    with open(link.script_source(), encoding="utf-8") as f:
+        assert re.search(r'const VERSION := "(.+)"', f.read())[1] == __version__

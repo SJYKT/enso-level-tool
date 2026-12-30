@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 
 from . import SERVER
@@ -14,6 +15,8 @@ EXE = "enso.exe"
 OVERRIDE = "override.cfg"
 SCRIPT = "enso_multi.gd"
 CONFIG = "enso_multi.json"
+CA = "enso_multi_ca.pem"
+LEFT = ("enso_multi.log", "enso_multi_tmp")          # 게임 안에서 생기는 것
 KEY = "EnsoMulti"
 LINE = f'{KEY}="*user://{SCRIPT}"'
 
@@ -109,6 +112,7 @@ def write_script(server: str = SERVER) -> None:
         code = f.read()
     with open(os.path.join(folder, SCRIPT), "w", encoding="utf-8", newline="\n") as f:
         f.write(code)
+    write_ca(folder)
     path = os.path.join(folder, CONFIG)
     try:
         cfg = json.loads(_read(path))
@@ -120,10 +124,18 @@ def write_script(server: str = SERVER) -> None:
         f.write(json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
 
 
+def write_ca(folder: str) -> None:
+    """믿을 수 있는 인증서 목록 (certifi). 윈도우 목록이 덜 채워진 PC 에서도 서버에 연결되게 같이 넣는다."""
+    import certifi
+    with open(os.path.join(folder, CA), "w", encoding="utf-8", newline="\n") as f:
+        f.write(certifi.contents())
+
+
 def remove_script() -> None:
-    for name in (SCRIPT, CONFIG):
+    for name in (SCRIPT, CONFIG, CA, *LEFT):
+        path = os.path.join(game_user_dir(), name)
         try:
-            os.remove(os.path.join(game_user_dir(), name))
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         except OSError:
             pass
 

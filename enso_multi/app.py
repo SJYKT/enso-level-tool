@@ -77,9 +77,12 @@ def main(argv: list[str] | None = None) -> int:
     for b in (put, cut, tk.Button(row, font=font, width=12, text="폴더 고르기", command=pick)):
         b.pack(side="left", padx=(0, 8))
     show()
-    if "--selftest" in argv:               # 빌드 검사: 창이 만들어지고 스크립트가 들어 있는지
+    if "--selftest" in argv:               # 빌드 검사: 창이 만들어지고, 게임에 넣을 것이 다 들어 있는지
+        import tempfile
         root.update()
         root.destroy()
+        with tempfile.TemporaryDirectory() as d:
+            link.write_ca(d)
         return 0 if os.path.isfile(link.script_source()) else 1
     root.mainloop()
     return 0
