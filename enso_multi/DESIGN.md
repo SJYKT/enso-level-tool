@@ -6,7 +6,10 @@
 | --- | --- |
 | `bridge/enso_multi.gd` | 게임 안에서 도는 스크립트 하나. 화면, 연결, 레벨 주고받기, 동시에 시작하기, 점수 보여 주기 |
 | `server/src/index.js` | 중계 서버 (Cloudflare Worker + Durable Object). 방 하나가 `Room` 하나. 판정은 모르고 방 상태와 메시지만 전한다 |
-| `link.py`, `app.py` | 설치 프로그램. 게임 폴더의 `override.cfg` 에 `EnsoMulti="*user://enso_multi.gd"` 한 줄을 넣고, 스크립트와 설정을 사용자 폴더에 둔다 |
+| `link.py`, `app.py` | 윈도우 설치 프로그램. 게임 폴더의 `override.cfg` 에 `EnsoMulti="*user://enso_multi.gd"` 한 줄을 넣고, 스크립트와 설정을 사용자 폴더에 둔다 |
+| `build_linux.py`, `linux.sh.in` | `python -m enso_multi.build_linux`로 같은 스크립트와 인증서를 담은 `dist/ENSO-Multi-Linux.sh`를 만든다. 리눅스에서 설치할 때 Python은 필요 없다 |
+
+리눅스는 게임을 끄고 압축을 푼 `enso.0.7.1.x86_64` 옆에 설치 파일을 둔다. 그 폴더에서 `sh ENSO-Multi-Linux.sh`를 실행한다. 다시 실행해도 기존 설정과 전적을 남긴다. `--remove`는 자동 실행만 끈다. 사용자 폴더는 `~/.local/share/godot/app_userdata/ENSO`다. `XDG_DATA_HOME`이 지정돼 있으면 `~/.local/share` 대신 그 경로를 쓴다.
 
 사용자 폴더는 윈도우에서 `%APPDATA%\Godot\app_userdata\ENSO` 이다. `levels/` (게임의 레벨), `enso_multi.gd`, `enso_multi.json` (이름, 언어, 하던 방, 받아서 넣은 파일), `enso_multi_ca.pem` (인증서 목록), `enso_multi_tmp/` (받다 만 조각), `enso_multi.log` (연결과 경기 기록)가 있다.
 
@@ -27,6 +30,7 @@
 - '같이 하기'를 열면 원래 곡 목록의 처리 모드를 기억하고 잠시 멈춘다. 화면을 닫거나 곡을 고를 때 돌려놓는다. 목록을 쓰는 중에는 왼쪽에 확인 창을 둔다.
 - 방 이름과 대기열은 방장이 `files`의 `room_name`, `lineup`으로 보낸다. 바뀔 때, 새 사람이 오거나 돌아올 때, 방장을 넘길 때 보낸다. 서버가 붙인 `from`이 방장일 때만 반영한다. 경로는 보내지 않는다. 대기열은 8곡까지, 곡마다 hash, size, title, diff만 보낸다.
 - 다음 곡은 방장의 목록에서 크기와 내용을 대조한 뒤 `pick`으로 고른다. 방장을 넘겨받았는데 그 곡이 없으면 대기열에 남기고 안내한다. 채팅은 `files`의 `chat`으로 보내며, 참가자 이름은 방 정보에서 읽는다. 최근 60줄을 화면에만 두고 방을 나가면 지운다. 0.5.0과 함께 할 때는 0.6.0끼리만 새 정보가 보인다.
+- Enter로 보낸 뒤에도 입력을 유지한다. 게임의 화면 키보드가 처리를 마친 뒤 다른 칸을 선택하지 않았다면 채팅 입력을 다시 시작한다. Esc로 끝낸다.
 - 받는 쪽은 곡 조각을 최소 4개 분량까지 겹쳐 부탁한다. 하나씩 요청하면 매번 왕복 시간이 든다. 영상은 준비할 수 있게 된 뒤에 부탁하고, 시작 신호가 늦어지지 않게 최근 속도를 보고 앞서 부탁할 양을 줄인다. 이어 받을 때 속도를 새로 잰다.
 
 ## 스킨과 방별 전적
@@ -100,7 +104,7 @@ gdre_tools --headless --recover="C:\Program Files (x86)\ENSO\enso.exe" --output=
 
 `python tests/run_multi.py` 가 하는 일은 셋이다.
 
-- 설치 프로그램 (`tests/test_multi.py`): 줄 넣기와 빼기, 버전과 번역, 이 문서가 코드와 맞는지
+- 설치 프로그램 (`tests/test_multi.py`): 줄 넣기와 빼기, 리눅스 설치와 재설치, 버전과 번역, 이 문서가 코드와 맞는지
 - 서버 (`server/test/room.test.js`): 진짜 서버 프로그램을 켜고 여러 사람인 척한다
 - 두 게임 (`tests/multi_pair.py`): 가짜 게임 두 개를 진짜 Godot 으로 켜고 사이의 인터넷을 끊거나 느리게 한다. 상황마다 `tests/fake_multi/driver.gd` 에 `이름_host()` 와 `이름_friend()` 가 있다
 
@@ -108,7 +112,7 @@ gdre_tools --headless --recover="C:\Program Files (x86)\ENSO\enso.exe" --output=
 | --- | --- |
 | `play` | 없는 레벨 받기, 치다가 끊겼다 돌아오기, 채보를 고쳐서 한 판 더, 영어로 바꾸기, 새 버전 알림 |
 | `keep` | 이름만 같은 다른 레벨은 안 건드리고 옆에 새 폴더, 방장이 도중에 그만두기 |
-| `room` | 첫 곡을 고르고 방 만들기, 뒤늦게 들어온 친구의 대기열, 채팅, 두 판 연속 진행, 나가서 전적 보기 |
+| `room` | 첫 곡을 고르고 방 만들기, 뒤늦게 들어온 친구의 대기열, 연속 채팅과 입력 해제, 두 판 연속 진행, 나가서 전적 보기 |
 | `history` | 네 명의 여섯 판, 중복·늦은 결과와 중도 포기, 재실행 뒤 두 방과 각 판의 기록 |
 | `latency` | 왕복 시간이 길 때 곡 조각을 겹쳐 요청하고 속도와 남은 시간 표시 |
 | `slow` | 느린 인터넷, 받다가 끊김, 받는 중에 방장을 넘겨받기 |

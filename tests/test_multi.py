@@ -1,8 +1,11 @@
 import json
 import os
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
-from enso_multi import __version__, app, link
+from enso_multi import __version__, app, build_linux, link
 
 REELS = 'config_version=5\n\n[autoload]\n\nEnsoReels="*user://enso_reels_bridge.gd"\n'
 
@@ -41,6 +44,45 @@ def test_install_and_remove(tmp_path, monkeypatch):
     assert link.set_link(str(game), False)
     assert (game / link.OVERRIDE).read_text(encoding="utf-8").split() == REELS.split()
     assert os.listdir(link.game_user_dir()) == []
+
+
+def test_linux_installer(tmp_path, monkeypatch):
+    # 윈도우에서는 Git에 있는 sh로 같은 설치 파일을 시험한다.
+    sh = Path(shutil.which("git")).parents[1] / "bin/sh.exe" if os.name == "nt" else "sh"
+    game = tmp_path / "ENSO game"
+    installer = game / "ENSO-Multi-Linux.sh"
+    build_linux.build(installer)
+    assert b"\r" not in installer.read_bytes()
+    data = tmp_path / "my data"
+    monkeypatch.setenv("XDG_DATA_HOME", data.as_posix())
+    user = data / "godot/app_userdata/ENSO"
+    override = game / link.OVERRIDE
+
+    def run(*args):
+        return subprocess.run([sh, installer.relative_to(tmp_path).as_posix(), *args], cwd=tmp_path, timeout=20)
+
+    assert run().returncode != 0 and not override.exists() and not data.exists()
+    (game / "enso.0.7.1.x86_64").touch()
+    assert run().returncode == 0
+    assert link.is_linked(str(game))
+    assert (user / link.SCRIPT).read_text(encoding="utf-8") == Path(link.script_source()).read_text(encoding="utf-8")
+    assert (user / link.CA).read_bytes().count(b"BEGIN CERTIFICATE") > 50
+    cfg = user / link.CONFIG
+    assert json.loads(cfg.read_bytes()) == {"server": link.SERVER}
+
+    cfg.write_bytes(b'{"name":"test","lang":"en"}')
+    history = user / "enso_multi_history" / "1.json"
+    history.parent.mkdir()
+    history.write_bytes(b'{"games":[]}')
+    other = REELS + '\n[application]\nEnsoMulti="keep"\n'
+    override.write_text(other, encoding="utf-8")
+    assert run(game.name).returncode == 0
+    assert run().returncode == 0
+    assert override.read_text(encoding="utf-8").count(link.LINE) == 1
+    assert run("--remove").returncode == 0
+    assert override.read_text(encoding="utf-8") == other
+    assert cfg.read_bytes() == b'{"name":"test","lang":"en"}'
+    assert history.read_bytes() == b'{"games":[]}'
 
 
 def test_versions_match():

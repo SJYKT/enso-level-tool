@@ -290,6 +290,10 @@ func room_host() -> void:
 	m._chat.text = "반가워요"
 	await until("전송 가능", func(): return not m._ui["send"].disabled)
 	m._ui["send"].pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("전송 버튼 뒤에도 바로 입력", m._chat.has_focus() and m._chat.is_editing())
+	await until("두 번째 채팅이 한 번 도착", func(): return m._messages.get_parsed_text().count("again") == 1)
 	await until("준비 완료", func(): return not m._ui["start"].disabled)
 	m._ui["start"].pressed.emit()
 	await result()
@@ -327,6 +331,16 @@ func room_friend() -> void:
 	await key(KEY_ENTER)
 	await until("채팅 답장", func(): return m._messages.get_parsed_text().contains("반가워요"))
 	check("한 번만 보냄", m._chat.text == "" and m._messages.get_parsed_text().count("안녕") == 1)
+	check("Enter 뒤에도 입력 중", m._chat.has_focus() and m._chat.is_editing())
+	for ch in "again":
+		await key(ch.unicode_at(0), ch.unicode_at(0))
+	check("다시 누르지 않고 두 번째 채팅 입력", m._chat.text == "again")
+	await key(KEY_ENTER)
+	await get_tree().process_frame
+	check("두 번 연속 보내도 입력 중", m._chat.is_editing() and m._messages.get_parsed_text().count("again") == 1)
+	await key(KEY_ESCAPE)
+	await get_tree().process_frame
+	check("Esc로 입력 끝", not m._chat.has_focus() and m._lobby.visible)
 	await until("준비 버튼", func(): return m._path.ends_with("hard.enso") and not m._ui["ready"].disabled)
 	m._ui["ready"].pressed.emit()
 	await result()

@@ -129,6 +129,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller certifi
+      - name: Build Linux installer
+        run: python -m enso_multi.build_linux
       - name: Build
         run: >
           pyinstaller --noconfirm --windowed --onefile --name "ENSO Multi"
@@ -148,6 +150,11 @@ jobs:
         with:
           name: ENSO-Multi-win64
           path: dist/ENSO Multi.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ENSO-Multi-linux
+          path: dist/ENSO-Multi-Linux.sh
+          if-no-files-found: error
       - name: Files for the download page
         id: ver
         shell: bash
@@ -165,13 +172,20 @@ jobs:
           name: ENSO 같이 하기 / ENSO Multiplayer ${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
           body: |
-            ### ⬇ [ENSO-Multi.exe](https://github.com/SJYKT/enso-level-tool/releases/download/multi/ENSO-Multi.exe)
+            ### Windows · [ENSO-Multi.exe](https://github.com/SJYKT/enso-level-tool/releases/download/multi/ENSO-Multi.exe)
 
             친구와 방 번호로 모여 같은 곡을 동시에 치는 ENSO 추가 기능이에요. 게임을 끄고, 받은 파일을 켜서 '설치'를 누르세요. 이미 쓰고 있으면 켜기만 해도 새 버전으로 바뀌어요.
 
             Play the same song together with friends in ENSO. Close the game, open the file and press 'Install'. If you already have it, just opening the file updates it.
+
+            ### Linux · [ENSO-Multi-Linux.sh](https://github.com/SJYKT/enso-level-tool/releases/download/multi/ENSO-Multi-Linux.sh)
+
+            리눅스용 ENSO를 끄고 받은 파일을 `enso.0.7.1.x86_64` 옆에 놓으세요. 그 폴더에서 `sh ENSO-Multi-Linux.sh`를 실행한 뒤 평소처럼 게임을 켜세요.
+
+            Close native Linux ENSO. Put the installer next to `enso.0.7.1.x86_64` and run `sh ENSO-Multi-Linux.sh` in that folder. Start the game as usual.
           files: |
             ENSO-Multi.exe
+            dist/ENSO-Multi-Linux.sh
             version.txt
           overwrite_files: true
           make_latest: "false"

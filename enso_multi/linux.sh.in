@@ -1,0 +1,97 @@
+#!/bin/sh
+# ENSO 같이 하기 @VERSION@  /  ENSO Multiplayer
+# sh ENSO-Multi-Linux.sh [--remove] [ENSO folder]
+set -eu
+
+fail() {
+    printf '%s\n' "$@" >&2
+    exit 1
+}
+
+remove=0
+if [ "${1:-}" = --remove ]; then
+    remove=1
+    shift
+fi
+[ "$#" -le 1 ] || fail "sh ENSO-Multi-Linux.sh [--remove] [ENSO folder]"
+
+# 터미널을 어디서 열었든 설치 파일 옆의 본편을 먼저 찾는다.
+folder=${1:-$(dirname -- "$0")}
+cd -- "$folder" || fail "Cannot open the ENSO folder."
+game=
+for file in ./enso.*.x86_64 ./enso.x86_64; do
+    if [ -f "$file" ]; then
+        game=$file
+        for proc in /proc/[0-9]*/exe; do
+            if [ "$proc" -ef "$game" ]; then
+                fail "ENSO를 끄고 다시 실행해 주세요." "Close ENSO and try again."
+            fi
+        done
+    fi
+done
+[ -n "$game" ] || fail "enso.0.7.1.x86_64가 있는 폴더에 설치 파일을 넣어 주세요." "Put this installer next to enso.0.7.1.x86_64."
+[ ! -L override.cfg ] || fail "override.cfg is a symlink. No files changed."
+
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}/godot/app_userdata/ENSO
+line='@LINE@'
+old=/dev/null
+if [ -e override.cfg ]; then
+    [ -f override.cfg ] && [ -r override.cfg ] || fail "Cannot read override.cfg."
+    old=override.cfg
+fi
+tmp=$(mktemp ./.enso-multi.XXXXXX)
+stage=
+cleanup() {
+    rm -f "$tmp"
+    if [ -n "$stage" ]; then
+        rm -f "$stage/enso_multi.gd" "$stage/enso_multi_ca.pem" "$stage/enso_multi.json"
+        rmdir "$stage"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# 다른 추가 기능과 주석은 보존하고 우리 자동 실행 항목만 바꾼다.
+awk -v entry="$line" -v remove="$remove" '
+    /^[[:space:]]*\[/ {
+        autoload = ($0 ~ /^[[:space:]]*\[autoload\][[:space:]]*([;#].*)?$/)
+        print
+        if (autoload && !added && !remove) {print entry; added=1}
+        next
+    }
+    autoload && /^[[:space:]]*EnsoMulti[[:space:]]*=/ {next}
+    {print}
+    END {
+        if (!remove && !added) {
+            if (NR == 0) print "config_version=5"
+            print "\n[autoload]"
+            print entry
+        }
+    }
+' "$old" > "$tmp"
+
+if [ "$remove" = 1 ]; then
+    if [ "$old" = override.cfg ] && ! cmp -s "$old" "$tmp"; then
+        mv -f "$tmp" override.cfg
+    fi
+    printf '%s\n' "같이 하기를 해제했어요. 설정과 전적은 남아 있어요." "Multiplayer disabled. Settings and history kept."
+    exit 0
+fi
+
+mkdir -p "$data"
+stage=$(mktemp -d "$data/.install.XXXXXX")
+cat > "$stage/enso_multi.gd" <<'ENSO_SCRIPT_END'
+@SCRIPT@
+ENSO_SCRIPT_END
+cat > "$stage/enso_multi_ca.pem" <<'ENSO_CERTS_END'
+@CERTS@
+ENSO_CERTS_END
+if [ ! -e "$data/enso_multi.json" ]; then
+    printf '%s\n' '@CONFIG@' > "$stage/enso_multi.json"
+    mv -f "$stage/enso_multi.json" "$data/enso_multi.json"
+fi
+mv -f "$stage/enso_multi.gd" "$data/enso_multi.gd"
+mv -f "$stage/enso_multi_ca.pem" "$data/enso_multi_ca.pem"
+mv -f "$tmp" override.cfg
+printf '%s\n' "ENSO 같이 하기 @VERSION@ 설치 완료. 게임을 켜고 곡 선택 화면에서 '같이 하기'를 누르세요." \
+    "ENSO Multiplayer @VERSION@ installed. Start ENSO and select Multiplayer on the song selection screen."

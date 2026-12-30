@@ -4,7 +4,7 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.7.0"
+const VERSION := "0.7.1"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
@@ -750,6 +750,15 @@ func _send_chat() -> void:
 	_chat.clear()
 	_add_chat(_me, message)
 	_tell({"chat": message})
+	_continue_chat.call_deferred()
+
+
+# 게임의 화면 키보드가 Enter 처리를 마친 뒤에 다시 입력을 받는다.
+func _continue_chat() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if _joined and _chat.is_visible_in_tree() and (focus == null or focus == _chat):
+		_chat.grab_focus()
+		_chat.edit()
 
 
 func _add_chat(id: int, message: String) -> void:
@@ -2177,6 +2186,7 @@ func _build_lobby() -> void:
 	chat.add_child(_messages)
 	h = _row(chat)
 	_chat = _edit(_t("메시지 입력"), 160)
+	_chat.keep_editing_on_text_submit = true
 	_chat.add_theme_font_size_override("font_size", 21)
 	_submit(_chat, _send_chat)
 	h.add_child(_chat)
