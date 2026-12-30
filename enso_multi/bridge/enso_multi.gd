@@ -4,7 +4,7 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.5.0"
+const VERSION := "0.6.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
@@ -32,6 +32,7 @@ const ALONE_MS := 10000            # 시작을 기다리다 끊기면 이만큼 
 const SCORE_MS := 200              # 점수는 1초에 다섯 번까지만 보낸다
 const RESULT_SECONDS := 2.4        # 클리어 화면 숫자가 다 나온 뒤에 순위를 띄운다
 const CHUNK := 131072              # 레벨 파일 조각
+const MIN_WINDOW := CHUNK * 4      # 다음 부탁이 가는 사이에도 먼저 보낸 조각이 오도록
 const WINDOW := 4194304            # 한꺼번에 부탁해 두는 최대 크기
 const MAX_LEVEL := 209715200       # 영상을 뺀 레벨 크기
 const MAX_VIDEO := 524288000
@@ -71,6 +72,9 @@ var _path := ""                    # 지금 곡이 내 PC 에 있는 곳
 var _path_hash := ""
 var _ready_on := false             # 서버가 아는 내 준비
 var _ready_said := false           # 내가 마지막으로 말한 준비
+var _room_name := ""
+var _lineup := []                  # 대기열은 방장이 관리한다. PC 안의 경로는 보내지 않는다.
+var _advance := false              # 경기가 끝나고 대기실로 돌아오면 다음 곡
 var _speed := 1.0                  # 방장이 고르는 중인 배속
 
 # ---- 레벨 주고받기
@@ -116,6 +120,12 @@ var _result: PanelContainer
 var _name_edit: LineEdit
 var _code_edit: LineEdit
 var _menu_msg: Label
+var _picker: PanelContainer
+var _picking := ""                  # first: 만들 때, now: 바로 바꾸기, queue: 다음 곡
+var _first := ""
+var _list_mode := -1
+var _chat: LineEdit
+var _messages: RichTextLabel
 var _ui := {}
 var _font: SystemFont
 var _news: HTTPRequest = null
@@ -344,6 +354,15 @@ func _out_of_room() -> void:
 	_path_hash = ""
 	_ready_on = false
 	_get_stop()
+	_room_name = ""
+	_lineup = []
+	_advance = false
+	_first = ""
+	_picking = ""
+	_speed = 1.0
+	_chat.clear()
+	_messages.clear()
+	_draw_lineup()
 	_give = {}
 	_queue = []
 
@@ -366,12 +385,21 @@ func _on_message(d: Dictionary) -> void:
 		"hi":
 			var back := bool(d.get("back", false))
 			_log("in room, back %s, try %d, ca %s" % [back, _tries, "mine" if _ca_mine else "pc"])
+			if not back:
+				_room = {}
+				_lineup = []
+				_room_name = ""
+				_draw_lineup()
 			_joined = true
 			_online = true
 			_tries = 0
 			_me = int(d.get("id", 0))
 			code = str(d.get("code", ""))
 			_key = str(d.get("key", ""))
+			if _ask_room == "":
+				_room_name = _ui["room_name"].text.strip_edges()
+			else:
+				_first = ""
 			_ask_room = code
 			cfg.merge({"room": code, "key": _key, "at": Time.get_unix_time_from_system(), "ca": "mine" if _ca_mine else "pc"}, true)
 			_save_cfg()
@@ -421,7 +449,11 @@ func _on_message(d: Dictionary) -> void:
 		"ask":
 			_on_ask(d)
 		"files":
-			if d.has("want"):
+			if d.has("chat"):
+				_add_chat(int(d.get("from", 0)), str(d["chat"]))
+			elif d.has("lineup"):
+				_read_lineup(d)
+			elif d.has("want"):
 				_tell_detail(int(d.get("from", 0)))
 			elif d.has("n"):
 				_on_detail(d)
@@ -453,7 +485,7 @@ func _reason(why: String) -> String:
 
 # ============================================================ 방
 func _on_room(d: Dictionary) -> void:
-	var count := _players().size()
+	var previous := _players()
 	var all_ready := _all_ready()
 	var was_host := _is_host()
 	var from_off := bool(_player(int(_dl.get("from", 0))).get("off", false))
@@ -481,8 +513,23 @@ func _on_room(d: Dictionary) -> void:
 		_send_ready(_ready_said)       # 끊긴 사이에 레벨을 다 받았거나, 이 소식이 내 말보다 먼저 떠났다
 	if from_off and not bool(_player(int(_dl.get("from", 0))).get("off", false)):
 		_get_again()                   # 보내던 사람이 돌아왔다
-	if _is_host() and (not was_host or _players().size() > count or _all_ready() and not all_ready):
+	if was_host != _is_host():
+		_draw_lineup()
+	if not _is_host():
+		_picking = ""
+		return
+	if not was_host or _players().size() > previous.size() or _all_ready() and not all_ready:
 		_call_me()
+	if _first != "":
+		var path := _first
+		_first = ""
+		_pick(path)
+	for p in _players():
+		var id := int(p["id"])
+		if id == _me or p.get("off"):
+			continue
+		if not was_host or not previous.any(func(x): return int(x["id"]) == id and not x.get("off")):
+			_share_lineup(id)
 
 
 func _players() -> Array:
@@ -519,17 +566,7 @@ func _find_level() -> void:
 	if not (chart is Dictionary):
 		return
 	var size := int(chart.get("size", -1))
-	for root in [LEVELS, "res://levels"]:
-		for path in _charts_in(root):
-			var f := FileAccess.open(path, FileAccess.READ)
-			if f == null or int(f.get_length()) != size:
-				continue
-			f.close()
-			if FileAccess.get_sha256(path) == _path_hash and _media(path)["song"]:
-				_path = path
-				break
-		if _path != "":
-			break
+	_path = _local_chart(_path_hash, size)
 	_send_ready(false)
 	if _path != "":
 		_show_level()
@@ -537,6 +574,14 @@ func _find_level() -> void:
 		_get_level()
 	else:
 		_get_stop()
+
+
+func _local_chart(hash: String, size: int) -> String:
+	for root in [LEVELS, "res://levels"]:
+		for path in _charts_in(root):
+			if _length(path) == size and FileAccess.get_sha256(path) == hash and _media(path)["song"]:
+				return path
+	return ""
 
 
 func _charts_in(root: String) -> PackedStringArray:
@@ -563,29 +608,126 @@ func _show_level(fresh := false) -> void:
 		s.call("_on_level_item_hovered", _path, true)
 
 
-func _pick() -> void:
+func _selected_path() -> String:
 	var s := get_tree().current_scene
 	if s == null or s.scene_file_path != LIST_SCENE:
-		return
+		return ""
 	var list := s.find_child("Level List", true, false)
-	var path := str(list.call("get_selected_chart_path")) if list != null and list.has_method("get_selected_chart_path") else ""
-	if path == "":
-		return
+	return str(_call(list, "get_selected_chart_path", ""))
+
+
+func _chart_info(path: String) -> Dictionary:
+	if path == "" or not FileAccess.file_exists(path):
+		return {}
 	var chart = load(LOADER).load_chart(path)
 	if chart == null or chart.is_empty():
-		return
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return
-	var size := int(f.get_length())
-	f.close()
-	_get_stop()
-	_path = path
-	_path_hash = FileAccess.get_sha256(path)
-	_send({"t": "pick", "speed": _speed, "chart": {"hash": _path_hash, "size": size,
+		return {}
+	return {"hash": FileAccess.get_sha256(path), "size": _length(path),
 		"title": str(_call(chart, "get_song_title", "")), "artist": str(_call(chart, "get_song_source", "")),
 		"diff": path.get_file().get_basename().lstrip("_"), "mapper": str(_call(chart, "get_mapper", "")),
-		"stars": float(_call(chart, "get_od", 0.0)), "notes": int(_call(chart, "note_count", 0))}})
+		"stars": float(_call(chart, "get_od", 0.0)), "notes": int(_call(chart, "note_count", 0))}
+
+
+func _pick(path := "") -> void:
+	if path == "":
+		path = _selected_path()
+	var chart := _chart_info(path)
+	if chart.is_empty():
+		_ui["queue_note"].text = _t("곡을 불러오지 못했어요. 다시 골라 주세요.")
+		return
+	_get_stop()
+	_path = path
+	_path_hash = chart["hash"]
+	_send({"t": "pick", "speed": _speed, "chart": chart})
+
+
+func _choose(mode: String) -> void:
+	if _want and not _joined:
+		return
+	_picking = mode
+	_ui["choose_note"].text = _t("오른쪽 목록에서 곡과 난이도를 고르세요.")
+
+
+func _cancel_pick() -> void:
+	_picking = ""
+	if _joined:
+		_show_level()
+
+
+func _confirm_song() -> void:
+	var path := _selected_path()
+	if path == "" or not FileAccess.file_exists(path):
+		_ui["choose_note"].text = _t("곡을 불러오지 못했어요. 다시 골라 주세요.")
+		return
+	if _picking == "first":
+		_first = path
+	elif _is_host() and _online and _room.get("phase") == "lobby":
+		if _picking == "queue" and _lineup.size() < 8:
+			var c := _chart_info(path)
+			if c.is_empty():
+				_ui["choose_note"].text = _t("곡을 불러오지 못했어요. 다시 골라 주세요.")
+				return
+			_lineup.append({"hash": c["hash"], "size": c["size"], "title": c["title"].left(48), "diff": c["diff"].left(24)})
+			_share_lineup()
+			_show_level()              # 대기열에 추가한 곡이 미리 듣기에 남지 않게
+		elif _picking == "now":
+			_pick(path)
+	_picking = ""
+
+
+func _share_lineup(to := 0) -> void:
+	_tell({"lineup": _lineup, "room_name": _room_name}, to)
+	if to == 0:
+		_draw_lineup()
+
+
+func _read_lineup(d: Dictionary) -> void:
+	if int(d.get("from", 0)) != int(_room.get("host", -1)) or _is_host() or not d["lineup"] is Array:
+		return
+	var songs := []
+	for c in d["lineup"].slice(0, 8):
+		if c is Dictionary and c.get("hash") is String and c["hash"].length() == 64 and c.get("size") is float:
+			songs.append({"hash": c["hash"], "size": int(c["size"]), "title": str(c.get("title", "")).left(48), "diff": str(c.get("diff", "")).left(24)})
+	_lineup = songs
+	_room_name = str(d.get("room_name", "")).strip_edges().left(32)
+	_draw_lineup()
+
+
+func _use_queued(i: int, remove: bool) -> void:
+	if not _is_host() or not _online or _room.get("phase") != "lobby" or i >= _lineup.size():
+		return
+	if not remove:
+		var c: Dictionary = _lineup[i]
+		var path := _local_chart(c["hash"], c["size"])
+		if path == "":
+			_ui["queue_note"].text = _t("내 PC에 이 곡이 없어요. 다른 곡을 골라 주세요.")
+			return
+		_pick(path)
+		_show_level()
+	_lineup.remove_at(i)
+	_share_lineup()
+
+
+func _send_chat() -> void:
+	var message := _chat.text.strip_edges()
+	if message == "" or not _online or not _joined:
+		return
+	_chat.clear()
+	_add_chat(_me, message)
+	_tell({"chat": message})
+
+
+func _add_chat(id: int, message: String) -> void:
+	var p := _player(id)
+	message = message.replace("\n", " ").replace("\r", " ").strip_edges().left(160)
+	if p.is_empty() or message == "":
+		return
+	if _messages.get_paragraph_count() > 60:
+		_messages.remove_paragraph(0)
+	_messages.push_color(_color(id))
+	_messages.add_text(str(p["name"]) + "   ")
+	_messages.pop()
+	_messages.add_text(message + "\n")
 
 
 func _set_speed(step: int) -> void:
@@ -745,9 +887,17 @@ func _get_tick() -> void:
 	if _dl["fly"] > 0 and now - _dl["at"] > 8000:
 		_get_again()
 	var need: Array = _dl["need"]
-	while _dl["from"] != 0 and _dl["fly"] < _dl["win"] and _dl["k"] < need.size():
+	# 곡을 먼저 다 받고 영상은 반 초 분량만 앞서 부탁한다. 시작 신호가 영상 뒤에 밀리면 안 된다.
+	var limit: int = _dl["win"]
+	var chunk := CHUNK
+	if _path != "":
+		limit = clampi(int(_dl["rate"] * 0.5), 65536, limit) if _dl["rate"] > 0 else CHUNK
+		chunk = mini(CHUNK, limit >> 2)
+	while _dl["from"] != 0 and _dl["fly"] < limit and _dl["k"] < need.size():
 		var f: Dictionary = need[_dl["k"]]
-		var n := mini(CHUNK, f["size"] - f["asked"])
+		if f["late"] and _path == "":
+			break
+		var n := mini(chunk, f["size"] - f["asked"])
 		if n <= 0:
 			_dl["k"] += 1
 			continue
@@ -763,7 +913,9 @@ func _get_again() -> void:
 		return
 	for f in _dl["need"]:
 		f["asked"] = f["got"]
-	_dl.merge({"k": 0, "fly": 0, "win": CHUNK * 2, "times": [], "at": Time.get_ticks_msec(), "tries": _dl["tries"] + 1}, true)
+	_dl.merge({"k": 0, "fly": 0, "win": MIN_WINDOW, "times": [], "at": Time.get_ticks_msec(), "tries": _dl["tries"] + 1}, true)
+	_dl.erase("base")
+	_reset_rate()
 	if _dl["tries"] % 4 == 0:
 		_dl.merge({"from": 0, "next": 0}, true)
 
@@ -807,8 +959,10 @@ func _on_files(d: Dictionary) -> void:
 		_get_bad("can not use this list")
 		return
 	DirAccess.make_dir_recursive_absolute(TMP_DIR)
-	_dl.merge({"from": from, "name": name, "dir": home, "all": all, "need": need, "k": 0, "fly": 0, "win": CHUNK * 4,
+	_dl.merge({"from": from, "name": name, "dir": home, "all": all, "need": need, "k": 0, "fly": 0, "win": MIN_WINDOW,
 		"times": [], "at": Time.get_ticks_msec(), "tries": 0, "tag": _tag(_dl["hash"]), "p": -1}, true)
+	_dl.erase("base")
+	_reset_rate()
 	_log("get %s: %d of %d files" % [name, need.size(), all.size()])
 	_get_step()
 
@@ -822,9 +976,9 @@ func _on_chunk(raw: PackedByteArray) -> void:
 	for x in _dl["need"]:
 		if x["i"] == int(raw.decode_u32(4)):
 			f = x
-	_dl["fly"] = maxi(0, _dl["fly"] - n)
-	if f == null or int(raw.decode_u32(8)) != f["got"] or f["got"] + n > f["size"]:     # 다시 부탁하기 전에 오던 것
+	if f == null or int(raw.decode_u32(8)) != f["got"] or f["got"] + n > f["asked"]:     # 다시 부탁하기 전에 오던 것
 		return
+	_dl["fly"] = maxi(0, _dl["fly"] - n)
 	if not (f.get("file") is FileAccess):
 		f["file"] = FileAccess.open(f["part"], FileAccess.READ_WRITE if f["got"] > 0 else FileAccess.WRITE)
 		if f["file"] == null:
@@ -841,10 +995,21 @@ func _on_chunk(raw: PackedByteArray) -> void:
 	if took - _dl["base"] < 80:        # 안 밀리면 더 많이, 밀리면 적게 부탁한다. 줄이 길면 시작 신호도 늦게 온다
 		_dl["win"] = mini(_dl["win"] + CHUNK, WINDOW)
 	elif took - _dl["base"] > 250:
-		_dl["win"] = maxi(_dl["win"] - CHUNK, CHUNK)
+		_dl["win"] = maxi(_dl["win"] - CHUNK, MIN_WINDOW)
+	_dl["bytes"] += n
+	var elapsed := now - int(_dl["since"])
+	if elapsed >= 500 or (_dl["fly"] == 0 and elapsed > 0):
+		var rate := float(_dl["bytes"]) * 1000 / elapsed
+		_dl["rate"] = lerpf(_dl["rate"], rate, 0.4) if _dl["rate"] > 0 else rate
+		_dl["since"] = now
+		_dl["bytes"] = 0
 	_dl["at"] = now
 	_dl["tries"] = 0
 	_get_step()
+
+
+func _reset_rate() -> void:
+	_dl.merge({"rate": 0.0, "since": Time.get_ticks_msec(), "bytes": 0}, true)
 
 
 # 다 받은 만큼 레벨 폴더에 넣는다. 영상은 나중에 와도 된다.
@@ -866,6 +1031,8 @@ func _get_step() -> void:
 		if not _install(false):
 			return
 		_dl["in"] = true
+		if _dl["rate"] > 0 and _dl["p"] == 100:
+			_log("get: playable, %.0f KiB/s" % (_dl["rate"] / 1024))
 	if not late_left and _install(true):
 		_log("get: done")
 		_dl = {}
@@ -1001,6 +1168,7 @@ func _start_match(run: int) -> void:
 		_send_done({"run": run, "quit": true})
 		return
 	_run = run
+	_advance = true
 	_row_me = _me
 	_hold = true
 	_go_srv = 0.0
@@ -1063,6 +1231,8 @@ func _watch_scene() -> void:
 	_scene_id = id
 	var before := _where
 	_where = s.scene_file_path
+	_list_mode = -1
+	_picking = ""
 	_acc = null
 	_receptor = null
 	_animator = null
@@ -1265,6 +1435,16 @@ func _go_list() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _where == LIST_SCENE and (_open or _joined) and event.is_action_pressed("ui_cancel"):
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit:
+			focus.release_focus()
+		elif _picking != "":
+			_cancel_pick()
+		elif not _joined:
+			_close_menu()
+		get_viewport().set_input_as_handled()
+		return
 	if _run == 0 or _where != GAME_SCENE:
 		return
 	if (InputMap.has_action("pause") and event.is_action_pressed("pause")) or event.is_action_pressed("ui_cancel"):
@@ -1321,10 +1501,12 @@ func _set_lang(lang: String) -> void:
 	cfg["name"] = _name_edit.text.strip_edges()
 	_save_cfg()
 	var typed := _code_edit.text
+	var title: String = _ui["room_name"].text
 	_layer.visible = false
 	_layer.queue_free()
 	_build_ui()
 	_code_edit.text = typed
+	_ui["room_name"].text = title
 
 
 func _t(s: String) -> String:
@@ -1357,45 +1539,202 @@ func _on_news(result: int, status: int, _headers: PackedStringArray, body: Packe
 	_log("news: %d %d %s" % [result, status, v])
 
 
-func _build_menu() -> void:
-	_menu = _panel()
-	var v := _column(_menu, 16)
+# 전용 화면은 게임 위에 올린다. 레벨을 고를 때만 원래 목록을 열어 둔다.
+const MINT := Color("#64ebcf")
+const LILAC := Color("#b7a6ff")
+const INK := Color("#101222")
+const CARD := Color("#1a1d32")
+
+
+func _surface(parent: Node, color: Color, padding: int, radius := 18) -> PanelContainer:
+	var p := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(radius)
+	style.set_content_margin_all(padding)
+	p.add_theme_stylebox_override("panel", style)
+	parent.add_child(p)
+	return p
+
+
+func _grow(c: Control) -> Control:
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return c
+
+
+func _text(parent: Node, s: String, size: int, color := Color.WHITE) -> Label:
+	var l := _label(s, size)
+	l.add_theme_color_override("font_color", color)
+	parent.add_child(l)
+	return l
+
+
+func _line(parent: Node, s: String, size: int, color := Color.WHITE) -> Label:
+	var l := _text(parent, s, size, color)
+	_grow(l)
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return l
+
+
+func _action(parent: Node, s: String, action: Callable, strong := false) -> Button:
+	var b := _button(s, action, strong)
+	b.add_theme_font_size_override("font_size", 23)
+	b.custom_minimum_size.y = 52
+	if strong:
+		for st in ["normal", "pressed", "hover"]:
+			var style := b.get_theme_stylebox(st) as StyleBoxFlat
+			style.bg_color = MINT.lightened(0.18) if st == "hover" else (MINT.darkened(0.16) if st == "pressed" else MINT)
+	parent.add_child(b)
+	return b
+
+
+func _spacer(parent: Node) -> void:
+	var c := Control.new()
+	c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(c)
+
+
+func _screen() -> PanelContainer:
+	var p := _surface(_layer, INK, 44, 0)
+	p.visible = false
+	p.mouse_force_pass_scroll_events = false
+	return p
+
+
+# 원과 끊긴 호를 겹쳐 음반과 박자를 그린다.
+func _disc(h: Control, size: int) -> void:
+	var art := Control.new()
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.custom_minimum_size = Vector2(size, size)
+	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(art)
+	art.draw.connect(func():
+		var center := art.size / 2
+		var r := center.x * 0.94
+		art.draw_circle(center, r, Color("#302d53"), true, -1, true)
+		for i in 4:
+			art.draw_arc(center, r * (0.98 - 0.13 * i), -2.6 + i, 2.6 + i, 80, [LILAC, MINT, Color("#635db1"), Color("#45436e")][i], maxf(1.5, r * 0.06), true)
+		art.draw_circle(center, r * 0.38, MINT, true, -1, true)
+		art.draw_circle(center, r * 0.10, INK, true, -1, true))
+
+
+func _banner(parent: Control) -> HBoxContainer:
+	var panel := _surface(parent, Color("#252646"), 26)
+	panel.custom_minimum_size.y = 180
+	var art := Control.new()
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.clip_contents = true
+	panel.add_child(art)
+	art.draw.connect(func():
+		var w := art.size.x
+		for i in 18:
+			var points := PackedVector2Array()
+			var colors := PackedColorArray()
+			var tint := LILAC.lerp(MINT, i / 18.0)
+			for j in 101:
+				var t := j * 0.01
+				var y := sin(t * TAU * 1.55 + i * 0.108) * (16 + t * 40) + (i - 9) * 3.5
+				points.append(Vector2(w * (0.33 + t * 0.67), art.size.y * 0.5 + y))
+				colors.append(Color(tint, 0.28 * sin(t * PI)))
+			art.draw_polyline_colors(points, colors, 1.6, true))
+	var h := _row(panel)
+	h.add_theme_constant_override("separation", 26)
+	_disc(h, 128)
+	return h
+
+
+func _top(v: Control) -> HBoxContainer:
 	var h := _row(v)
-	var t := _label(_t("같이 하기"), 40)
-	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(t)
-	h.add_child(_button("English" if _lang == "ko" else "한국어", func(): _set_lang("en" if _lang == "ko" else "ko")))
-	h.add_child(_button(_t("닫기"), func(): _open = false))
-	h = _row(v)
-	h.add_child(_label(_t("이름"), 28, 0.7))
+	h.add_theme_constant_override("separation", 20)
+	_disc(h, 48)
+	_text(h, "ENSO", 32, MINT)
+	_text(h, _t("같이 하기"), 30)
+	return h
+
+
+func _build_menu() -> void:
+	_menu = _screen()
+	var v := _column(_menu, 24)
+	var top := _top(v)
+	_line(top, "   /   v" + VERSION, 20, LILAC)
+	_action(top, "English" if _lang == "ko" else "한국어", func(): _set_lang("en" if _lang == "ko" else "ko"))
+	_action(top, _t("닫기"), _close_menu)
+	_spacer(v)
+	var center := CenterContainer.new()
+	v.add_child(center)
+	var body := _column(center, 20)
+	body.custom_minimum_size.x = 1340
+	var h := _banner(body)
+	var title := _column(h, 6)
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_grow(title)
+	_text(title, _t("친구와 같이 하기"), 44)
+	_text(title, _t("2~4명이 같은 곡을 동시에 연주해요."), 23, LILAC)
+	var name_box := _column(h, 10)
+	name_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_box.custom_minimum_size.x = 420
+	_text(name_box, _t("이름"), 21)
 	_name_edit = _edit(_t("친구에게 보일 이름"), 16)
 	_name_edit.name = "Name"
 	_name_edit.text = str(cfg.get("name", ""))
-	h.add_child(_name_edit)
-	h = _row(v)
-	h.add_child(_label(_t("방 번호"), 28, 0.7))
-	_code_edit = _edit(_t("친구가 알려 준 6자리"), 40)      # '방 123456' 처럼 통째로 붙여 넣어도 된다
+	name_box.add_child(_name_edit)
+	h = _row(body)
+	h.add_theme_constant_override("separation", 20)
+	var left := _column(_grow(_surface(h, CARD, 32)), 14)
+	_text(left, _t("새 방 만들기"), 34)
+	_text(left, _t("방 이름"), 22, LILAC)
+	_ui["room_name"] = _edit(_t("비워 두면 내 이름을 써요"), 32)
+	left.add_child(_ui["room_name"])
+	var pick := _row(left)
+	_ui["first"] = _line(pick, "", 21)
+	_ui["first_pick"] = _action(pick, _t("곡 고르기"), _choose.bind("first"))
+	_spacer(left)
+	_ui["make"] = _action(left, _t("새 방 만들기"), func(): _leave() if _want else _connect_room(""), true)
+	var right := _column(_grow(_surface(h, CARD, 32)), 14)
+	_text(right, _t("친구 방에 들어가기"), 34)
+	_text(right, _t("방 번호"), 22, LILAC)
+	_code_edit = _edit(_t("친구가 알려 준 6자리"), 40)
 	_code_edit.name = "Code"
 	if Time.get_unix_time_from_system() - float(cfg.get("at", 0.0)) < 1800.0:
-		_code_edit.text = str(cfg.get("room", ""))      # 게임이 꺼졌다 켜졌으면 하던 방 번호
-	_code_edit.text_submitted.connect(func(_s): _join())
-	_code_edit.focus_exited.connect(func():            # 게임의 화면 키보드가 Enter 를 먼저 가로채고 칸에서 나가게 해서, 위의 신호가 안 온다
-		if Input.is_key_pressed(KEY_ENTER):
-			_join())
-	h.add_child(_code_edit)
-	h.add_child(_button(_t("들어가기"), _join))
-	_ui["make"] = _button(_t("새 방 만들기"), func(): _leave() if _want else _connect_room(""), true)
-	v.add_child(_ui["make"])
-	_menu_msg = _label("", 26)
+		_code_edit.text = str(cfg.get("room", ""))
+	right.add_child(_code_edit)
+	_submit(_code_edit, _join)
+	_text(right, _t("없는 곡은 방에서 자동으로 받아요."), 21, Color("#b4bbd6"))
+	_spacer(right)
+	_ui["join"] = _action(right, _t("들어가기"), _join, true)
+	_menu_msg = _text(body, "", 24, MINT)
 	_menu_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_menu_msg.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(_menu_msg)
+	_menu_msg.custom_minimum_size.y = 60
+	_spacer(v)
 	h = _row(v)
 	h.visible = false
-	_ui["new"] = _label("", 26)
-	_ui["new"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(_ui["new"])
-	h.add_child(_button(_t("받기"), func(): OS.shell_open(GET_URL)))
+	_ui["new"] = _line(h, "", 24)
+	_action(h, _t("받기"), func(): OS.shell_open(GET_URL))
+
+	_picker = _panel()
+	var box := _column(_picker, 20)
+	_text(box, _t("곡 고르기"), 36, MINT)
+	_ui["choose_note"] = _text(box, "", 25)
+	_ui["selected"] = _line(box, "", 24, LILAC)
+	_spacer(box)
+	h = _row(box)
+	_action(h, _t("취소"), _cancel_pick)
+	_ui["confirm"] = _grow(_action(h, _t("선택한 곡으로"), _confirm_song, true))
+
+
+func _close_menu() -> void:
+	if _want:
+		_leave()
+	_open = false
+
+
+# 게임의 화면 키보드가 Enter를 먼저 가로채서 포커스만 빠질 때도 있다.
+func _submit(edit: LineEdit, action: Callable) -> void:
+	edit.text_submitted.connect(func(_s): action.call())
+	edit.focus_exited.connect(func():
+		if Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_KP_ENTER):
+			action.call())
 
 
 func _join() -> void:
@@ -1409,40 +1748,139 @@ func _join() -> void:
 	_connect_room(c)
 
 
+func _pane(h: Control, title: String, ratio: float) -> VBoxContainer:
+	var panel := _grow(_surface(h, CARD, 24))
+	panel.size_flags_stretch_ratio = ratio
+	var v := _column(panel, 16)
+	var heading := _row(v)
+	_text(heading, title, 26)
+	var rule := ColorRect.new()
+	rule.color = Color("#323754")
+	rule.custom_minimum_size.y = 2
+	v.add_child(rule)
+	return v
+
+
 func _build_lobby() -> void:
-	_lobby = _panel()
-	var v := _column(_lobby, 10)
-	var h := _row(v)
-	_ui["code"] = _label("", 38)
-	_ui["code"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(_ui["code"])
-	_ui["copy"] = _button(_t("번호 복사"), func(): DisplayServer.clipboard_set(code))
-	h.add_child(_ui["copy"])
-	h.add_child(_button(_t("나가기"), _leave))
-	_ui["players"] = _column(v, 4)
-	_ui["players"].size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_ui["song"] = _label("", 26)
-	_ui["song"].clip_text = true
-	_ui["song"].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	v.add_child(_ui["song"])
-	_ui["note"] = _label("", 22, 0.7)
-	_ui["note"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(_ui["note"])
+	_lobby = _screen()
+	var v := _column(_lobby, 20)
+	var h := _top(v)
+	_ui["room_title"] = _line(h, "", 28, LILAC)
+	_ui["code"] = _text(h, "", 30, MINT)
+	_ui["copy"] = _action(h, _t("번호 복사"), func(): DisplayServer.clipboard_set(code))
+	_action(h, _t("나가기"), _leave)
+	h = _banner(v)
+	var song := _column(h, 2)
+	_grow(song)
+	song.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_text(song, _t("현재 곡"), 20, MINT)
+	_ui["song"] = _line(song, "", 39)
+	_ui["info"] = _line(song, "", 22, Color("#dedcf5"))
+	_ui["speed"] = _text(h, "", 28)
+	_ui["host_row"] = _row(h)
+	var host: HBoxContainer = _ui["host_row"]
+	host.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_ui["minus"] = _action(host, "−", _set_speed.bind(-1))
+	_ui["plus"] = _action(host, "+", _set_speed.bind(1))
+	_ui["pick"] = _action(host, _t("곡 고르기"), _choose.bind("now"), true)
 	h = _row(v)
-	_ui["host_row"] = h
-	_ui["pick"] = _button(_t("선택한 곡으로"), _pick)
-	h.add_child(_ui["pick"])
-	h.add_child(_button("-", _set_speed.bind(-1)))
-	_ui["speed"] = _label("", 28)
-	_ui["speed"].custom_minimum_size.x = 100
-	_ui["speed"].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	h.add_child(_ui["speed"])
-	h.add_child(_button("+", _set_speed.bind(1)))
-	_ui["start"] = _button(_t("시작"), func(): _send({"t": "start"}), true)
-	_ui["start"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(_ui["start"])
-	_ui["ready"] = _button(_t("준비"), _toggle_ready, true)
-	v.add_child(_ui["ready"])
+	h.add_theme_constant_override("separation", 18)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var players := _pane(h, _t("참가자"), 1.0)
+	_ui["count"] = _text(players.get_child(0), "", 23, MINT)
+	_ui["players"] = _column(players, 10)
+	_spacer(players)
+	_ui["ping"] = _text(players, "", 19, Color("#a9b5d7"))
+
+	var songs := _pane(h, _t("다음 곡"), 1.30)
+	_ui["queue_count"] = _text(songs.get_child(0), "", 23, LILAC)
+	_ui["queue_add"] = _action(songs, _t("＋  대기열에 추가"), _choose.bind("queue"))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	songs.add_child(scroll)
+	_ui["songs"] = _grow(_column(scroll, 10))
+	_ui["queue_note"] = _text(songs, "", 20, LILAC)
+	_ui["queue_note"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	var chat := _pane(h, _t("채팅"), 1.05)
+	_messages = RichTextLabel.new()
+	_messages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_messages.scroll_following = true
+	_messages.selection_enabled = true
+	_messages.add_theme_font_override("normal_font", _font)
+	_messages.add_theme_font_size_override("normal_font_size", 22)
+	_messages.add_theme_constant_override("line_separation", 7)
+	chat.add_child(_messages)
+	h = _row(chat)
+	_chat = _edit(_t("메시지 입력"), 160)
+	_chat.add_theme_font_size_override("font_size", 21)
+	_submit(_chat, _send_chat)
+	h.add_child(_chat)
+	_ui["send"] = _action(h, _t("전송"), _send_chat)
+
+	h = _row(_surface(v, CARD, 20))
+	var status := _column(h, 8)
+	_grow(status)
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_ui["note"] = _text(status, "", 23)
+	_ui["note"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var progress := ProgressBar.new()
+	progress.custom_minimum_size.y = 8
+	progress.show_percentage = false
+	for st in ["background", "fill"]:
+		var bar := StyleBoxFlat.new()
+		bar.set_corner_radius_all(4)
+		bar.bg_color = MINT if st == "fill" else Color("#343959")
+		progress.add_theme_stylebox_override(st, bar)
+	status.add_child(progress)
+	_ui["progress"] = progress
+	_ui["rate"] = _text(h, "", 22, MINT)
+	_ui["start"] = _action(h, _t("시작"), func(): _send({"t": "start"}), true)
+	_ui["ready"] = _action(h, _t("준비"), _toggle_ready, true)
+	for b in [_ui["start"], _ui["ready"]]:
+		b.custom_minimum_size = Vector2(350, 72)
+		b.add_theme_font_size_override("font_size", 27)
+	_draw_lineup()
+
+
+func _draw_lineup() -> void:
+	var box: VBoxContainer = _ui["songs"]
+	for row in box.get_children():
+		box.remove_child(row)
+		row.queue_free()
+	_ui["queue_count"].text = "%d / 8" % _lineup.size()
+	_ui["queue_note"].text = _t("대기열이 비어 있어요.") if _lineup.is_empty() else _t("한 판이 끝나면 다음 곡을 불러와요.")
+	for i in _lineup.size():
+		var c: Dictionary = _lineup[i]
+		var h := _row(_surface(box, Color("#282b46"), 12, 10))
+		_text(h, "%02d" % (i + 1), 22, MINT)
+		var info := _column(h, 2)
+		_grow(info)
+		_line(info, c["title"], 23)
+		_line(info, c["diff"], 18, LILAC)
+		if _is_host():
+			_action(h, "▶", _use_queued.bind(i, false)).tooltip_text = _t("선택한 곡으로")
+			_action(h, "×", _use_queued.bind(i, true)).tooltip_text = _t("대기열에서 빼기")
+
+
+func _transfer_status() -> void:
+	var busy := int(_dl.get("from", 0)) != 0 and _online
+	_ui["progress"].visible = busy
+	_ui["rate"].text = ""
+	if not busy:
+		return
+	_ui["progress"].value = _get_percent()
+	var rate: float = _dl["rate"]
+	if rate <= 0 or Time.get_ticks_msec() - int(_dl["at"]) > 4000:
+		_ui["rate"].text = _t("속도 측정 중…")
+		return
+	var left := 0
+	for f in _dl["need"]:
+		if f["late"] == (_path != ""):
+			left += f["size"] - f["got"]
+	var speed := "%.2f MiB/s" % (rate / 1048576) if rate >= 1048576 else "%.0f KiB/s" % (rate / 1024)
+	_ui["rate"].text = _t("%s   ·   약 %d초 남음") % [speed, ceili(left / rate)]
 
 
 func _say(s: String) -> void:
@@ -1451,21 +1889,40 @@ func _say(s: String) -> void:
 
 func _update_ui() -> void:
 	var v := get_viewport().get_visible_rect().size
-	var u := v.y / 1080.0
-	_layer.scale = Vector2(u, u)       # 게임과 같이 세로 1080 기준으로 그린다
-	_view = v / u
 	var in_list := _where == LIST_SCENE
+	var full := in_list and (_open or _joined) and _picking == ""
+	var u := minf(v.y / 1080.0, v.x / 1660.0) if full else v.y / 1080.0
+	_layer.scale = Vector2(u, u)
+	_view = v / u
 	_open_btn.visible = in_list and not _joined and not _open
-	_menu.visible = in_list and not _joined and _open
-	_lobby.visible = in_list and _joined
-	_ui["make"].text = _t("그만두기") if _want else _t("새 방 만들기")
-	_ui["new"].text = _t("새 버전이 나왔어요: %s") % _new
-	_ui["new"].get_parent().visible = _new != ""
+	_menu.visible = full and not _joined
+	_lobby.visible = full and _joined
+	_picker.visible = in_list and _picking != ""
 	_open_btn.position = Vector2(640, 968)
-	# 왼쪽의 모디파이어·그리기 칸을 덮는다. 방에 있는 동안 혼자 시작해 버리지 않고, 곡 목록은 그대로 쓸 수 있다.
-	for p in [_menu, _lobby]:
-		_place(p, Rect2(38, 552, 880, 490))
+	# 전체 화면에서 대화할 때 아래 곡 목록이 키 입력을 받거나 혼자 시작하지 않게 한다.
+	var s := get_tree().current_scene
+	if in_list and full and _list_mode == -1:
+		_list_mode = s.process_mode
+		s.process_mode = Node.PROCESS_MODE_DISABLED
+	elif in_list and not full and _list_mode != -1:
+		s.process_mode = _list_mode
+		_list_mode = -1
+	if _picker.visible:
+		_place(_picker, Rect2(38, 552, 880, 490))
+		var path := _selected_path()
+		_ui["confirm"].disabled = path == "" or (_joined and not _online)
+		_ui["confirm"].text = _t("＋  대기열에 추가") if _picking == "queue" else _t("선택한 곡으로")
+		_ui["selected"].text = _short_path(path)
+	if _menu.visible:
+		_place(_menu, Rect2(Vector2.ZERO, _view))
+		_ui["first"].text = _short_path(_first) if _first != "" else _t("첫 곡은 나중에 골라도 돼요.")
+		_ui["make"].text = _t("그만두기") if _want else _t("새 방 만들기")
+		_ui["join"].disabled = _want
+		_ui["first_pick"].disabled = _want
+		_ui["new"].text = _t("새 버전이 나왔어요: %s") % _new
+		_ui["new"].get_parent().visible = _new != ""
 	if _lobby.visible:
+		_place(_lobby, Rect2(Vector2.ZERO, _view))
 		_update_lobby()
 	var playing := _run != 0 and _where == GAME_SCENE
 	_board.visible = playing
@@ -1487,6 +1944,10 @@ func _update_ui() -> void:
 		_result.position = Vector2(minf(_view.x * 0.79, _view.x - half.x - 16), maxf(452, half.y + 16)) - half
 
 
+func _short_path(path: String) -> String:
+	return path.get_base_dir().get_file() + "  /  " + path.get_file().get_basename().lstrip("_") if path != "" else ""
+
+
 func _place(c: Control, r: Rect2) -> void:
 	if c.position != r.position or c.size != r.size:
 		c.position = r.position
@@ -1505,10 +1966,25 @@ func _color(id: int) -> Color:
 func _update_lobby() -> void:
 	var host := _is_host()
 	var idle := str(_room.get("phase", "lobby")) == "lobby"
+	if _advance and _online and idle and _run == 0:
+		_advance = false
+		if host and not _lineup.is_empty():
+			_use_queued(0, false)
 	var c = _room.get("chart")
 	var picked := c is Dictionary
 	_ui["code"].text = _t("방 ") + code + ("" if _online else _t("  (연결 끊김)"))
 	var list := _players()
+	var boss_name := str(_player(int(_room.get("host", 0))).get("name", ""))
+	var title := _room_name if _room_name != "" else _t("%s의 방") % boss_name
+	_ui["room_title"].text = "  /  " + title
+	_ui["count"].text = "%d / 4" % list.size()
+	_ui["ping"].text = _t("서버 응답  %d ms") % roundi(_samples.back()[0] * 2) if _online and not _samples.is_empty() else ""
+	_ui["send"].disabled = not _online or _chat.text.strip_edges() == ""
+	_ui["queue_add"].visible = host
+	_ui["queue_add"].disabled = not idle or not _online or not picked or _lineup.size() >= 8
+	_ui["plus"].disabled = not idle or not _online or _speed >= 2.0
+	_ui["minus"].disabled = not idle or not _online or _speed <= 0.5
+	_transfer_status()
 	var box: VBoxContainer = _ui["players"]
 	_fit_rows(box, list.size(), _lobby_row)
 	var off := ""
@@ -1517,7 +1993,8 @@ func _update_lobby() -> void:
 		var p: Dictionary = list[i]
 		var id := int(p.get("id", 0))
 		var boss := id == int(_room.get("host", 0))
-		var state := _t("방장") if boss else (_t("준비 완료") if bool(p.get("ready")) else _t("준비 중"))
+		var ready := bool(p.get("ready", false))
+		var state := _t("방장") if boss else (_t("준비 완료") if ready else _t("준비 중"))
 		if bool(p.get("off")) and id != _me:
 			state = _t("연결 끊김")
 			off = str(p.get("name", ""))
@@ -1528,13 +2005,19 @@ func _update_lobby() -> void:
 			state = _t("레벨 없음") if n == null else _t("레벨 받는 중 %d%%") % int(n)
 			getting = str(p.get("name", "")) if n != null else getting
 		var row := box.get_child(i) as Control
-		_row_text(row, _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), state)
+		_row_text(row, _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), "", state)
+		var status := row.get_child(0).get_child(1) as Label
+		var tint := _color(id) if boss else (MINT if ready and not p.get("off") else Color("#c0c6df"))
+		if status.get_theme_color("font_color") != tint:
+			status.add_theme_color_override("font_color", tint)
 		row.set_meta("id", id)
 		(row.find_child("Give", true, false) as Button).visible = host and idle and _online and not boss and not bool(p.get("off"))
 	if picked:
-		_ui["song"].text = "%s - %s [%s]  ★%.2f" % [c.get("title", ""), c.get("artist", ""), c.get("diff", ""), float(c.get("stars", 0.0))]
+		_ui["song"].text = str(c.get("title", ""))
+		_ui["info"].text = "    ·    ".join([c.get("artist", ""), c.get("diff", ""), "★ %.2f" % float(c.get("stars", 0.0)), c.get("mapper", "")].filter(func(x): return x != ""))
 	else:
 		_ui["song"].text = _t("아직 고른 곡이 없어요")
+		_ui["info"].text = ""
 	var note := ""
 	if not _online:
 		note = _t("인터넷이 끊겨서 다시 연결하는 중이에요…")
@@ -1542,7 +2025,7 @@ func _update_lobby() -> void:
 		note = _t("다른 사람이 아직 치고 있어요.")
 	elif host:
 		if not picked:
-			note = _t("오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요.")
+			note = _t("위의 ‘곡 고르기’를 눌러 첫 곡을 골라 주세요.")
 		elif _path == "":              # 레벨을 받는 중에 방장을 넘겨받았다
 			note = _get_text()
 		elif list.size() < 2:
@@ -1553,6 +2036,8 @@ func _update_lobby() -> void:
 			note = _t("%s 님에게 레벨을 보내는 중이에요.") % getting
 		elif not _all_ready():
 			note = _t("모두 준비하면 시작할 수 있어요.")
+		else:
+			note = _t("모두 준비됐어요. 시작을 눌러 주세요.")
 	elif not picked:
 		note = _t("방장이 곡을 고르고 있어요.")
 	elif _path == "":
@@ -1564,7 +2049,8 @@ func _update_lobby() -> void:
 	_ui["ready"].visible = not host
 	_ui["speed"].text = "%.2fx" % _speed
 	_ui["pick"].disabled = not (idle and _online)
-	_ui["start"].disabled = not (idle and _online and _all_ready())
+	_ui["start"].visible = host
+	_ui["start"].disabled = not (idle and _online and _all_ready() and c.get("hash") == _path_hash)
 	var busy := _path == "" and int(_dl.get("from", 0)) != 0
 	_ui["ready"].disabled = not idle or not picked or busy or not _online
 	_ui["ready"].text = _t("레벨 받는 중 %d%%") % int(_get_percent()) if busy else \
@@ -1576,7 +2062,7 @@ func _get_text() -> String:
 		var size := 0
 		for f in _dl["need"]:
 			size += 0 if f["late"] else int(f["size"])
-		return _t("이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MB)") % (size / 1048576.0)
+		return _t("이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MiB)") % (size / 1048576.0)
 	if _dl.has("bad") or int(_dl.get("tries", 0)) > 3:
 		return _t("레벨을 못 받고 있어요. 방장에게 ensz 파일을 받아서 가져온 뒤 '다시 찾기'를 눌러도 돼요.")
 	return _t("이 레벨이 내 PC에 없어서 부탁하는 중이에요…")
@@ -1719,6 +2205,10 @@ func _player_row(dark: bool) -> PanelContainer:
 # 대기실의 한 사람. 방장에게는 넘기는 버튼이 보인다
 func _lobby_row() -> PanelContainer:
 	var p := _player_row(false)
+	p.custom_minimum_size = Vector2(0, 94)
+	(p.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	(p.get_child(0).get_child(0).get_child(0) as Label).add_theme_font_size_override("font_size", 24)
+	(p.get_child(0).get_child(1) as Label).add_theme_font_size_override("font_size", 20)
 	var b := _button(_t("방장 넘기기"), func(): _send({"t": "host", "to": p.get_meta("id", 0)}))
 	b.name = "Give"
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1822,7 +2312,18 @@ func _edit(hint: String, limit: int) -> LineEdit:
 	e.max_length = limit
 	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	e.add_theme_font_override("font", _font)
-	e.add_theme_font_size_override("font_size", 28)
+	e.add_theme_font_size_override("font_size", 24)
+	e.custom_minimum_size.y = 58
+	e.add_theme_color_override("font_color", Color.WHITE)
+	e.add_theme_color_override("font_placeholder_color", Color("#9fa7c9"))
+	for st in ["normal", "focus"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = INK if st == "normal" else Color.TRANSPARENT
+		style.set_content_margin_all(14)
+		style.set_corner_radius_all(9)
+		style.set_border_width_all(2)
+		style.border_color = Color("#353a59") if st == "normal" else MINT
+		e.add_theme_stylebox_override(st, style)
 	return e
 
 
@@ -1897,7 +2398,34 @@ const EN := {
 	"아직 고른 곡이 없어요": "No song picked yet",
 	"인터넷이 끊겨서 다시 연결하는 중이에요…": "Connection lost. Reconnecting…",
 	"다른 사람이 아직 치고 있어요.": "Someone is still playing.",
-	"오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요.": "Pick a song and difficulty from the list on the right, then press 'Use this song'.",
+	"위의 ‘곡 고르기’를 눌러 첫 곡을 골라 주세요.": "Press 'Choose song' above to pick your first song.",
+	"친구와 같이 하기": "Play together",
+	"2~4명이 같은 곡을 동시에 연주해요.": "Play the same song together with 2–4 players.",
+	"방 이름": "Room name",
+	"비워 두면 내 이름을 써요": "Leave blank to use your name",
+	"곡 고르기": "Choose song",
+	"친구 방에 들어가기": "Join a room",
+	"없는 곡은 방에서 자동으로 받아요.": "Missing songs download automatically.",
+	"취소": "Cancel",
+	"현재 곡": "Current song",
+	"참가자": "Players",
+	"다음 곡": "Up next",
+	"＋  대기열에 추가": "＋  Add to queue",
+	"채팅": "Chat",
+	"메시지 입력": "Message",
+	"전송": "Send",
+	"대기열이 비어 있어요.": "The queue is empty.",
+	"한 판이 끝나면 다음 곡을 불러와요.": "The next song loads after the round.",
+	"대기열에서 빼기": "Remove from queue",
+	"속도 측정 중…": "Measuring speed…",
+	"%s   ·   약 %d초 남음": "%s   ·   ~%ds left",
+	"첫 곡은 나중에 골라도 돼요.": "You can choose a song later.",
+	"%s의 방": "%s's room",
+	"서버 응답  %d ms": "Ping  %d ms",
+	"모두 준비됐어요. 시작을 눌러 주세요.": "Everyone is ready. Press Start.",
+	"곡을 불러오지 못했어요. 다시 골라 주세요.": "Could not load that song. Choose another one.",
+	"오른쪽 목록에서 곡과 난이도를 고르세요.": "Pick a song and difficulty from the list on the right.",
+	"내 PC에 이 곡이 없어요. 다른 곡을 골라 주세요.": "You do not have this song. Choose another one.",
 	"친구에게 방 번호를 알려 주세요.": "Send the room code to your friends.",
 	"%s 님이 다시 들어오기를 기다리는 중…": "Waiting for %s to come back…",
 	"%s 님에게 레벨을 보내는 중이에요.": "Sending the level to %s…",
@@ -1905,7 +2433,7 @@ const EN := {
 	"방장이 곡을 고르고 있어요.": "The host is picking a song.",
 	"배속 %.2fx": "Speed %.2fx",
 	"   ·   영상 받는 중 %d%%": "   ·   Getting video %d%%",
-	"이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MB)": "You don't have this level, so it is being sent to you. (%.1f MB)",
+	"이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MiB)": "You don't have this level, so it is being sent to you. (%.1f MiB)",
 	"레벨을 못 받고 있어요. 방장에게 ensz 파일을 받아서 가져온 뒤 '다시 찾기'를 눌러도 돼요.": "The level isn't coming through. You can also import the host's .ensz file and press 'Search again'.",
 	"이 레벨이 내 PC에 없어서 부탁하는 중이에요…": "You don't have this level. Asking for it…",
 	"선택한 곡으로": "Use this song",

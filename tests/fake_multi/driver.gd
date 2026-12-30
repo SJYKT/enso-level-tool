@@ -266,6 +266,89 @@ func slow_friend() -> void:
 	check("끊긴 적은 한 번뿐", FileAccess.get_file_as_string(m.LOG_PATH).count("silent") == 0)
 
 
+# 방 만들기부터 두 번째 곡까지 실제 화면의 버튼으로 진행한다.
+func room_host() -> void:
+	m._open_btn.pressed.emit()
+	await until("전용 화면", func(): return m._menu.visible and not get_tree().current_scene.can_process())
+	m._ui["room_name"].text = "주말 합주"
+	button("곡 고르기").pressed.emit()
+	await until("게임의 곡 목록", func(): return m._picker.visible and get_tree().current_scene.can_process())
+	get_tree().current_scene.get_node("%Level List").selected = "user://levels/One/hard.enso"
+	m._ui["confirm"].pressed.emit()
+	await until("첫 곡 선택", func(): return m._ui["first"].text.contains("hard"))
+	m._ui["make"].pressed.emit()
+	await until("혼자 입장, 첫 곡", func(): return m._lobby.visible and not m._ui["queue_add"].disabled)
+	m._ui["queue_add"].pressed.emit()
+	await until("다음 곡 고르기", func(): return m._picker.visible)
+	get_tree().current_scene.get_node("%Level List").selected = "user://levels/One/easy.enso"
+	m._ui["confirm"].pressed.emit()
+	await until("대기열 추가", func(): return m._lineup.size() == 1 and m._lobby.visible)
+	check("현재 곡은 그대로", m._path.ends_with("hard.enso"))
+	print("CODE ", m.code)
+	await until("친구 채팅", func(): return m._messages.get_parsed_text().contains("친구   [b]안녕[/b]"))
+	m._chat.text = "반가워요"
+	await until("전송 가능", func(): return not m._ui["send"].disabled)
+	m._ui["send"].pressed.emit()
+	await until("준비 완료", func(): return not m._ui["start"].disabled)
+	m._ui["start"].pressed.emit()
+	await result()
+	await lobby()
+	await until("다음 곡 자동 선택", func(): return m._path.ends_with("easy.enso") and m._lineup.is_empty())
+	await until("다음 곡 준비", func(): return m._all_ready())
+	m._ui["start"].pressed.emit()
+	await result()
+	await sleep(1.0)
+
+
+func room_friend() -> void:
+	await join()
+	await until("뒤늦게 들어와도 방 이름·대기열 동기화", func(): return m._ui["room_title"].text.contains("주말 합주") and m._lineup.size() == 1)
+	check("경로를 안 보냄", not JSON.stringify(m._lineup).contains("user://"))
+	check("방장만 곡 관리", not m._ui["queue_add"].visible and not m._ui["host_row"].visible)
+	m._chat.edit()
+	m._chat.text = "[b]안녕[/b]"
+	await key(KEY_ENTER)
+	await until("채팅 답장", func(): return m._messages.get_parsed_text().contains("반가워요"))
+	check("한 번만 보냄", m._chat.text == "" and m._messages.get_parsed_text().count("안녕") == 1)
+	await until("준비 버튼", func(): return m._path.ends_with("hard.enso") and not m._ui["ready"].disabled)
+	m._ui["ready"].pressed.emit()
+	await result()
+	await lobby()
+	await until("다음 곡과 빈 대기열", func(): return m._path.ends_with("easy.enso") and m._lineup.is_empty())
+	m._ui["ready"].pressed.emit()
+	await result()
+	m._leave()
+	check("나가면 대화 지움", m._messages.get_parsed_text() == "")
+
+
+# 긴 왕복 시간에 조각 하나씩만 부탁하면 매번 보내는 쪽이 놀게 된다.
+func latency_host() -> void:
+	net("rate 800000")
+	net("delay 120")
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("레벨을 받음", func(): return m._player(2).get("have", false), 60)
+	await sleep(1.0)
+
+
+func latency_friend() -> void:
+	net("delay 100")
+	await join()
+	await until("파일 목록", func(): return int(m._dl.get("from", 0)) != 0)
+	var began := Time.get_ticks_msec()
+	var single := 0
+	var had_rate := false
+	while m._path == "" and Time.get_ticks_msec() - began < 40000:
+		if m._get_percent() > 20 and m._get_percent() < 90 and m._dl["win"] <= m.CHUNK:
+			single += 1
+		had_rate = had_rate or (m._ui["progress"].visible and m._ui["rate"].text.contains("iB/s") and m._ui["rate"].text.contains("초 남음"))
+		await get_tree().process_frame
+	print("DOWNLOAD ", Time.get_ticks_msec() - began, " ms")
+	check("곡을 다 받음", m._path != "" and FileAccess.file_exists("user://levels/One/media/song.ogg"))
+	check("느린 구간에도 요청을 겹친다", single == 0)
+	check("속도와 남은 시간 표시", had_rate)
+
+
 # ------------------------------------------------------------ 경기 중에 친구 게임이 꺼졌다가 다시 켜짐
 func crash_host() -> void:
 	await make_room()
