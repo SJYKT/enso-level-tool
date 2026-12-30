@@ -102,7 +102,8 @@ async function pair(port = PORT) {
 }
 async function begin({ a, b }) {
   a.say({ t: "pick", chart: CHART, speed: 1.2 });
-  await b.get((m) => m.t === "room" && m.chart);
+  a.say({ t: "ping", c: 77 });
+  await a.get((m) => m.t === "pong" && m.c === 77);           // 고른 것이 서버에 닿은 뒤에 준비한다 (나중에 닿으면 준비가 풀린다)
   b.say({ t: "ready", on: true, have: true, hash: CHART.hash });
   await a.get(seat(1, (p) => p.ready));
   a.say({ t: "start" });
