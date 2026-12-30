@@ -4,11 +4,13 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.6.0"
+const VERSION := "0.7.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
 const LOG_PATH := "user://enso_multi.log"
+const HISTORY := "user://enso_multi_history"
+const LOGO := "res://assets/branding/modern/logo-transparent.png"
 const TMP_DIR := "user://enso_multi_tmp"
 const NEWS_URL := "https://github.com/SJYKT/enso-level-tool/releases/download/multi/version.txt"    # 나와 있는 가장 새 버전
 const GET_URL := "https://github.com/SJYKT/enso-level-tool/releases/tag/multi"                      # 받는 페이지
@@ -99,6 +101,11 @@ var _rank := []
 var _rank_at := 0
 var _old_mods := {}
 
+var _session := {}                 # 들어온 방 하나. 내 PC에서만 쓰는 번호로 저장
+var _record := {}                  # 현재 판. 곡이 바뀌거나 대기실로 돌아가도 늦게 온 결과를 받는다
+var _totals := {}                  # 참가자 번호 → 1~4등, FC, S, SS
+var _save_failed := false
+
 # ---- 게임 노드
 var _scene_id := 0
 var _where := ""
@@ -111,6 +118,7 @@ var _layer: CanvasLayer
 var _view := Vector2.ZERO
 var _open := false
 var _open_btn: Button
+var _history: PanelContainer
 var _menu: PanelContainer
 var _lobby: PanelContainer
 var _board: VBoxContainer
@@ -127,7 +135,11 @@ var _list_mode := -1
 var _chat: LineEdit
 var _messages: RichTextLabel
 var _ui := {}
-var _font: SystemFont
+var _font: Font
+var _theme: Theme
+var _logo: Texture2D
+var _backdrop: TextureRect
+var _cover_path := ""
 var _news: HTTPRequest = null
 var _new := ""                     # 새로 나온 버전
 
@@ -350,6 +362,9 @@ func _out_of_room() -> void:
 	code = ""
 	_key = ""
 	_room = {}
+	_session = {}
+	_record = {}
+	_totals = {}
 	_path = ""
 	_path_hash = ""
 	_ready_on = false
@@ -375,6 +390,7 @@ func _leave() -> void:
 	_ws = null
 	cfg.erase("room")
 	cfg.erase("key")
+	cfg.erase("session")
 	_save_cfg()
 	_out_of_room()
 	_say("")
@@ -401,6 +417,7 @@ func _on_message(d: Dictionary) -> void:
 			else:
 				_first = ""
 			_ask_room = code
+			_open_session(back)
 			cfg.merge({"room": code, "key": _key, "at": Time.get_unix_time_from_system(), "ca": "mine" if _ca_mine else "pc"}, true)
 			_save_cfg()
 			_say("")
@@ -442,8 +459,11 @@ func _on_message(d: Dictionary) -> void:
 				_scores[id]["state"] = "gone"
 			_queue = _queue.filter(func(q): return q[0] != id)
 		"over":
-			if d.get("rank") is Array and int(d.get("run", 0)) == _run:
-				_rank = d["rank"]
+			if d.get("rank") is Array:
+				var run := int(d.get("run", 0))
+				if run == _run:
+					_rank = d["rank"]
+				_record_rank(run, d["rank"])
 		"get":
 			_player(int(d.get("id", 0)))["get"] = d.get("p", 0)
 		"ask":
@@ -469,7 +489,7 @@ func _resend() -> void:
 		_tell_detail()
 	elif _run != 0 and _sent_loaded:
 		_send({"t": "loaded", "run": _run})
-	if _run != 0:
+	if not _record.is_empty():
 		_tell({"want": "n"})
 
 
@@ -676,7 +696,12 @@ func _confirm_song() -> void:
 
 
 func _share_lineup(to := 0) -> void:
-	_tell({"lineup": _lineup, "room_name": _room_name}, to)
+	var totals := {}
+	for p in _players():
+		var id := int(p["id"])
+		if _totals.has(id):
+			totals[str(id)] = _totals[id]
+	_tell({"lineup": _lineup, "room_name": _room_name, "totals": totals}, to)
 	if to == 0:
 		_draw_lineup()
 
@@ -689,6 +714,16 @@ func _read_lineup(d: Dictionary) -> void:
 		if c is Dictionary and c.get("hash") is String and c["hash"].length() == 64 and c.get("size") is float:
 			songs.append({"hash": c["hash"], "size": int(c["size"]), "title": str(c.get("title", "")).left(48), "diff": str(c.get("diff", "")).left(24)})
 	_lineup = songs
+	# 늦게 들어왔을 때는 앞선 판의 합계만 받는다. 내 전적에 다른 사람들의 지난 판은 넣지 않는다.
+	if _session.get("games", []).is_empty() and _record.is_empty() and d.get("totals") is Dictionary:
+		var prior := {}
+		for p in _players():
+			var id := str(int(p["id"]))
+			var counts = d["totals"].get(id)
+			if _valid_totals(counts):
+				prior[id] = counts
+		_session["prior"] = prior
+		_count_results()
 	_room_name = str(d.get("room_name", "")).strip_edges().left(32)
 	_draw_lineup()
 
@@ -1168,6 +1203,7 @@ func _start_match(run: int) -> void:
 		_send_done({"run": run, "quit": true})
 		return
 	_run = run
+	_begin_record(run)
 	_advance = true
 	_row_me = _me
 	_hold = true
@@ -1369,7 +1405,7 @@ func _put_score(id: int, d: Dictionary) -> void:
 	x["a"] = float(d.get("a", x["a"]))
 	if d.get("n") is Array and d["n"].size() == JUDGES.size():
 		x["n"] = d["n"].map(func(v): return int(v))
-		x["dp"] = int(d.get("dp", 0))
+		x["dp"] = float(d.get("dp", 0))
 	if d.has("state"):
 		x["state"] = str(d["state"])
 
@@ -1400,8 +1436,13 @@ func _tell_detail(to := 0) -> void:
 
 
 func _on_detail(d: Dictionary) -> void:
-	if int(d.get("run", 0)) == _run and int(d.get("from", 0)) != _row_me:
-		_put_score(int(d.get("from", 0)), d)
+	var id := int(d.get("from", 0))
+	var run := int(d.get("run", 0))
+	if id == _me or not _valid_detail(d):
+		return
+	if run == _run:
+		_put_score(id, {"n": d["n"], "dp": d["dp"]})
+	_record_detail(run, id, d)
 
 
 func _finish() -> void:
@@ -1412,8 +1453,9 @@ func _finish() -> void:
 	var dp = _global("result_pp")
 	if counts is Dictionary and dp != null:
 		d["n"] = range(JUDGES.size()).map(func(kind): return int(counts.get(kind, 0)))
-		d["dp"] = roundi(float(dp))
+		d["dp"] = snappedf(float(dp), 0.1)
 	_put_score(_row_me, d)
+	_record_detail(_run, _row_me, d)
 	_scores[_row_me]["state"] = "done"
 	d["run"] = _run
 	_send_done(d)
@@ -1434,11 +1476,172 @@ func _go_list() -> void:
 	get_tree().change_scene_to_file(LIST_SCENE)
 
 
+# ============================================================ 방별 전적
+func _room_title() -> String:
+	var host := _player(int(_room.get("host", 0)))
+	return _room_name if _room_name != "" else _t("%s의 방") % str(host.get("name", ""))
+
+
+func _open_session(back: bool) -> void:
+	if back and not _session.is_empty():
+		return
+	_save_failed = false
+	_last_done = {}
+	_session = _read_session(str(cfg.get("session", ""))) if back else {}
+	_record = {}
+	if _session.is_empty():
+		var key := int(Time.get_unix_time_from_system() * 1000000)
+		while FileAccess.file_exists(HISTORY.path_join(str(key) + ".json")):
+			key += 1
+		cfg["session"] = str(key)
+		_session = {"at": Time.get_datetime_string_from_system(false, true).left(16), "games": []}
+	else:
+		_record = _session["games"].back()
+		_room_name = str(_session.get("name", ""))
+	_count_results()
+
+
+func _read_session(key: String) -> Dictionary:
+	var path := HISTORY.path_join(key + ".json")
+	if not key.is_valid_int() or not FileAccess.file_exists(path):
+		return {}
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK:
+		return {}
+	var data = json.data
+	if not data is Dictionary or not data.get("games") is Array or data["games"].is_empty():
+		return {}
+	if not data.get("prior", {}) is Dictionary:
+		return {}
+	for counts in data.get("prior", {}).values():
+		if not _valid_totals(counts):
+			return {}
+	for game in data["games"]:
+		if not game is Dictionary or not game.get("chart") is Dictionary or not game.get("rank") is Array or not game.get("detail") is Dictionary:
+			return {}
+		if not game.get("run") is float or not game.get("ids") is Array or game["rank"].is_empty():
+			return {}
+		if not game["rank"].all(func(r): return r is Dictionary and r.get("id") is float):
+			return {}
+		if not game["detail"].values().all(func(d): return d is Dictionary and _valid_detail(d)):
+			return {}
+	return data
+
+
+func _write_session() -> bool:
+	if DirAccess.make_dir_recursive_absolute(HISTORY) != OK:
+		return false
+	var path := HISTORY.path_join(str(cfg["session"]) + ".json")
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if f == null or not f.store_string(JSON.stringify(_session)):
+		return false
+	f.flush()
+	if f.get_error() != OK:
+		return false
+	f.close()
+	return DirAccess.rename_absolute(path + ".tmp", path) == OK
+
+
+func _begin_record(run: int) -> void:
+	if _session["games"].is_empty():
+		_session["name"] = _room_name
+		_session["title"] = _room_title()
+	_record = {"run": run, "chart": _room["chart"].duplicate(), "speed": _room.get("speed", 1.0),
+		"rank": [], "detail": {}, "ids": _players().map(func(p): return int(p["id"]))}
+
+
+func _valid_totals(counts) -> bool:
+	return counts is Array and counts.size() == 7 and counts.all(func(n): return n is float and n >= 0 and n <= 100000 and n == int(n))
+
+
+func _valid_detail(d: Dictionary) -> bool:
+	var counts = d.get("n")
+	var dp = d.get("dp")
+	return counts is Array and counts.size() == JUDGES.size() and (dp is float or dp is int) and is_finite(dp) and \
+		counts.all(func(n): return (n is float or n is int) and n >= 0 and n <= 10000000 and n == int(n))
+
+
+func _record_detail(run: int, id: int, d: Dictionary) -> void:
+	if run <= 0 or not _valid_detail(d):
+		return
+	var game := _record
+	if int(game.get("run", 0)) != run:
+		game = {}
+		for old in _session.get("games", []):
+			if int(old["run"]) == run:
+				game = old
+				break
+	if not game.get("ids", []).any(func(x): return int(x) == id):
+		return
+	var detail := {"n": d["n"].map(func(n): return int(n)), "dp": float(d["dp"])}
+	if game["detail"].get(str(id)) == detail:
+		return
+	game["detail"][str(id)] = detail
+	if not game["rank"].is_empty():
+		_save_results()
+
+
+func _record_rank(run: int, rank: Array) -> void:
+	if run <= 0 or run != int(_record.get("run", 0)) or rank.is_empty():
+		return
+	if _record["rank"].is_empty():
+		_session["games"].append(_record)
+	_record["rank"] = rank.duplicate(true)
+	_save_results()
+
+
+func _save_results() -> void:
+	_count_results()
+	if _is_host():
+		for p in _players():
+			var id := int(p["id"])
+			if not _record["ids"].any(func(n): return int(n) == id):
+				_share_lineup(id)
+	_save_failed = not _write_session()
+	if _save_failed:
+		_log("history write failed")
+
+
+func _full_combo(r: Dictionary, detail: Dictionary) -> bool:
+	if not _valid_detail(detail) or r.get("state") != "done":
+		return false
+	var n: Array = detail["n"]
+	return int(n[3]) == 0 and int(r.get("c", 0)) > 0 and int(r["c"]) == int(n[0] + n[1] + n[2])
+
+
+# 순위가 다시 오거나 판정 수가 뒤늦게 와도 같은 판은 한 번만 센다.
+func _count_results() -> void:
+	_totals = {}
+	for id in _session.get("prior", {}):
+		_totals[int(id)] = _session["prior"][id].map(func(n): return int(n))
+	for game in _session["games"]:
+		var place := 0
+		for r in game["rank"]:
+			if r.get("state") != "done" or r.get("gone", false):
+				continue
+			var id := int(r["id"])
+			if not _totals.has(id):
+				_totals[id] = [0, 0, 0, 0, 0, 0, 0]
+			var counts: Array = _totals[id]
+			if place < 4:
+				counts[place] += 1
+			place += 1
+			if _full_combo(r, game["detail"].get(str(id), {})):
+				counts[4] += 1
+			var acc := float(r.get("a", 0))
+			if acc >= GRADES["ss"]:
+				counts[6] += 1
+			elif acc >= GRADES["s"]:
+				counts[5] += 1
+
+
 func _input(event: InputEvent) -> void:
 	if _where == LIST_SCENE and (_open or _joined) and event.is_action_pressed("ui_cancel"):
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit:
 			focus.release_focus()
+		elif _history.visible:
+			_history.hide()
 		elif _picking != "":
 			_cancel_pick()
 		elif not _joined:
@@ -1454,17 +1657,39 @@ func _input(event: InputEvent) -> void:
 
 # ============================================================ 화면
 func _build_ui() -> void:
-	_font = SystemFont.new()
-	_font.font_names = PackedStringArray(["Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Noto Sans KR", "sans-serif"])
-	_font.font_weight = 600
+	var fallback := SystemFont.new()
+	fallback.font_names = PackedStringArray(["Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Noto Sans KR", "sans-serif"])
+	_font = fallback
+	var skin := get_node_or_null("/root/SkinManager")
+	if skin != null:
+		_theme = skin.get("default_theme") as Theme
+		var base := skin.get("base_font") as Font
+		if base != null:
+			# 게임에서 쓰는 원본을 바꾸지 않고 한글만 보충한다.
+			var font := FontVariation.new()
+			font.base_font = base
+			font.fallbacks = [fallback]
+			_font = font
+	_logo = load(LOGO) if ResourceLoader.exists(LOGO) else null
 	_layer = CanvasLayer.new()
 	_layer.layer = 91
 	add_child(_layer)
 
 	_open_btn = _button(_t("같이 하기"), _open_menu)
+	_open_btn.icon = _logo
+	_open_btn.add_theme_constant_override("icon_max_width", 38)
+	_open_btn.add_theme_constant_override("h_separation", 12)
 	_layer.add_child(_open_btn)
+	var wall := ColorRect.new()
+	wall.color = Color("#252525")
+	_layer.add_child(wall)
+	_backdrop = _picture(wall, null, 0)
+	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_cover_path = "?"
 	_build_menu()
 	_build_lobby()
+	_build_history()
 
 	_board = VBoxContainer.new()
 	_board.add_theme_constant_override("separation", 6)
@@ -1486,9 +1711,16 @@ func _build_ui() -> void:
 	_ask.visible = false
 
 	_result = _panel()
+	(_result.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = Color("#101010")
 	v = _column(_result, 14)
-	v.add_child(_label(_t("순위"), 40))
-	_ui["rank"] = _column(v, 8)
+	var title := _row(v)
+	_picture(title, _logo, 48)
+	_text(title, _t("순위"), 36)
+	_ui["rank_song"] = _line(title, "", 22, MUTED)
+	_ui["rank_song"].horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_rule(v, RED)
+	_ui["rank"] = _column(v, 12)
+	_ui["rank"].size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_ui["rank_msg"] = _label("", 24, 0.7)
 	v.add_child(_ui["rank_msg"])
 	v.add_child(_button(_t("대기실로"), _go_list, true))
@@ -1540,21 +1772,77 @@ func _on_news(result: int, status: int, _headers: PackedStringArray, body: Packe
 
 
 # 전용 화면은 게임 위에 올린다. 레벨을 고를 때만 원래 목록을 열어 둔다.
-const MINT := Color("#64ebcf")
-const LILAC := Color("#b7a6ff")
-const INK := Color("#101222")
-const CARD := Color("#1a1d32")
+const RED := Color("#ff241b")
+const MUTED := Color("#bbbbbb")
+const LINE := Color("#6e6e6e")
+const TABLET := "res://assets/textures/backgrounds/enso-tablet.png"
 
 
-func _surface(parent: Node, color: Color, padding: int, radius := 18) -> PanelContainer:
+func _style(kind: String, state: String) -> StyleBoxFlat:
+	if _theme != null and _theme.has_stylebox(state, kind):
+		var skin := _theme.get_stylebox(state, kind) as StyleBoxFlat
+		if skin != null:
+			return skin.duplicate()
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("#0d0d0dce")
+	box.set_corner_radius_all(8)
+	box.set_border_width_all(3)
+	box.border_color = RED if state in ["hover", "focus"] else LINE
+	return box
+
+
+func _surface(parent: Node, padding: int) -> PanelContainer:
 	var p := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = color
-	style.set_corner_radius_all(radius)
+	var style := _style("PanelContainer", "panel")
 	style.set_content_margin_all(padding)
 	p.add_theme_stylebox_override("panel", style)
 	parent.add_child(p)
 	return p
+
+
+func _rule(parent: Node, color := LINE, vertical := false) -> void:
+	var line := ColorRect.new()
+	line.color = color
+	line.custom_minimum_size = Vector2(2, 0) if vertical else Vector2(0, 3)
+	parent.add_child(line)
+
+
+func _picture(parent: Node, image: Texture2D, side: int) -> TextureRect:
+	var pic := TextureRect.new()
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.custom_minimum_size = Vector2(side, side)
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pic.texture = image
+	parent.add_child(pic)
+	return pic
+
+
+# 표지는 이미 게임이 읽은 것을 우선 쓴다. 멀티플레이 화면 밖에서는 그림을 붙잡지 않는다.
+func _background(path: String) -> void:
+	if _cover_path == path:
+		return
+	_cover_path = path
+	var art: Texture2D
+	if path != "" and FileAccess.file_exists(path):
+		if path == _selected_path():
+			for pic in get_tree().current_scene.find_children("*", "TextureRect", true, false):
+				if pic.is_visible_in_tree() and pic.size == Vector2(330, 330) and pic.texture != null:
+					art = pic.texture
+					break
+		if art == null and _logo != null:
+			var name := str(_media(path)["names"][0])
+			var file := path.get_base_dir().path_join(name)
+			if _safe(name) and file.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp"] and FileAccess.file_exists(file):
+				var image := Image.new()
+				if image.load(file) == OK:
+					art = ImageTexture.create_from_image(image)
+	_ui["cover"].texture = art if art != null else _logo
+	_ui["cover"].stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED if art != null else TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if art == null and ResourceLoader.exists(TABLET):
+		art = load(TABLET)
+	_backdrop.texture = art
 
 
 func _grow(c: Control) -> Control:
@@ -1581,10 +1869,6 @@ func _action(parent: Node, s: String, action: Callable, strong := false) -> Butt
 	var b := _button(s, action, strong)
 	b.add_theme_font_size_override("font_size", 23)
 	b.custom_minimum_size.y = 52
-	if strong:
-		for st in ["normal", "pressed", "hover"]:
-			var style := b.get_theme_stylebox(st) as StyleBoxFlat
-			style.bg_color = MINT.lightened(0.18) if st == "hover" else (MINT.darkened(0.16) if st == "pressed" else MINT)
 	parent.add_child(b)
 	return b
 
@@ -1596,117 +1880,83 @@ func _spacer(parent: Node) -> void:
 
 
 func _screen() -> PanelContainer:
-	var p := _surface(_layer, INK, 44, 0)
+	var p := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#050505bc")
+	style.set_content_margin_all(48)
+	p.add_theme_stylebox_override("panel", style)
 	p.visible = false
 	p.mouse_force_pass_scroll_events = false
+	_layer.add_child(p)
 	return p
 
 
-# 원과 끊긴 호를 겹쳐 음반과 박자를 그린다.
-func _disc(h: Control, size: int) -> void:
-	var art := Control.new()
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	art.custom_minimum_size = Vector2(size, size)
-	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(art)
-	art.draw.connect(func():
-		var center := art.size / 2
-		var r := center.x * 0.94
-		art.draw_circle(center, r, Color("#302d53"), true, -1, true)
-		for i in 4:
-			art.draw_arc(center, r * (0.98 - 0.13 * i), -2.6 + i, 2.6 + i, 80, [LILAC, MINT, Color("#635db1"), Color("#45436e")][i], maxf(1.5, r * 0.06), true)
-		art.draw_circle(center, r * 0.38, MINT, true, -1, true)
-		art.draw_circle(center, r * 0.10, INK, true, -1, true))
-
-
-func _banner(parent: Control) -> HBoxContainer:
-	var panel := _surface(parent, Color("#252646"), 26)
-	panel.custom_minimum_size.y = 180
-	var art := Control.new()
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	art.clip_contents = true
-	panel.add_child(art)
-	art.draw.connect(func():
-		var w := art.size.x
-		for i in 18:
-			var points := PackedVector2Array()
-			var colors := PackedColorArray()
-			var tint := LILAC.lerp(MINT, i / 18.0)
-			for j in 101:
-				var t := j * 0.01
-				var y := sin(t * TAU * 1.55 + i * 0.108) * (16 + t * 40) + (i - 9) * 3.5
-				points.append(Vector2(w * (0.33 + t * 0.67), art.size.y * 0.5 + y))
-				colors.append(Color(tint, 0.28 * sin(t * PI)))
-			art.draw_polyline_colors(points, colors, 1.6, true))
-	var h := _row(panel)
-	h.add_theme_constant_override("separation", 26)
-	_disc(h, 128)
-	return h
-
-
-func _top(v: Control) -> HBoxContainer:
+func _top(v: Control, title: String) -> HBoxContainer:
 	var h := _row(v)
 	h.add_theme_constant_override("separation", 20)
-	_disc(h, 48)
-	_text(h, "ENSO", 32, MINT)
-	_text(h, _t("같이 하기"), 30)
+	_picture(h, _logo, 68)
+	_text(h, title, 38)
 	return h
 
 
 func _build_menu() -> void:
 	_menu = _screen()
 	var v := _column(_menu, 24)
-	var top := _top(v)
-	_line(top, "   /   v" + VERSION, 20, LILAC)
+	var top := _row(v)
+	_line(top, "ENSO   /   v" + VERSION, 25, MUTED)
 	_action(top, "English" if _lang == "ko" else "한국어", func(): _set_lang("en" if _lang == "ko" else "ko"))
 	_action(top, _t("닫기"), _close_menu)
-	_spacer(v)
-	var center := CenterContainer.new()
-	v.add_child(center)
-	var body := _column(center, 20)
-	body.custom_minimum_size.x = 1340
-	var h := _banner(body)
-	var title := _column(h, 6)
-	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_grow(title)
-	_text(title, _t("친구와 같이 하기"), 44)
-	_text(title, _t("2~4명이 같은 곡을 동시에 연주해요."), 23, LILAC)
-	var name_box := _column(h, 10)
-	name_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	name_box.custom_minimum_size.x = 420
-	_text(name_box, _t("이름"), 21)
+	var h := _row(v)
+	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	h.add_theme_constant_override("separation", 64)
+	var left := _column(h, 17)
+	_grow(left)
+	left.size_flags_stretch_ratio = 0.85
+	_spacer(left)
+	var logo := _picture(left, _logo, 260)
+	logo.visible = _logo != null
+	_text(left, _t("친구와 같이 하기"), 52).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_text(left, _t("2~4명이 같은 곡을 동시에 연주해요."), 25, MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spacer(left)
+	_text(left, _t("이름"), 24, MUTED)
 	_name_edit = _edit(_t("친구에게 보일 이름"), 16)
 	_name_edit.name = "Name"
 	_name_edit.text = str(cfg.get("name", ""))
-	name_box.add_child(_name_edit)
-	h = _row(body)
-	h.add_theme_constant_override("separation", 20)
-	var left := _column(_grow(_surface(h, CARD, 32)), 14)
-	_text(left, _t("새 방 만들기"), 34)
-	_text(left, _t("방 이름"), 22, LILAC)
-	_ui["room_name"] = _edit(_t("비워 두면 내 이름을 써요"), 32)
-	left.add_child(_ui["room_name"])
-	var pick := _row(left)
-	_ui["first"] = _line(pick, "", 21)
-	_ui["first_pick"] = _action(pick, _t("곡 고르기"), _choose.bind("first"))
+	left.add_child(_name_edit)
+	_ui["history"] = _action(left, _t("전적"), _open_history)
+	_ui["history"].custom_minimum_size.y = 68
+	_ui["history"].add_theme_font_size_override("font_size", 28)
 	_spacer(left)
-	_ui["make"] = _action(left, _t("새 방 만들기"), func(): _leave() if _want else _connect_room(""), true)
-	var right := _column(_grow(_surface(h, CARD, 32)), 14)
-	_text(right, _t("친구 방에 들어가기"), 34)
-	_text(right, _t("방 번호"), 22, LILAC)
+	_rule(h, LINE, true)
+	var right := _column(h, 16)
+	_grow(right)
+	_spacer(right)
+	_text(right, _t("새 방 만들기"), 38)
+	_rule(right, RED)
+	_text(right, _t("방 이름"), 23, MUTED)
+	_ui["room_name"] = _edit(_t("비워 두면 내 이름을 써요"), 32)
+	right.add_child(_ui["room_name"])
+	var pick := _row(right)
+	_ui["first"] = _line(pick, "", 23, MUTED)
+	_ui["first_pick"] = _action(pick, _t("곡 고르기"), _choose.bind("first"))
+	_ui["make"] = _button(_t("새 방 만들기"), func(): _leave() if _want else _connect_room(""), true)
+	right.add_child(_ui["make"])
+	_spacer(right)
+	_text(right, _t("친구 방에 들어가기"), 38)
+	_rule(right, RED)
+	_text(right, _t("방 번호"), 23, MUTED)
 	_code_edit = _edit(_t("친구가 알려 준 6자리"), 40)
 	_code_edit.name = "Code"
 	if Time.get_unix_time_from_system() - float(cfg.get("at", 0.0)) < 1800.0:
 		_code_edit.text = str(cfg.get("room", ""))
 	right.add_child(_code_edit)
 	_submit(_code_edit, _join)
-	_text(right, _t("없는 곡은 방에서 자동으로 받아요."), 21, Color("#b4bbd6"))
+	_text(right, _t("없는 곡은 방에서 자동으로 받아요."), 23, MUTED)
+	_ui["join"] = _button(_t("들어가기"), _join, true)
+	right.add_child(_ui["join"])
 	_spacer(right)
-	_ui["join"] = _action(right, _t("들어가기"), _join, true)
-	_menu_msg = _text(body, "", 24, MINT)
+	_menu_msg = _text(v, "", 24, Color("#ffc5bb"))
 	_menu_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_menu_msg.custom_minimum_size.y = 60
-	_spacer(v)
 	h = _row(v)
 	h.visible = false
 	_ui["new"] = _line(h, "", 24)
@@ -1714,13 +1964,120 @@ func _build_menu() -> void:
 
 	_picker = _panel()
 	var box := _column(_picker, 20)
-	_text(box, _t("곡 고르기"), 36, MINT)
+	var title := _top(box, _t("곡 고르기"))
+	_grow(title)
+	_rule(box, RED)
 	_ui["choose_note"] = _text(box, "", 25)
-	_ui["selected"] = _line(box, "", 24, LILAC)
+	_ui["selected"] = _line(box, "", 24, MUTED)
 	_spacer(box)
 	h = _row(box)
 	_action(h, _t("취소"), _cancel_pick)
 	_ui["confirm"] = _grow(_action(h, _t("선택한 곡으로"), _confirm_song, true))
+
+
+func _build_history() -> void:
+	_history = _screen()
+	var v := _column(_history, 28)
+	var top := _top(v, _t("전적"))
+	_ui["history_title"] = _line(top, "", 28, MUTED)
+	_action(top, _t("뒤로"), _history.hide)
+	_ui["empty"] = _text(v, _t("아직 전적이 없어요. 친구와 한 판을 마치면 여기에 남아요."), 30, MUTED)
+	_ui["empty"].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ui["empty"].size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var body := _row(v)
+	body.add_theme_constant_override("separation", 24)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_ui["history_body"] = body
+	var sessions := _pane(body, _t("참여한 방"), 0.9)
+	_ui["sessions"] = _scroll_list(sessions)
+	_rule(body, LINE, true)
+	var maps := _pane(body, _t("플레이한 곡"), 1.0)
+	_ui["round_count"] = _text(maps.get_child(0), "", 23, MUTED)
+	_ui["rounds"] = _scroll_list(maps)
+	_rule(body, LINE, true)
+	var right := _column(body, 12)
+	_grow(right)
+	right.size_flags_stretch_ratio = 2.55
+	_ui["map_title"] = _line(right, "", 40)
+	_rule(right, RED)
+	_ui["map_info"] = _line(right, "", 23, MUTED)
+	_ui["results"] = _column(right, 12)
+	_spacer(right)
+
+
+func _choice(parent: Control, title: String, info: String, action: Callable) -> Button:
+	var b := _action(parent, title + "\n" + info, action)
+	b.clip_text = true
+	b.tooltip_text = b.text
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size.y = 97
+	return b
+
+
+func _highlight(box: Control, index: int) -> void:
+	for b in box.get_children():
+		var selected := b.get_index() == index
+		var style := b.get_theme_stylebox("normal") as StyleBoxFlat
+		style.set_border_width_all(1)
+		style.border_width_left = 8 if selected else 1
+		style.border_color = RED if selected else LINE
+		style.bg_color = Color("#120e0ee0") if selected else Color("#0d0d0db0")
+
+
+func _open_history() -> void:
+	var box: VBoxContainer = _ui["sessions"]
+	_clear_rows(box)
+	_ui["history_title"].text = ""
+	if DirAccess.dir_exists_absolute(HISTORY):
+		var names := DirAccess.get_files_at(HISTORY)
+		names.sort()
+		names.reverse()
+		for file in names:
+			if file.get_extension() != "json":
+				continue
+			var key := file.get_basename()
+			var data := _read_session(key)
+			if not data.is_empty():
+				_choice(box, str(data.get("title", "")), str(data.get("at", "")), _show_session.bind(key, box.get_child_count()))
+	_ui["empty"].visible = box.get_child_count() == 0
+	_ui["history_body"].visible = not _ui["empty"].visible
+	_history.show()
+	if box.get_child_count() > 0:
+		box.get_parent().scroll_vertical = 0
+		box.get_child(0).pressed.emit()
+
+
+func _show_session(key: String, index: int) -> void:
+	var data := _read_session(key)
+	if data.is_empty():
+		return
+	_highlight(_ui["sessions"], index)
+	var box: VBoxContainer = _ui["rounds"]
+	_clear_rows(box)
+	box.get_parent().scroll_vertical = 0
+	var games: Array = data["games"]
+	_ui["history_title"].text = " /  " + str(data.get("title", ""))
+	_ui["round_count"].text = _t("%d판") % games.size()
+	for i in games.size():
+		var game: Dictionary = games[i]
+		var c: Dictionary = game["chart"]
+		var title := "%02d   %s" % [i + 1, str(c.get("title", ""))]
+		var info := "%s    ·    %.2fx" % [str(c.get("diff", "")), float(game.get("speed", 1.0))]
+		_choice(box, title, info, _show_round.bind(game, i))
+	box.get_child(0).pressed.emit()
+
+
+func _show_round(game: Dictionary, index: int) -> void:
+	_highlight(_ui["rounds"], index)
+	var c: Dictionary = game["chart"]
+	_ui["map_title"].text = str(c.get("title", ""))
+	_ui["map_info"].text = _chart_text(c) + "    ·    %.2fx" % float(game.get("speed", 1.0))
+	_show_results(_ui["results"], game["rank"], game["detail"], true)
+
+
+func _chart_text(c: Dictionary) -> String:
+	return "    ·    ".join([c.get("artist", ""), c.get("diff", ""), "★ %.2f" % float(c.get("stars", 0.0)), c.get("mapper", "")].filter(func(x): return x != ""))
 
 
 func _close_menu() -> void:
@@ -1749,34 +2106,44 @@ func _join() -> void:
 
 
 func _pane(h: Control, title: String, ratio: float) -> VBoxContainer:
-	var panel := _grow(_surface(h, CARD, 24))
-	panel.size_flags_stretch_ratio = ratio
-	var v := _column(panel, 16)
+	var v := _column(h, 14)
+	_grow(v)
+	v.size_flags_stretch_ratio = ratio
 	var heading := _row(v)
-	_text(heading, title, 26)
-	var rule := ColorRect.new()
-	rule.color = Color("#323754")
-	rule.custom_minimum_size.y = 2
-	v.add_child(rule)
+	_text(heading, title, 30)
+	_rule(v)
 	return v
+
+
+func _scroll_list(parent: Control) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	var box := _column(scroll, 10)
+	_grow(box)
+	return box
 
 
 func _build_lobby() -> void:
 	_lobby = _screen()
-	var v := _column(_lobby, 20)
-	var h := _top(v)
-	_ui["room_title"] = _line(h, "", 28, LILAC)
-	_ui["code"] = _text(h, "", 30, MINT)
+	var v := _column(_lobby, 18)
+	var h := _top(v, _t("같이 하기"))
+	_ui["room_title"] = _line(h, "", 30, MUTED)
+	_ui["code"] = _text(h, "", 34)
 	_ui["copy"] = _action(h, _t("번호 복사"), func(): DisplayServer.clipboard_set(code))
 	_action(h, _t("나가기"), _leave)
-	h = _banner(v)
-	var song := _column(h, 2)
+	h = _row(v)
+	h.add_theme_constant_override("separation", 28)
+	_ui["cover"] = _picture(h, _logo, 146)
+	var song := _column(h, 5)
 	_grow(song)
 	song.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_text(song, _t("현재 곡"), 20, MINT)
-	_ui["song"] = _line(song, "", 39)
-	_ui["info"] = _line(song, "", 22, Color("#dedcf5"))
-	_ui["speed"] = _text(h, "", 28)
+	_text(song, _t("현재 곡"), 21, MUTED)
+	_ui["song"] = _line(song, "", 44)
+	_rule(song, RED)
+	_ui["info"] = _line(song, "", 24, MUTED)
+	_ui["speed"] = _text(h, "", 35)
 	_ui["host_row"] = _row(h)
 	var host: HBoxContainer = _ui["host_row"]
 	host.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1784,26 +2151,22 @@ func _build_lobby() -> void:
 	_ui["plus"] = _action(host, "+", _set_speed.bind(1))
 	_ui["pick"] = _action(host, _t("곡 고르기"), _choose.bind("now"), true)
 	h = _row(v)
-	h.add_theme_constant_override("separation", 18)
+	h.add_theme_constant_override("separation", 26)
 	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var players := _pane(h, _t("참가자"), 1.0)
-	_ui["count"] = _text(players.get_child(0), "", 23, MINT)
+	var players := _pane(h, _t("참가자"), 1.33)
+	_ui["count"] = _text(players.get_child(0), "", 24, MUTED)
+	_ui["ping"] = _line(players.get_child(0), "", 19, MUTED)
+	_ui["ping"].horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_ui["players"] = _column(players, 10)
-	_spacer(players)
-	_ui["ping"] = _text(players, "", 19, Color("#a9b5d7"))
-
-	var songs := _pane(h, _t("다음 곡"), 1.30)
-	_ui["queue_count"] = _text(songs.get_child(0), "", 23, LILAC)
+	_rule(h, LINE, true)
+	var songs := _pane(h, _t("다음 곡"), 1.0)
+	_ui["queue_count"] = _text(songs.get_child(0), "", 24, MUTED)
 	_ui["queue_add"] = _action(songs, _t("＋  대기열에 추가"), _choose.bind("queue"))
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	songs.add_child(scroll)
-	_ui["songs"] = _grow(_column(scroll, 10))
-	_ui["queue_note"] = _text(songs, "", 20, LILAC)
+	_ui["songs"] = _scroll_list(songs)
+	_ui["queue_note"] = _text(songs, "", 20, MUTED)
 	_ui["queue_note"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-
-	var chat := _pane(h, _t("채팅"), 1.05)
+	_rule(h, LINE, true)
+	var chat := _pane(h, _t("채팅"), 0.95)
 	_messages = RichTextLabel.new()
 	_messages.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_messages.scroll_following = true
@@ -1819,7 +2182,8 @@ func _build_lobby() -> void:
 	h.add_child(_chat)
 	_ui["send"] = _action(h, _t("전송"), _send_chat)
 
-	h = _row(_surface(v, CARD, 20))
+	_rule(v)
+	h = _row(v)
 	var status := _column(h, 8)
 	_grow(status)
 	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1831,11 +2195,11 @@ func _build_lobby() -> void:
 	for st in ["background", "fill"]:
 		var bar := StyleBoxFlat.new()
 		bar.set_corner_radius_all(4)
-		bar.bg_color = MINT if st == "fill" else Color("#343959")
+		bar.bg_color = RED if st == "fill" else LINE
 		progress.add_theme_stylebox_override(st, bar)
 	status.add_child(progress)
 	_ui["progress"] = progress
-	_ui["rate"] = _text(h, "", 22, MINT)
+	_ui["rate"] = _text(h, "", 22, Color.WHITE)
 	_ui["start"] = _action(h, _t("시작"), func(): _send({"t": "start"}), true)
 	_ui["ready"] = _action(h, _t("준비"), _toggle_ready, true)
 	for b in [_ui["start"], _ui["ready"]]:
@@ -1846,19 +2210,17 @@ func _build_lobby() -> void:
 
 func _draw_lineup() -> void:
 	var box: VBoxContainer = _ui["songs"]
-	for row in box.get_children():
-		box.remove_child(row)
-		row.queue_free()
+	_clear_rows(box)
 	_ui["queue_count"].text = "%d / 8" % _lineup.size()
 	_ui["queue_note"].text = _t("대기열이 비어 있어요.") if _lineup.is_empty() else _t("한 판이 끝나면 다음 곡을 불러와요.")
 	for i in _lineup.size():
 		var c: Dictionary = _lineup[i]
-		var h := _row(_surface(box, Color("#282b46"), 12, 10))
-		_text(h, "%02d" % (i + 1), 22, MINT)
+		var h := _row(_surface(box, 12))
+		_text(h, "%02d" % (i + 1), 22, Color.WHITE)
 		var info := _column(h, 2)
 		_grow(info)
 		_line(info, c["title"], 23)
-		_line(info, c["diff"], 18, LILAC)
+		_line(info, c["diff"], 18, MUTED)
 		if _is_host():
 			_action(h, "▶", _use_queued.bind(i, false)).tooltip_text = _t("선택한 곡으로")
 			_action(h, "×", _use_queued.bind(i, true)).tooltip_text = _t("대기열에서 빼기")
@@ -1895,8 +2257,19 @@ func _update_ui() -> void:
 	_layer.scale = Vector2(u, u)
 	_view = v / u
 	_open_btn.visible = in_list and not _joined and not _open
-	_menu.visible = full and not _joined
+	_history.visible = _history.visible and full and not _joined
+	_menu.visible = full and not _joined and not _history.visible
 	_lobby.visible = full and _joined
+	_backdrop.get_parent().visible = full
+	if full:
+		_place(_backdrop.get_parent(), Rect2(Vector2.ZERO, _view))
+		_background(_path if _joined else _first)
+	elif _cover_path != "?":
+		_cover_path = "?"
+		_backdrop.texture = null
+		_ui["cover"].texture = null
+	if _history.visible:
+		_place(_history, Rect2(Vector2.ZERO, _view))
 	_picker.visible = in_list and _picking != ""
 	_open_btn.position = Vector2(640, 968)
 	# 전체 화면에서 대화할 때 아래 곡 목록이 키 입력을 받거나 혼자 시작하지 않게 한다.
@@ -1917,6 +2290,7 @@ func _update_ui() -> void:
 		_place(_menu, Rect2(Vector2.ZERO, _view))
 		_ui["first"].text = _short_path(_first) if _first != "" else _t("첫 곡은 나중에 골라도 돼요.")
 		_ui["make"].text = _t("그만두기") if _want else _t("새 방 만들기")
+		_ui["history"].disabled = _want
 		_ui["join"].disabled = _want
 		_ui["first_pick"].disabled = _want
 		_ui["new"].text = _t("새 버전이 나왔어요: %s") % _new
@@ -1939,9 +2313,9 @@ func _update_ui() -> void:
 	_result.visible = _run != 0 and _where == WIN_SCENE and Time.get_ticks_msec() >= _rank_at
 	if _result.visible:
 		_update_result()
-		_result.reset_size()           # 게임이 보여 주는 내 점수와 아래 버튼들은 안 가리게 오른쪽 등급 글자 위에
-		var half := _result.size / 2.0
-		_result.position = Vector2(minf(_view.x * 0.79, _view.x - half.x - 16), maxf(452, half.y + 16)) - half
+		# 게임의 오른쪽 등급 그림 자리에 맞춘다. 아래 다시 하기와 왼쪽 내 기록은 그대로 둔다.
+		var width := maxf(768, roundf(_view.x * 0.425) - 48)
+		_place(_result, Rect2(_view.x - width - 48, 116, width, 744))
 
 
 func _short_path(path: String) -> String:
@@ -1974,10 +2348,10 @@ func _update_lobby() -> void:
 	var picked := c is Dictionary
 	_ui["code"].text = _t("방 ") + code + ("" if _online else _t("  (연결 끊김)"))
 	var list := _players()
-	var boss_name := str(_player(int(_room.get("host", 0))).get("name", ""))
-	var title := _room_name if _room_name != "" else _t("%s의 방") % boss_name
-	_ui["room_title"].text = "  /  " + title
+	_ui["room_title"].text = " /  " + _room_title()
 	_ui["count"].text = "%d / 4" % list.size()
+	if not _session.get("games", []).is_empty():
+		_ui["count"].text += "    ·    " + _t("%d판") % _session["games"].size()
 	_ui["ping"].text = _t("서버 응답  %d ms") % roundi(_samples.back()[0] * 2) if _online and not _samples.is_empty() else ""
 	_ui["send"].disabled = not _online or _chat.text.strip_edges() == ""
 	_ui["queue_add"].visible = host
@@ -2005,16 +2379,20 @@ func _update_lobby() -> void:
 			state = _t("레벨 없음") if n == null else _t("레벨 받는 중 %d%%") % int(n)
 			getting = str(p.get("name", "")) if n != null else getting
 		var row := box.get_child(i) as Control
-		_row_text(row, _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), "", state)
-		var status := row.get_child(0).get_child(1) as Label
-		var tint := _color(id) if boss else (MINT if ready and not p.get("off") else Color("#c0c6df"))
+		_row_text(row, _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), state)
+		var status := row.get_child(0).get_child(0).get_child(1) as Label
+		var tint := _color(id) if boss else (JUDGES["OK"] if ready and not p.get("off") else MUTED)
 		if status.get_theme_color("font_color") != tint:
 			status.add_theme_color_override("font_color", tint)
+		var stats := row.get_child(0).get_child(2)
+		var counts: Array = _totals.get(id, [0, 0, 0, 0, 0, 0, 0])
+		for k in 7:
+			(stats.get_child(k).get_child(1) as Label).text = str(counts[k])
 		row.set_meta("id", id)
 		(row.find_child("Give", true, false) as Button).visible = host and idle and _online and not boss and not bool(p.get("off"))
 	if picked:
 		_ui["song"].text = str(c.get("title", ""))
-		_ui["info"].text = "    ·    ".join([c.get("artist", ""), c.get("diff", ""), "★ %.2f" % float(c.get("stars", 0.0)), c.get("mapper", "")].filter(func(x): return x != ""))
+		_ui["info"].text = _chart_text(c)
 	else:
 		_ui["song"].text = _t("아직 고른 곡이 없어요")
 		_ui["info"].text = ""
@@ -2044,7 +2422,7 @@ func _update_lobby() -> void:
 		note = _get_text()
 	else:
 		note = _t("배속 %.2fx") % _speed + (_t("   ·   영상 받는 중 %d%%") % int(_get_percent()) if int(_dl.get("from", 0)) != 0 else "")
-	_ui["note"].text = note
+	_ui["note"].text = _t("전적을 저장하지 못했어요. 디스크 공간을 확인해 주세요.") if _save_failed else note
 	_ui["host_row"].visible = host
 	_ui["ready"].visible = not host
 	_ui["speed"].text = "%.2fx" % _speed
@@ -2114,8 +2492,17 @@ func _update_result() -> void:
 		var ids := _order()
 		var done := func(id): return _scores[id]["state"] == "done"
 		rows = (ids.filter(done) + ids.filter(func(id): return not done.call(id))).map(func(id): return _scores[id].merged({"id": id}))
-	var box: VBoxContainer = _ui["rank"]
-	_fit_rows(box, rows.size(), _result_row)
+	_ui["rank_song"].text = str(_record.get("chart", {}).get("title", ""))
+	_show_results(_ui["rank"], rows, _scores, false)
+	_ui["rank_msg"].text = "" if not waiting else (_t("다른 사람이 끝나기를 기다리는 중…") if _online else _t("다시 연결하는 중…"))
+	_ui["rank_msg"].visible = waiting
+
+
+func _show_results(box: VBoxContainer, rows: Array, details: Dictionary, archived: bool) -> void:
+	var tall := not archived and rows.size() <= 2
+	if box.get_child_count() != rows.size():
+		_clear_rows(box)
+		_fit_rows(box, rows.size(), _result_row.bind(archived, tall))
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var id := int(r.get("id", 0))
@@ -2131,16 +2518,20 @@ func _update_result() -> void:
 		elif st == "playing" or st == "late":
 			right = _t("치는 중  ") + right
 		var row := box.get_child(i) as Control
-		_row_text(row, _color(id), "%d  %s" % [i + 1, str(r.get("name", ""))], right)
+		var more: Dictionary = details.get(str(id), {}) if archived else details.get(id, {})
+		var place := "%d  " % (i + 1) if not archived or st == "done" else ""
+		_row_text(row, _color(id), place + str(r.get("name", "")), right)
+		row.find_child("FC", true, false).visible = _full_combo(r, more)
 		(row.find_child("Grade", true, false) as TextureRect).texture = _grade(acc) if st == "done" else null
-		var more: Dictionary = _scores.get(id, {})      # 아직 치고 있거나 옛 버전이면 없다
 		var cells := row.find_child("Cells", true, false)
 		cells.visible = st != "quit" and st != "gone"
-		var values: Array = ["%.2f%%" % acc, str(more.get("dp", "-")), "%dx" % int(r.get("c", 0))] + more.get("n", ["-", "-", "-", "-"])
+		var values := ["%.2f%%" % acc, "-", "%dx" % int(r.get("c", 0)), "-", "-", "-", "-"]
+		if _valid_detail(more):
+			values[1] = "%.1f" % float(more["dp"])
+			for k in JUDGES.size():
+				values[k + 3] = str(int(more["n"][k]))
 		for k in values.size():
-			(cells.get_child(k).get_child(1) as Label).text = str(values[k])
-	_ui["rank_msg"].text = "" if not waiting else (_t("다른 사람이 끝나기를 기다리는 중…") if _online else _t("다시 연결하는 중…"))
-	_ui["rank_msg"].visible = waiting
+			(cells.get_child(k).get_child(1) as Label).text = str(values[(k + 3) % 7] if tall else values[k])
 
 
 func _grade(acc: float) -> Texture2D:
@@ -2161,6 +2552,12 @@ func _comma(n: int) -> String:
 
 
 # ---- 만들기 도우미
+func _clear_rows(box: VBoxContainer) -> void:
+	for row in box.get_children():
+		box.remove_child(row)
+		row.queue_free()
+
+
 func _fit_rows(box: VBoxContainer, n: int, make: Callable) -> void:
 	while box.get_child_count() > n:
 		var c := box.get_child(box.get_child_count() - 1)
@@ -2175,7 +2572,7 @@ func _player_row(dark: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0, 0, 0, 0.45) if dark else Color(1, 1, 1, 0.05)
+	box.bg_color = Color(0, 0, 0, 0.45) if dark else Color("#090909ba")
 	box.border_width_left = 6
 	box.set_corner_radius_all(6)
 	box.content_margin_left = 20
@@ -2197,7 +2594,9 @@ func _player_row(dark: bool) -> PanelContainer:
 	a.clip_text = true
 	a.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	h.add_child(a)
-	h.add_child(_label("", 24 if dark else 26))
+	var right := _label("", 24 if dark else 26)
+	right.name = "Right"
+	h.add_child(right)
 	v.add_child(_label("", 18, 0.7))
 	return p
 
@@ -2205,30 +2604,53 @@ func _player_row(dark: bool) -> PanelContainer:
 # 대기실의 한 사람. 방장에게는 넘기는 버튼이 보인다
 func _lobby_row() -> PanelContainer:
 	var p := _player_row(false)
-	p.custom_minimum_size = Vector2(0, 94)
-	(p.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	(p.get_child(0).get_child(0).get_child(0) as Label).add_theme_font_size_override("font_size", 24)
-	(p.get_child(0).get_child(1) as Label).add_theme_font_size_override("font_size", 20)
+	p.custom_minimum_size = Vector2(0, 115)
+	var v := p.get_child(0) as VBoxContainer
+	v.add_theme_constant_override("separation", 4)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var h := v.get_child(0)
+	(h.get_child(0) as Label).add_theme_font_size_override("font_size", 25)
+	(h.get_child(1) as Label).add_theme_font_size_override("font_size", 19)
 	var b := _button(_t("방장 넘기기"), func(): _send({"t": "host", "to": p.get_meta("id", 0)}))
 	b.name = "Give"
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	b.add_theme_font_size_override("font_size", 20)
+	b.add_theme_font_size_override("font_size", 18)
 	for st in ["normal", "hover", "pressed"]:
 		var box := b.get_theme_stylebox(st) as StyleBoxFlat
-		box.content_margin_left = 12
-		box.content_margin_right = 12
+		box.content_margin_left = 10
+		box.content_margin_right = 10
 		box.content_margin_top = 2
 		box.content_margin_bottom = 2
-	p.get_child(0).get_child(0).add_child(b)
+	h.add_child(b)
+	var stats := _row(v)
+	stats.name = "Stats"
+	stats.add_theme_constant_override("separation", 4)
+	var labels := [_t("1등"), _t("2등"), _t("3등"), _t("4등"), "FC", "S", "SS"]
+	var colors := [Color("#ffdd70"), MUTED, MUTED, MUTED, JUDGES["PERFECT"], Color("#ffff92"), Color.WHITE]
+	for k in labels.size():
+		var cell := _column(stats, -4)
+		_grow(cell)
+		_text(cell, labels[k], 18, colors[k])
+		_text(cell, "0", 24)
 	return p
 
 
 # 결과 한 사람: 등급 그림 | 순위·이름, 점수 | 게임 클리어 화면에 나오는 숫자들. 칸 너비는 비율로 정해서 사람끼리 줄이 맞는다.
-func _result_row() -> PanelContainer:
+func _result_row(archived: bool, tall: bool) -> PanelContainer:
 	var p := _player_row(false)
-	p.custom_minimum_size.x = 680
-	(p.get_child(0).get_child(0).get_child(1) as Label).add_theme_font_size_override("font_size", 30)     # 점수
-	(p.get_theme_stylebox("panel") as StyleBoxFlat).content_margin_left = 96
+	p.custom_minimum_size = Vector2(0, 164) if archived else Vector2(710, 114)
+	if not archived:
+		p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var v := p.get_child(0) as VBoxContainer
+	var large := tall or archived
+	v.add_theme_constant_override("separation", 8 if large else 2)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var hbox := v.get_child(0) as HBoxContainer
+	var fc := _text(hbox, "FC", 23, JUDGES["PERFECT"])
+	fc.name = "FC"
+	hbox.move_child(fc, 1)
+	(hbox.get_node("Right") as Label).add_theme_font_size_override("font_size", 42 if large else 30)     # 점수
+	(p.get_theme_stylebox("panel") as StyleBoxFlat).content_margin_left = 134 if large else 96
 	var left := Control.new()          # 넓힌 왼쪽 여백에 등급 그림을 둔다
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(left)
@@ -2238,18 +2660,29 @@ func _result_row() -> PanelContainer:
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var at := {"anchor_top": 0.5, "anchor_bottom": 0.5, "offset_left": -76, "offset_right": -12, "offset_top": -32, "offset_bottom": 32}
+	if large:
+		at.merge({"offset_left": -115, "offset_right": -19, "offset_top": -48, "offset_bottom": 48}, true)
 	for k in at:
 		pic.set(k, at[k])
 	left.add_child(pic)
-	var h := _row(p.get_child(0))
+	var heads := [[_t("정확도"), 1.6], ["DP", 1.1], [_t("최대 콤보"), 1.45], ["PERFECT", 1.3], ["OK", 0.85], ["BAD", 0.85], ["MISS", 0.85]]
+	var h: Container
+	if tall:                           # 두 명일 때는 원래 결과창처럼 판정 네 칸을 윗줄에 둔다.
+		var grid := GridContainer.new()
+		grid.columns = 4
+		grid.add_theme_constant_override("v_separation", 10)
+		v.add_child(grid)
+		h = grid
+		heads = heads.slice(3) + heads.slice(0, 3)
+	else:
+		h = _row(v)
+		h.add_theme_constant_override("separation", 8)
 	h.name = "Cells"
-	h.add_theme_constant_override("separation", 8)
-	var heads := [[_t("정확도"), 1.6], ["DP", 0.95], [_t("콤보"), 1.1], ["PERFECT", 1.15], ["OK", 0.85], ["BAD", 0.85], ["MISS", 0.85]]
 	for x in heads:
 		var c := _column(h, -4)
 		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		c.size_flags_stretch_ratio = x[1]
-		for l in [_label(x[0], 16, 0.6), _label("", 24)]:
+		for l in [_label(x[0], 18 if large else 16, 0.7), _label("", 28 if large else 23)]:
 			l.clip_text = true
 			c.add_child(l)
 		if JUDGES.has(x[0]):
@@ -2262,7 +2695,7 @@ func _row_text(row: Control, color: Color, left: String, right: String, small :=
 	var v := row.get_child(0)
 	var h := v.get_child(0)
 	(h.get_child(0) as Label).text = left
-	(h.get_child(1) as Label).text = right
+	(h.get_node("Right") as Label).text = right
 	var s := v.get_child(1) as Label
 	s.text = small
 	s.visible = small != ""
@@ -2279,16 +2712,8 @@ func _label(s: String, size: int, alpha := 1.0) -> Label:
 
 
 func _panel() -> PanelContainer:
-	var p := PanelContainer.new()
-	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0.06, 0.07, 0.11, 0.97)
-	box.border_color = Color(1, 1, 1, 0.25)
-	box.set_border_width_all(2)
-	box.set_corner_radius_all(12)
-	box.set_content_margin_all(24)
-	p.add_theme_stylebox_override("panel", box)
-	_layer.add_child(p)
+	var p := _surface(_layer, 24)
+	(p.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = Color("#0c0c0cf7")
 	return p
 
 
@@ -2315,14 +2740,10 @@ func _edit(hint: String, limit: int) -> LineEdit:
 	e.add_theme_font_size_override("font_size", 24)
 	e.custom_minimum_size.y = 58
 	e.add_theme_color_override("font_color", Color.WHITE)
-	e.add_theme_color_override("font_placeholder_color", Color("#9fa7c9"))
+	e.add_theme_color_override("font_placeholder_color", Color("#969696"))
 	for st in ["normal", "focus"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = INK if st == "normal" else Color.TRANSPARENT
+		var style := _style("LineEdit", st)
 		style.set_content_margin_all(14)
-		style.set_corner_radius_all(9)
-		style.set_border_width_all(2)
-		style.border_color = Color("#353a59") if st == "normal" else MINT
 		e.add_theme_stylebox_override(st, style)
 	return e
 
@@ -2334,21 +2755,18 @@ func _button(s: String, action: Callable, strong := false) -> Button:
 	b.pressed.connect(action)
 	b.add_theme_font_override("font", _font)
 	b.add_theme_font_size_override("font_size", 28)
-	var base := Color("#7aa2ff") if strong else Color("#2a3148")
-	for st in {"normal": 0.0, "hover": 0.12, "pressed": -0.12, "disabled": 0.0}:
-		var box := StyleBoxFlat.new()
-		var d: float = {"hover": 0.12, "pressed": -0.12}.get(st, 0.0)
-		box.bg_color = base.lightened(d) if d >= 0.0 else base.darkened(-d)
-		if st == "disabled":
-			box.bg_color = Color("#20263a")
-		box.set_corner_radius_all(8)
+	for st in ["normal", "hover", "pressed", "disabled"]:
+		var box := _style("Button", st)
+		if strong and st == "normal":
+			box.border_color = RED
+		if st == "hover":
+			box.bg_color = Color("#671819dc")
 		box.content_margin_left = 20
 		box.content_margin_right = 20
-		box.content_margin_top = 8
-		box.content_margin_bottom = 8
+		box.content_margin_top = 9
+		box.content_margin_bottom = 9
 		b.add_theme_stylebox_override(st, box)
-	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-		b.add_theme_color_override(c, Color("#0b0d16") if strong else Color(1, 1, 1, 0.92))
+	b.add_theme_color_override("font_color", Color.WHITE if strong else Color("#dfdfdf"))
 	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.35))
 	return b
 
@@ -2450,7 +2868,18 @@ const EN := {
 	"나갔어요": "Left",
 	"순위": "Results",
 	"정확도": "Accuracy",
-	"콤보": "Combo",
+	"최대 콤보": "Max combo",
+	"전적": "History",
+	"뒤로": "Back",
+	"참여한 방": "Sessions",
+	"플레이한 곡": "Songs",
+	"%d판": "%d rounds",
+	"아직 전적이 없어요. 친구와 한 판을 마치면 여기에 남아요.": "Finish a round with friends to see your history here.",
+	"전적을 저장하지 못했어요. 디스크 공간을 확인해 주세요.": "Could not save history. Check your disk space.",
+	"1등": "1st",
+	"2등": "2nd",
+	"3등": "3rd",
+	"4등": "4th",
 	"끊겼어요  ": "Disconnected  ",
 	"치는 중  ": "Playing  ",
 	"다른 사람이 끝나기를 기다리는 중…": "Waiting for the others to finish…",

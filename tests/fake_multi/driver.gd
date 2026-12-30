@@ -130,7 +130,7 @@ func details() -> void:
 		var grade: Texture2D = row.find_child("Grade", true, false).texture
 		if done.call(r):
 			var x: Dictionary = m._scores[int(r["id"])]
-			var want: Array = [m._comma(int(r["s"])), "%.2f%%" % r["a"], str(x["dp"]), "%dx" % int(r["c"])] + x["n"].map(func(v): return str(v))
+			var want: Array = [m._comma(int(r["s"])), "%.2f%%" % r["a"], "%.1f" % x["dp"], "%dx" % int(r["c"])] + x["n"].map(func(v): return str(v))
 			check("화면에 %s" % [want], want.all(func(w): return w in shown) and x["n"].reduce(func(a, b): return a + b) >= 39)
 			check("등급", grade == [SkinManager.grade_ss, SkinManager.grade_s, SkinManager.grade_a, SkinManager.grade_b, SkinManager.grade_c, SkinManager.grade_d][
 				[100, 95, 90, 80, 70, 0].find_custom(func(v): return r["a"] >= v)])
@@ -219,6 +219,7 @@ func keep_host() -> void:
 	await until("시작", func(): return m._run != 0 and not m._hold)
 	m._go_list()                                              # 도중에 그만두기
 	await until("친구가 끝날 때까지", func(): return m._room.get("phase") == "lobby" and m._players()[1]["state"] == "lobby", 40)
+	check("대기실로 먼저 와도 친구만 1등", not m._totals.has(1) and m._totals[2][0] == 1)
 	await sleep(0.5)
 
 
@@ -297,6 +298,22 @@ func room_host() -> void:
 	await until("다음 곡 준비", func(): return m._all_ready())
 	m._ui["start"].pressed.emit()
 	await result()
+	await lobby()
+	await until("두 판을 친 참가자의 전적", func(): return m._ui["players"].get_child(0).find_child("Stats", true, false) != null, 2)
+	check("두 판 누적", m._totals[m._me].slice(0, 4).reduce(func(a,b): return a + b) == 2)
+	m._leave()
+	await until("전적 열기", func(): return m._menu.visible)
+	button("전적").pressed.emit()
+	await until("방 하나에 두 판", func(): return m._history.visible and m._ui["rounds"].get_child_count() == 2)
+	check("두 사람 모두 기록", m._ui["results"].get_child_count() == 2)
+	var rounds = m._ui["rounds"]
+	check("고른 순서대로", rounds.get_child(0).text.contains("hard") and rounds.get_child(1).text.contains("easy"))
+	rounds.get_child(0).pressed.emit()
+	await get_tree().process_frame
+	for r in m._ui["results"].get_children():
+		check("지난 판에도 등급과 판정 수", r.find_child("Grade", true, false).texture != null and r.find_child("Cells", true, false).get_child(3).get_child(1).text.is_valid_int())
+	await key(KEY_ESCAPE)
+	check("전적에서 돌아오면 입장 화면", m._menu.visible and not m._history.visible)
 	await sleep(1.0)
 
 
@@ -319,6 +336,88 @@ func room_friend() -> void:
 	await result()
 	m._leave()
 	check("나가면 대화 지움", m._messages.get_parsed_text() == "")
+
+
+# ------------------------------------------------------------ 네 명이 같은 곡 여섯 판. 다시 켜서 두 방을 구분한다.
+func history_host() -> void:
+	await history()
+
+
+func history_friend() -> void:
+	m._set_lang("en")
+	await history()
+
+
+func history() -> void:
+	m._open = true
+	await until("입장 화면", func(): return m._menu.visible)
+	m._ui["history"].pressed.emit()
+	await get_tree().process_frame
+	var sessions: VBoxContainer = m._ui["sessions"]
+	var rounds: VBoxContainer = m._ui["rounds"]
+	if FileAccess.file_exists("user://played"):
+		check("다시 켜도 두 방", sessions.get_child_count() == 2 and rounds.get_child_count() == 1)
+		sessions.get_child(1).pressed.emit()
+		check("같은 곡 여섯 판 보존", rounds.get_child_count() == 6)
+		for i in 6:
+			rounds.get_child(i).pressed.emit()
+			var results: VBoxContainer = m._ui["results"]
+			var winner := results.get_child(0)
+			var cells := winner.find_child("Cells", true, false)
+			check("점수·판정·소수점 DP 복원", results.get_child_count() == 4 and cells.get_child(1).get_child(1).text == "%.1f" % (i + 1.5) and cells.get_child(3).get_child(1).text == "40" and winner.find_child("Right", true, false).text == "1,000,000")
+			check("포기한 사람에게 등급 없음", (results.get_child(3).find_child("Grade", true, false).texture == null) == (i == 5))
+		return
+	check("빈 전적", m._ui["empty"].is_visible_in_tree())
+	m._history.hide()
+	var rank := []
+	for id in range(1, 5):
+		rank.append({"id": id, "name": "동명", "s": 1000000 - (id - 1) * 30000, "c": 40, "a": [100.0, 95.0, 94.99, 90.0][id-1], "state": "done"})
+	for n in [6, 1]:
+		m._me = 2
+		m._joined = true
+		m._room = {"players": rank.map(func(r): return {"id": r["id"], "name": r["name"], "state": "lobby", "off": false, "have": true}), "host": 1, "chart": {"title": "반복", "diff": "hard"}, "phase": "lobby"}
+		m._room_name = "시험"
+		m._open_session(false)
+		check("같은 이름의 새 방은 초기화", m._totals.is_empty())
+		if n == 1:
+			var info := {"t": "files", "from": 3, "lineup": [], "totals": {"1": [2.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0]}}
+			m._on_message(info)
+			check("방장이 아닌 사람이 보낸 전적 무시", m._totals.is_empty())
+			info["from"] = 1
+			m._on_message(info)
+			check("늦게 들어오면 앞선 횟수만 받음", m._totals[1][0] == 2 and m._session["games"].is_empty())
+		for run in range(1, n + 1):
+			m._begin_record(run)
+			if run == 6:
+				rank[3].merge({"state": "quit", "a": 100.0}, true)
+			var over := {"t": "over", "run": run, "rank": rank}
+			m._on_message(over)
+			m._on_message(over)
+			for id in [1, 3, 4]:
+				m._on_message({"t": "files", "from": id, "run": run, "n": [40, 0, 0, 0] if id != 3 else [37, 1, 1, 1], "dp": run + 0.5})
+			if run == 3:
+				m._session = {}
+				m._open_session(true)
+				check("다시 입장해도 누적", m._totals[1] == [3, 0, 0, 0, 3, 0, 3])
+		check("저장 성공", not m._save_failed)
+		if n == 6:
+			await get_tree().process_frame
+			await get_tree().process_frame
+			check("중복 순위, 늦은 판정, FC와 SS", m._totals[1] == [6, 0, 0, 0, 6, 0, 6])
+			check("같은 이름의 2등과 S, 상세 미수신", m._totals[2] == [0, 6, 0, 0, 0, 6, 0])
+			check("미스가 있으면 FC가 아님", m._totals[3] == [0, 0, 6, 0, 0, 0, 0])
+			check("포기 제외", m._totals[4] == [0, 0, 0, 5, 5, 0, 0])
+			var stats: Node = m._ui["players"].get_child(3).find_child("Stats", true, false)
+			check("네 번째 줄에 누적", stats.get_child(3).get_child(1).text == "5" and stats.get_child(4).get_child(1).text == "5")
+			check("네 줄이 다 들어감", m._lobby.size.y <= m._view.y)
+		else:
+			check("앞선 두 판에 직접 친 한 판 추가", m._totals[1][0] == 3 and m._session["games"].size() == 1)
+		m._leave()
+		await sleep(0.05)
+	FileAccess.open(m.HISTORY + "/0.json", FileAccess.WRITE).store_string("{")
+	FileAccess.open("user://played", FileAccess.WRITE).store_string("1")
+	print("RESTART")
+	OS.kill(OS.get_process_id())
 
 
 # 긴 왕복 시간에 조각 하나씩만 부탁하면 매번 보내는 쪽이 놀게 된다.
