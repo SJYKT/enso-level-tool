@@ -1,0 +1,7 @@
+{
+  "name": "enso-multi",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev", "test": "node --test" },
+  "devDependencies": { "wrangler": "^4.0.0", "ws": "^8.18.0" }
+}
