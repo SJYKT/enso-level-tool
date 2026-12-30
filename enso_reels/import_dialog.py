@@ -4,18 +4,16 @@ from __future__ import annotations
 import datetime as _dt
 import os
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout)
+from PySide6.QtWidgets import QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 
 from enso_tool import media
 
-from . import APP_TITLE
 from .align import find_song
 from .controller import Controller
+from .lang import tr, tr_error
 from .leveldata import chart_info, open_ensz
 from .play import Play
-from .ui import button, label
-
-VIDEOS = "영상 (*.mp4 *.mkv *.mov *.webm *.avi *.flv *.ts)"
+from .ui import button, label, tell
 
 
 def play_from_video(video: str, level, diff: str, folder: str, handle: str) -> Play:
@@ -45,7 +43,7 @@ class ImportDialog(QDialog):
     def __init__(self, ctl: Controller, parent=None):
         super().__init__(parent)
         self.ctl, self.level, self.play = ctl, None, None
-        self.setWindowTitle("다른 녹화 영상으로 만들기")
+        self.setWindowTitle(tr("다른 녹화 영상으로 만들기"))
         self.setMinimumWidth(480)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
@@ -78,13 +76,15 @@ class ImportDialog(QDialog):
         self.ok.setEnabled(bool(self.video.text()) and self.level is not None and self.diff.count() > 0)
 
     def _pick_video(self) -> None:
-        f, _ = QFileDialog.getOpenFileName(self, "녹화 영상", os.path.dirname(self.video.text()), VIDEOS)
+        f, _ = QFileDialog.getOpenFileName(self, tr("녹화 영상"), os.path.dirname(self.video.text()),
+                                           f"{tr('영상')} (*.mp4 *.mkv *.mov *.webm *.avi *.flv *.ts)")
         if f:
             self.video.setText(os.path.normpath(f))
             self._check()
 
     def _pick_level(self) -> None:
-        f, _ = QFileDialog.getOpenFileName(self, "레벨 파일", os.path.dirname(self.ensz.text()), "ENSO 레벨 (*.ensz)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("레벨 파일"), os.path.dirname(self.ensz.text()),
+                                           f"{tr('ENSO 레벨')} (*.ensz)")
         if f:
             self.load_level(f)
 
@@ -93,7 +93,7 @@ class ImportDialog(QDialog):
         try:
             level = open_ensz(path)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, APP_TITLE, f"레벨 파일을 읽지 못했어요.\n{e}")
+            tell(self, f"{tr('레벨 파일을 읽지 못했어요.')}\n{tr_error(e)}", False)
             return
         self.level = level
         self.ensz.setText(os.path.normpath(path))
@@ -105,7 +105,7 @@ class ImportDialog(QDialog):
 
     def _go(self) -> None:
         self.ok.setEnabled(False)
-        self.ok.setText("준비하는 중…")
+        self.ok.setText(tr("준비하는 중…"))
         folder = self.ctl.store.new_folder()
         video, level, diff, handle = self.video.text(), self.level, self.diff.currentData(), \
             self.ctl.settings.intro_handle()
@@ -113,9 +113,9 @@ class ImportDialog(QDialog):
         def done(play, err):
             if err is not None:
                 self.ctl.store.delete(folder)
-                self.ok.setText("편집 창 열기")
+                self.ok.setText(tr("편집 창 열기"))
                 self._check()
-                QMessageBox.warning(self, APP_TITLE, f"불러오지 못했어요.\n{err}")
+                tell(self, f"{tr('불러오지 못했어요.')}\n{tr_error(err)}", False)
                 return
             self.play = play
             self.ctl.plays_changed.emit()

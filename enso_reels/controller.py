@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import audio, paths
+from . import audio, link, paths
+from .lang import tr
 from .layout import Layout
 from .leveldata import intro_for, level_video
 from .play import RESULT_SECONDS, Edit, Play
@@ -145,7 +146,7 @@ class Controller(QObject):
         threading.Thread(target=run, daemon=True).start()
 
     def apply_config(self) -> None:
-        self.server.set_config(dp=self.settings.show_dp)
+        self.server.set_config(dp=self.settings.show_dp, texts=link.texts())
 
     @property
     def recording(self) -> bool:
@@ -158,17 +159,17 @@ class Controller(QObject):
     def status(self) -> tuple[str, str]:
         """(종류, 창에 보일 글)."""
         if not self.server.connected:
-            return "off", "ENSO 를 켜면 자동으로 연결돼요"
+            return "off", tr("ENSO 를 켜면 자동으로 연결돼요")
         if self.recording:
             s = int(self.seconds)
-            return "rec", f"녹화 중 {s // 60}:{s % 60:02d}"
+            return "rec", tr("녹화 중 {t}", t=f"{s // 60}:{s % 60:02d}")
         if self._finding:
-            return "wait", "이 PC 에 맞는 녹화 방법을 찾는 중이에요"
+            return "wait", tr("이 PC 에 맞는 녹화 방법을 찾는 중이에요")
         if self.method is None and self.method_error:
-            return "error", self.method_error
+            return "error", tr(self.method_error)
         if self.take is not None and self.take.state == "saving":
-            return "wait", "녹화를 저장하는 중이에요"
-        return "on", "ENSO 연결됨. 플레이하면 자동으로 녹화해요"
+            return "wait", tr("녹화를 저장하는 중이에요")
+        return "on", tr("ENSO 연결됨. 플레이하면 자동으로 녹화해요")
 
     def _tick(self) -> None:
         if self.recording:
@@ -503,10 +504,10 @@ class Controller(QObject):
         elif st["state"] == "fail":
             self._tell_game("fail", "만들지 못했어요 · 다시 하기", "make")
         else:
-            self._tell_game("work", f"릴스 만드는 중… {int(st['p'] * 100)}%")
+            self._tell_game("work", "릴스 만드는 중… {n}%", n=int(st["p"] * 100))
 
-    def _tell_game(self, state: str, text: str, action: str = "") -> None:
-        self.server.send({"e": "make", "state": state, "text": text, "action": action})
+    def _tell_game(self, state: str, text: str, action: str = "", **kw) -> None:
+        self.server.send({"e": "make", "state": state, "text": tr(text, **kw), "action": action})
 
     # ------------------------------------------------------------ 끝내기
     def shutdown(self) -> None:

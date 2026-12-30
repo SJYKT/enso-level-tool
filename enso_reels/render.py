@@ -18,6 +18,7 @@ from enso_tool import media
 
 from . import audio, backdrop, panel, rear
 from .backdrop import Backdrop
+from .lang import tr
 from .layout import BASIC, MOVIE, PHOTO, PLAY, H, W, Layout
 from .paths import win_safe
 from .play import FPS, Edit, Play, frame_counts, total
@@ -26,7 +27,7 @@ from .rolling import Rolling
 
 MAX_BYTES = 300 * 1000 * 1000       # 릴스 업로드 한도 300MB
 MAX_SECONDS = 15 * 60
-VIDEO_NAME, COVER_NAME, INTRO_NAME = "릴스.mp4", "커버.jpg", "소개글.txt"
+VIDEO_NAME, COVER_NAME, INTRO_NAME = "릴스.mp4", "커버.jpg", "소개글.txt"          # 고른 언어로 바꿔서 쓴다
 _LOW = 0x00004000 if sys.platform == "win32" else 0        # 다음 판을 하는 중일 수 있으니 우선순위를 낮게
 
 
@@ -259,7 +260,7 @@ class Job:
                                              images.numbers)
                     if code == 0 and os.path.isfile(done) and os.path.getsize(done) <= MAX_BYTES:
                         break
-                    errs.append(f"{name}: {err[-300:] or '용량 초과'}")
+                    errs.append(f"{name}: {err[-300:] or '> 300 MB'}")
                 else:
                     continue
                 break
@@ -270,11 +271,11 @@ class Job:
             info = panel.Info.of(play, self.layout)
             cover = panel.cover_image(info, play)
             folder = self._folder()
-            video = os.path.join(folder, VIDEO_NAME)
+            video = os.path.join(folder, tr(VIDEO_NAME))
             shutil.move(done, video)
-            cover_path = os.path.join(folder, COVER_NAME)
+            cover_path = os.path.join(folder, tr(COVER_NAME))
             cover.save(cover_path, "JPG", 94)
-            intro = os.path.join(folder, INTRO_NAME)
+            intro = os.path.join(folder, tr(INTRO_NAME))
             with open(intro, "w", encoding="utf-8") as f:
                 f.write(play.intro + "\n")
             self._step(1.0)

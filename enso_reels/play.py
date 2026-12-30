@@ -8,6 +8,8 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 
+from .lang import tr
+
 FILE = "play.json"
 VIDEO = "play.mkv"
 FPS = 60                # 릴스
@@ -84,7 +86,7 @@ class Play:
     # ------------------------------------------------------------ 곡 정보
     @property
     def title(self) -> str:
-        return (self.chart.get("title") or "").strip() or "제목 없음"
+        return (self.chart.get("title") or "").strip() or tr("제목 없음")
 
     @property
     def aspect(self) -> float:

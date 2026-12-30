@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from . import APP_NAME, APP_TITLE, link
+    from . import APP_NAME, APP_TITLE, lang, link
     from .controller import Controller
     from .server import BridgeServer, ask_running_to_show
     from .settings import Settings
@@ -26,19 +26,20 @@ def main(argv: list[str] | None = None) -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("enso.reels")
     if getattr(sys, "frozen", False):   # 게임이 켜 줬으면 현재 폴더가 게임 폴더라서, 붙잡고 있지 않게 옮긴다
         os.chdir(os.path.dirname(sys.executable))
+    settings = Settings.load()
+    lang.use(settings.lang)
     app = QApplication([APP_NAME])
     app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName(APP_TITLE)
+    app.setApplicationDisplayName(lang.tr(APP_TITLE))
     app.setQuitOnLastWindowClosed(False)
     server = BridgeServer()
     if not server.listen():             # 이미 켜져 있으면 그 창을 띄우고 끝
         if "--tray" in argv or ask_running_to_show(server.port):
             return 0
-        error_box("다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요.")
+        error_box(lang.tr("다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요."))
         return 1
     apply_style(app)
     app.setWindowIcon(app_icon())
-    settings = Settings.load()
     found = link.find_game_dir(settings.game_dir)
     if found != settings.game_dir:
         settings.game_dir = found

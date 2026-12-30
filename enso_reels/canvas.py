@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import backdrop, panel, rear
+from .lang import tr
 from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PHOTO, PLAY, W, Layout
 from .play import Edit, Play, rec_to_out
 from .rolling import Rolling
@@ -40,7 +41,7 @@ class Canvas(QWidget):
         self._over = None
         self._snapped = False
         self.setMouseTracking(True)
-        self.setMinimumSize(270, 480)
+        self.setMinimumSize(225, 400)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def sizeHint(self) -> QSize:
@@ -247,7 +248,7 @@ class Canvas(QWidget):
         f = panel.font(12 / k, False)
         p.setFont(f)
         p.setPen(QColor(255, 190, 198, 235))
-        p.drawText(QRectF(0, H - 34 / k, W, 30 / k), Qt.AlignmentFlag.AlignCenter, "인스타 화면에서 가려지는 곳")
+        p.drawText(QRectF(0, H - 34 / k, W, 30 / k), Qt.AlignmentFlag.AlignCenter, tr("인스타 화면에서 가려지는 곳"))
         p.restore()
 
     def _grid(self, p: QPainter, k: float) -> None:

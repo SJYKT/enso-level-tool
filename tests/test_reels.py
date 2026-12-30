@@ -1,4 +1,5 @@
-"""ENSO 릴스: 시간 계산, DP, 연결, 녹화 흐름, 소리, 릴스 만들기."""
+"""ENSO 릴스: 시간 계산, DP, 연결, 녹화 흐름, 소리, 릴스 만들기, 언어."""
+import ast
 import json
 import os
 import re
@@ -14,12 +15,14 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtNetwork import QTcpSocket  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QLabel, QLineEdit,  # noqa: E402
+                               QScrollArea, QWidget)
 
-from enso_reels import align, audio, backdrop, colors, dp, link, panel, paths, rear, server, wasapi  # noqa: E402
+from enso_reels import (align, audio, backdrop, colors, dp, lang, link, panel, paths, rear, server, ui,  # noqa: E402
+                        wasapi)
 from enso_reels.backdrop import Backdrop  # noqa: E402
 from enso_reels import controller as ctl_mod  # noqa: E402
 from enso_reels.layout import BASIC, FILL, MOVIE, PHOTO, PLAY, H, W, Layout  # noqa: E402
@@ -33,7 +36,7 @@ from enso_reels.settings import Settings  # noqa: E402
 from enso_reels.store import Store  # noqa: E402
 from enso_reels.timeline import merge  # noqa: E402
 from enso_reels.wasapi import join_packets  # noqa: E402
-from enso_tool import media  # noqa: E402
+from enso_tool import level, media  # noqa: E402
 
 
 GODOT = os.environ.get("GODOT") or shutil.which("godot4") or shutil.which("godot")
@@ -211,7 +214,8 @@ def test_bridge_never_touches_a_missing_scene(home):
     user.mkdir(parents=True)
     with socket.create_server(("127.0.0.1", 0)) as srv:
         srv.settimeout(20)
-        (user / link.CONFIG).write_text(json.dumps({"port": srv.getsockname()[1], "exe": ""}))
+        cfg = {"port": srv.getsockname()[1], "exe": "", "texts": {"make": "Buat reel dari permainan ini"}}
+        (user / link.CONFIG).write_text(json.dumps(cfg))
         p = subprocess.Popen([GODOT, "--headless", "--path", str(game)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             conn, _ = srv.accept()
@@ -220,7 +224,7 @@ def test_bridge_never_touches_a_missing_scene(home):
             out = p.communicate(timeout=20)[0].decode("utf-8", "replace")
         finally:
             p.kill()
-    assert "DONE" in out and "SCRIPT ERROR" not in out and "BUTTON 방금 플레이 릴스로 제작" in out, out[-3000:]
+    assert "DONE" in out and "SCRIPT ERROR" not in out and "BUTTON Buat reel dari permainan ini" in out, out[-3000:]
     assert [d["why"] for d in got if d["e"] == "end"] == ["quit", "restart", "fail", "quit", "quit"]
     names = [d["e"] for d in got]
     assert (names.count("start"), names.count("clear"), names.count("leave"), names.count("make")) == (8, 3, 3, 1)
@@ -1057,3 +1061,134 @@ def test_import_other_recording(app, home, tmp_path):
     p = play_from_video(video, lv, name, folder, "@나")
     assert not p.has_stats and p.song_start == pytest.approx(2.0, abs=0.06)
     assert p.video_path == video and "@나" in p.intro
+
+
+# ------------------------------------------------------------ 언어
+HANGUL = re.compile("[가-힣]")
+
+
+@pytest.fixture
+def styled(app):
+    """프로그램과 같은 글꼴과 모양. 끝나면 되돌린다."""
+    font = app.font()
+    ui.apply_style(app)
+    yield
+    lang.use("ko")
+    app.removeTranslator(app.findChild(ui._QtTexts))
+    app.setStyleSheet("")
+    app.setFont(font)
+
+
+def korean(path) -> set[str]:
+    """코드에 있는 한국어 글. 설명글과 기록(log)에만 남는 글은 뺀다."""
+    tree, skip = ast.parse(open(path, encoding="utf-8").read()), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant):
+            skip.add(n.value)
+        elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "log":
+            skip.update(ast.walk(n))
+    return {n.value for n in ast.walk(tree) if n not in skip and isinstance(n, ast.Constant)
+            and isinstance(n.value, str) and HANGUL.search(n.value)}
+
+
+def test_every_text_is_translated():
+    here = os.path.dirname(lang.__file__)
+    quiet = {"lang.py", "recorder.py", "wasapi.py", "selftest.py"}              # 번역표와, 기록에만 남는 글
+    used = set().union(*(korean(os.path.join(here, f)) for f in os.listdir(here)
+                         if f.endswith(".py") and f not in quiet)) - {"배경을 깔지 못함: ", "배경을 못 읽음: "}
+    assert used <= lang.TEXTS.keys(), used - lang.TEXTS.keys()
+    tool = korean(media.__file__) | korean(level.__file__) | {"ffmpeg 를 찾지 못했어요. 프로그램 폴더에 ffmpeg.exe 가 있어야 해요."}
+    assert lang.TEXTS.keys() <= used | tool, lang.TEXTS.keys() - used - tool    # 안 쓰는 글
+    for ko, both in lang.TEXTS.items():
+        for text in both:
+            assert text and not HANGUL.search(text), ko
+            assert re.findall(r"{\w+}", text) == re.findall(r"{\w+}", ko) and text.endswith(" ") == ko.endswith(" "), ko
+    src = open(paths.data_file("bridge", link.SCRIPT), encoding="utf-8").read()
+    assert json.loads(re.search(r'"texts": ({.*?})', src).group(1)) == link.texts()
+
+
+def test_errors_keep_their_details(styled):
+    lang.use("en")
+    assert lang.tr_error("영상을 만들지 못했어요. x264: 오류 3") == "Couldn't make the video. x264: 오류 3"
+    assert lang.tr_error(RuntimeError("Permission denied")) == "Permission denied"
+    assert lang.tr("릴스 만드는 중… {n}%", n=45) == "Making the reel… 45%"
+    lang.use("??")                                           # 모르는 언어가 적혀 있으면 한국어
+    assert lang.now() == "ko" and lang.tr("설정") == "설정"
+
+
+def said(*windows) -> list[str]:
+    """창에 보이는 글과 도움말."""
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)          # 지운 줄은 빼고
+    out = [w.windowTitle() for w in windows]
+    for w in (x for win in windows for x in win.findChildren(QWidget) if x.window() is win):
+        out += [getattr(w, f)() for f in ("text", "suffix", "toolTip") if callable(getattr(w, f, None))]
+    return [t for t in out if t]
+
+
+def test_language_changes_everywhere_at_once(rig, app, tmp_path, monkeypatch, styled):
+    from enso_reels.window import MainWindow, SettingsDialog
+    c, g, _root = rig
+    monkeypatch.setattr(link, "is_linked", lambda _d: True)
+    os.makedirs(paths.game_user_dir())
+    play_one(app, c, g, chart={**CHART, "title": "Song"})
+    d = tmp_path / "p"
+    d.mkdir()
+    p = fake_play(str(d), 3.0, "320x180")
+    p.chart["title"] = "Song"
+    w = MainWindow(c)
+    w.open_editor(p)
+    ed = w.editors[0]
+    ed.line.set_selection((1.0, 1.5))
+    first = said(w, ed, SettingsDialog(w))
+    for code in ("en", "id", "ko"):
+        s = SettingsDialog(w)
+        s.lang.setCurrentIndex(s.lang.findData(code))
+        s.accept()
+        assert Settings.load().lang == code
+        texts = said(w, ed, SettingsDialog(w)) + [a.text() for a in w._menu.actions()]
+        assert code == "ko" or not [t for t in texts if HANGUL.search(t)]
+        assert {"en": "Make reel", "id": "Buat reel", "ko": "릴스로 제작"}[code] in texts
+        with open(os.path.join(paths.game_user_dir(), link.CONFIG), encoding="utf-8") as f:
+            assert json.load(f)["texts"] == link.texts()     # 프로그램이 꺼져 있을 때 게임 안에 보일 글
+        assert wait(app, lambda: g.got[-1].get("texts") == link.texts())
+    assert said(w, ed, SettingsDialog(w)) == first
+    ed.close()
+    w.tray.hide()
+
+
+def cut_off(win) -> list[str]:
+    """자리가 모자라서 잘린 글."""
+    out = []
+    for w in (x for x in win.findChildren(QWidget) if x.isVisibleTo(win)):
+        if isinstance(w, QScrollArea):
+            out += ["스크롤 칸"] * (w.widget().minimumSizeHint().width() > w.viewport().width())
+        elif isinstance(w, QAbstractSpinBox):
+            room = w.findChild(QLineEdit).width() - 4
+            out += [w.text()] * (w.fontMetrics().horizontalAdvance(w.text()) > room)
+        elif isinstance(w, QAbstractButton) or isinstance(w, QLabel) and not w.wordWrap():
+            out += [w.text()] * (w.sizeHint().width() > w.width())
+    return out
+
+
+@pytest.mark.parametrize("code", lang.LANGS)
+def test_texts_fit(rig, app, tmp_path, monkeypatch, styled, code):
+    from enso_reels import window
+    from enso_reels.import_dialog import ImportDialog
+    c, g, _root = rig
+    lang.use(code)
+    monkeypatch.setattr(window, "shows_border", lambda: True)
+    play_one(app, c, g)
+    d = tmp_path / "p"
+    d.mkdir()
+    p = fake_play(str(d), 3.0, "320x180")
+    w = window.MainWindow(c)
+    w.open_editor(p)
+    ed = w.editors[0]
+    ed.line.set_selection((1.0, 1.5))
+    for x in (w, ed, window.SettingsDialog(w), ImportDialog(c, w)):
+        x.show()
+        x.resize(1, 1)                                       # 가장 작게 줄여도
+        assert wait(app, lambda: x.width() < 1000 and not cut_off(x), 2), (type(x).__name__, x.size(), cut_off(x))
+        x.hide()
+    ed.close()
+    w.tray.hide()

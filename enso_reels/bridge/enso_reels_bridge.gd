@@ -12,7 +12,8 @@ const RESULT_SECONDS := 2.4        # 클리어 화면을 이만큼 녹화한 뒤
 const RETRY_MS := 1500
 const WAIT_MS := 700               # 같은 PC 라서 켜져 있으면 바로 연결된다. Windows 는 꺼져 있어도 오류 없이 계속 기다린다
 
-var cfg := {"port": 47631, "exe": "", "autostart": true, "dp": true, "button": true}
+var cfg := {"port": 47631, "exe": "", "autostart": true, "dp": true, "button": true,
+	"texts": {"make": "방금 플레이 릴스로 제작", "work": "릴스 만드는 중…", "off": "릴스 프로그램이 꺼져 있어요"}}
 
 # ---- 연결
 var _tcp: StreamPeerTCP = null
@@ -518,14 +519,20 @@ func _update_button() -> void:
 			_layer.add_child(_btn)
 			_btn.position = _view - _btn.custom_minimum_size - Vector2(40, 40) * u
 	if not _online:
-		_btn.text = "릴스 프로그램이 꺼져 있어요"
+		_btn.text = _say("off")
 		_btn.disabled = true
 	elif _btn_state == "":
-		_btn.text = "방금 플레이 릴스로 제작"
+		_btn.text = _say("make")
 		_btn.disabled = false
 	else:
 		_btn.text = _btn_text
 		_btn.disabled = _btn_action == ""
+
+
+# 프로그램에서 고른 언어의 글
+func _say(key: String) -> String:
+	var t = cfg.get("texts")
+	return str(t.get(key, "")) if t is Dictionary else ""
 
 
 func _round(b: Button, r: float) -> void:
@@ -536,7 +543,7 @@ func _round(b: Button, r: float) -> void:
 func _on_button() -> void:
 	if _btn_state == "":
 		_btn_state = "wait"
-		_btn_text = "릴스 만드는 중…"
+		_btn_text = _say("work")
 		_btn_action = ""
 		_send({"e": "make"})
 	elif _btn_action != "":

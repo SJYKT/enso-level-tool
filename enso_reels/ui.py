@@ -1,11 +1,13 @@
 """창들이 같이 쓰는 모양."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTranslator, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSlider, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
+from . import APP_TITLE
+from .lang import TEXTS, tr, tr_qt
 from .layout import MOVIE, REARS, Layout
 from .panel import draw_art, font_family
 
@@ -81,10 +83,46 @@ def apply_style(app: QApplication) -> None:
         img.save(path)
         qss = qss.replace(f"PIC_{name}", path.replace("\\", "/"))
     app.setStyleSheet(qss)
+    app.installTranslator(_QtTexts(app))
 
 
+# ------------------------------------------------------------ 글
+class _QtTexts(QTranslator):
+    """Qt 가 스스로 넣는 글(색 고르는 창의 버튼 등)도 고른 언어로."""
+
+    def isEmpty(self) -> bool:
+        return False
+
+    def translate(self, _context, text, _hint=None, _n=-1):
+        return tr_qt(text)
+
+
+def say(w, text: str, to: str = "setText"):
+    """w 에 글을 지금 언어로 넣는다. 원래 글을 적어 두어서 언어를 바꾸면 retranslate 가 다시 넣는다."""
+    if text in TEXTS:
+        w.setProperty("say:" + to, text)
+    getattr(w, to)(tr(text))
+    return w
+
+
+def retranslate() -> None:
+    """열려 있는 창의 글을 지금 언어로 바꾼다. 그때그때 달라지는 글은 창이 스스로 다시 넣는다."""
+    for w in QApplication.allWidgets():
+        for x in (w, *w.actions()):
+            for name in x.dynamicPropertyNames():
+                to = name.data().decode()
+                if to.startswith("say:"):
+                    getattr(x, to[4:])(tr(x.property(to)))
+
+
+def tell(parent, text: str, ok: bool = True) -> None:
+    """알림 창."""
+    (QMessageBox.information if ok else QMessageBox.warning)(parent, tr(APP_TITLE), text)
+
+
+# ------------------------------------------------------------ 부품
 def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
-    w = QLabel(text)
+    w = say(QLabel(), text)
     if name:
         w.setObjectName(name)
     w.setWordWrap(wrap)
@@ -92,15 +130,42 @@ def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
 
 
 def button(text: str, on=None, name: str = "", tip: str = "") -> QPushButton:
-    b = QPushButton(text)
+    b = say(QPushButton(), text)
     if name:
         b.setObjectName(name)
     if tip:
-        b.setToolTip(tip)
+        say(b, tip, "setToolTip")
     if on is not None:
         b.clicked.connect(lambda *_: on())
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+class Elided(QWidget):
+    """칸보다 길면 … 로 줄이는 한 줄 글자."""
+
+    def __init__(self, text: str = "", bold: bool = False, muted: bool = False, px: int = 0, right: bool = False):
+        super().__init__()
+        self.muted = muted
+        self.side = Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft
+        f = self.font()
+        f.setPixelSize(px or (15 if bold else 13))
+        f.setBold(bold)
+        self.setFont(f)
+        self.setFixedHeight(20 if bold else 18)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.set(text)
+
+    def set(self, text: str) -> None:
+        self.text = text
+        self.setToolTip(text)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setPen(QColor(MUTED if self.muted else TEXT))
+        t = self.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, self.width())
+        p.drawText(self.rect(), int(self.side | Qt.AlignmentFlag.AlignVCenter), t)
 
 
 def slider(lo: int, hi: int, value: int, on) -> QSlider:
@@ -138,7 +203,7 @@ class BackdropBox(_Box):
 
     def __init__(self, lay: Layout):
         super().__init__()
-        self.on = QCheckBox("플레이 뒤에 맵 영상 깔기 (없으면 사진)")
+        self.on = say(QCheckBox(), "플레이 뒤에 맵 영상 깔기 (없으면 사진)")
         self.rows.addWidget(self.on)
         self.dim = self.percent("어둡기 (dim)")
         self.on.toggled.connect(self._toggled)

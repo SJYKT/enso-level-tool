@@ -98,6 +98,7 @@ class BridgeServer(QObject):
 
     def _gone(self, s: QTcpSocket) -> None:
         self._buf.pop(s, None)
+        s.setParent(None)           # 지워지기 전에 서버가 먼저 없어지면 없어진 부모를 건드려서 꺼진다
         s.deleteLater()
         if s is self._game:
             self._game = None

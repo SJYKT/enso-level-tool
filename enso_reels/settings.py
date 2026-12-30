@@ -10,6 +10,7 @@ from .paths import config_dir, default_out_dir
 
 @dataclass
 class Settings:
+    lang: str = "ko"                   # 화면의 언어 (lang.LANGS)
     game_dir: str = ""                 # enso.exe 가 있는 폴더
     out_dir: str = field(default_factory=default_out_dir)
     show_dp: bool = True               # 게임 화면에 실시간 DP

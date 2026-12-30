@@ -1,0 +1,288 @@
+"""화면에 보이는 글의 언어. 코드에는 한국어로 쓰고 tr() 이 지금 언어의 글을 돌려준다. 기록(log.txt)은 늘 한국어로 남긴다."""
+from __future__ import annotations
+
+LANGS = {"ko": "한국어", "en": "English", "id": "Bahasa Indonesia"}
+_now = "ko"
+
+# 한국어: (영어, 인도네시아어). 게임에 나오는 말은 ENSO 의 영어판·인도네시아어판과 같게 쓴다 (latar, kesulitan, kombo, pratinjau …)
+TEXTS = {
+    "ENSO 릴스": ("ENSO Reels", "ENSO Reels"),
+    "설정": ("Settings", "Pengaturan"),
+    "저장": ("Save", "Simpan"),
+    "취소": ("Cancel", "Batal"),
+    "편집": ("Edit", "Edit"),
+    "폴더 열기": ("Open folder", "Buka folder"),
+    "폴더 고르기": ("Choose folder", "Pilih folder"),
+    "글 복사": ("Copy caption", "Salin caption"),
+    "복사됨": ("Copied", "Disalin"),
+    "소개 글을 복사해요": ("Copies the caption text", "Menyalin teks caption"),
+    "릴스로 제작": ("Make reel", "Buat reel"),
+    "다시 만들기": ("Try again", "Coba lagi"),
+    "다시 제작": ("Make again", "Buat ulang"),
+    "제목 없음": ("Untitled", "Tanpa judul"),
+
+    # 메인 창
+    "게임에 연결하기": ("Connect to the game", "Hubungkan ke game"),
+    "최근에 클리어한 판": ("Recent clears", "Map yang baru diselesaikan"),
+    "맵을 하나 클리어하면 여기에 떠요. 최근 5판까지 남겨 둬요.": (
+        "Clear a map and it shows up here. Your last 5 clears are kept.",
+        "Selesaikan satu map dan hasilnya muncul di sini. 5 permainan terakhir disimpan."),
+    "다른 녹화 영상으로 만들기…": ("Make a reel from another recording…", "Buat reel dari rekaman lain…"),
+    "따로 녹화한 영상": ("Imported video", "Video impor"),
+    "히트 사운드 없음": ("No hitsounds", "Tanpa hitsound"),
+    "릴스로 다시 제작": ("Make the reel again", "Buat ulang reel"),
+    "녹화 원본 폴더 열기": ("Open recording folder", "Buka folder rekaman"),
+    "열기": ("Open", "Buka"),
+    "종료": ("Quit", "Keluar"),
+    "작업 표시줄에서 계속 켜져 있어요. 끄려면 아이콘 오른쪽 클릭 > 종료": (
+        "Still running in the taskbar. To quit, right-click the icon > Quit",
+        "Tetap berjalan di taskbar. Untuk keluar, klik kanan ikonnya > Keluar"),
+    "다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요.": (
+        "Couldn't start because another program is using port 47631.",
+        "Tidak bisa dibuka karena port 47631 sedang dipakai program lain."),
+
+    # 게임 연결
+    "ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요.": (
+        "Not connected to ENSO yet. You only set it up once.",
+        "Belum terhubung ke ENSO. Cukup lakukan ini sekali."),
+    "ENSO 가 깔린 폴더를 골라 주세요.": (
+        "Choose the folder where ENSO is installed.", "Pilih folder tempat ENSO terpasang."),
+    "ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)": (
+        "ENSO folder (the one with enso.exe)", "Folder ENSO (yang berisi enso.exe)"),
+    "그 폴더에는 enso.exe 가 없어요.": (
+        "There is no enso.exe in that folder.", "Tidak ada enso.exe di folder itu."),
+    "ENSO 를 한 번 켰다 끈 다음 다시 눌러 주세요.": (
+        "Open ENSO once, close it, then press this again.", "Buka ENSO sekali, tutup, lalu tekan lagi."),
+    "연결했어요. ENSO 가 켜져 있으면 껐다 켜 주세요.": (
+        "Connected. If ENSO is open, close it and open it again.",
+        "Terhubung. Kalau ENSO sedang terbuka, tutup lalu buka lagi."),
+    "연결하지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.": (
+        "Couldn't connect. Press 'Yes' when Windows asks for administrator permission.",
+        "Gagal terhubung. Tekan 'Ya' saat Windows meminta izin administrator."),
+    "연결을 끊었어요. 게임은 원래대로예요.": (
+        "Disconnected. The game is back to how it was.", "Koneksi diputus. Game kembali seperti semula."),
+    "연결을 끊지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.": (
+        "Couldn't disconnect. Press 'Yes' when Windows asks for administrator permission.",
+        "Gagal memutus koneksi. Tekan 'Ya' saat Windows meminta izin administrator."),
+
+    # 설정 창
+    "언어 (Language)": ("Language", "Bahasa (Language)"),
+    "게임 화면에 실시간 DP 보이기": ("Show live DP on the game screen", "Tampilkan DP real-time di layar game"),
+    "ENSO 를 켜면 이 프로그램도 같이 켜기": (
+        "Open this program together with ENSO", "Buka program ini otomatis saat ENSO dibuka"),
+    "릴스를 다 만들면 폴더 열기": ("Open the folder when a reel is done", "Buka folder saat reel selesai dibuat"),
+    "소리 크기를 다른 릴스와 비슷하게 맞추기": (
+        "Match the loudness of other reels", "Samakan volume suara dengan reel lain"),
+    "녹화할 때 창 둘레에 노란 테두리 안 보이게": (
+        "Hide the yellow border while recording", "Sembunyikan bingkai kuning saat merekam"),
+    "대신 창 위에 뜬 알림도 같이 찍혀요": (
+        "But notifications over the window get recorded too",
+        "Tapi notifikasi yang muncul di atas jendela ikut terekam"),
+    "릴스의 플레이 배경": ("Gameplay background", "Latar permainan"),
+    "릴스의 뒷배경": ("Reel background", "Latar reel"),
+    "릴스의 인포 창": ("Info panel", "Panel info"),
+    "저장 위치": ("Save location", "Lokasi penyimpanan"),
+    "바꾸기": ("Change", "Ubah"),
+    "소개 글에 넣을 아이디 (비우면 레벨 도구에 저장한 것)": (
+        "Username in the caption (blank = from ENSO Level Tool)",
+        "Username di caption (kosong = dari ENSO Level Tool)"),
+    "@아이디": ("@username", "@username"),
+    "게임 연결": ("Game connection", "Koneksi game"),
+    "연결됨": ("Connected", "Terhubung"),
+    "연결 안 됨": ("Not connected", "Belum terhubung"),
+    "ENSO 폴더를 아직 못 찾았어요": ("ENSO folder not found yet", "Folder ENSO belum ditemukan"),
+    "연결 끊기": ("Disconnect", "Putuskan"),
+    "연결하기": ("Connect", "Hubungkan"),
+    "폴더 바꾸기": ("Change folder", "Ubah folder"),
+    "릴스를 저장할 폴더": ("Folder to save reels in", "Folder untuk menyimpan reel"),
+    "녹화 방법 다시 찾기": ("Detect recording method again", "Cari ulang metode perekaman"),
+    "ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요.": (
+        "Checks now if ENSO is open, otherwise the next time you open it.",
+        "Kalau ENSO sedang terbuka, dicari sekarang. Kalau tidak, saat ENSO dibuka lagi."),
+    "기록 보기": ("View log", "Lihat log"),
+
+    # 상태와 알림
+    "ENSO 를 켜면 자동으로 연결돼요": ("Connects automatically when you open ENSO", "Otomatis terhubung saat ENSO dibuka"),
+    "ENSO 연결됨. 플레이하면 자동으로 녹화해요": (
+        "ENSO is connected. Your plays are recorded automatically", "ENSO terhubung. Permainanmu direkam otomatis"),
+    "녹화 중 {t}": ("Recording {t}", "Merekam {t}"),
+    "녹화를 저장하는 중이에요": ("Saving the recording", "Menyimpan rekaman"),
+    "이 PC 에 맞는 녹화 방법을 찾는 중이에요": (
+        "Finding a recording method that works on this PC", "Mencari metode perekaman yang cocok untuk PC ini"),
+    "이 PC 에서 화면 녹화가 안 돼요 (설정 > 기록 보기)": (
+        "Screen recording doesn't work on this PC (Settings > View log)",
+        "Perekaman layar tidak berfungsi di PC ini (Pengaturan > Lihat log)"),
+    "저장 공간이 부족해요": ("Not enough disk space", "Ruang penyimpanan tidak cukup"),
+    "녹화를 시작하지 못했어요": ("Couldn't start recording", "Gagal memulai perekaman"),
+    "녹화하지 못했어요": ("Couldn't record", "Gagal merekam"),
+    "녹화 파일을 저장하지 못했어요": ("Couldn't save the recording", "Gagal menyimpan rekaman"),
+    "ENSO 소리가 녹음되지 않았어요": ("ENSO's sound wasn't recorded", "Suara ENSO tidak terekam"),
+    "맵 음원만 넣었어요. 히트 사운드가 필요하면 다시 쳐 주세요.": (
+        "Only the song was added. Play again if you want hitsounds.",
+        "Hanya lagunya yang dimasukkan. Main lagi kalau butuh hitsound."),
+    "화면이 까맣게 녹화됐어요": ("The recording came out black", "Hasil rekamannya hitam"),
+    "다음 판부터 다른 방법으로 녹화해요. 또 그러면 게임을 창 모드로 바꿔 주세요.": (
+        "The next play is recorded another way. If it happens again, switch the game to windowed mode.",
+        "Permainan berikutnya direkam dengan cara lain. Kalau terjadi lagi, ubah game ke mode jendela."),
+    "릴스를 만들지 못했어요": ("Couldn't make the reel", "Gagal membuat reel"),
+
+    # 게임 안 클리어 화면 버튼
+    "방금 플레이 릴스로 제작": ("Make a reel of this play", "Buat reel dari permainan ini"),
+    "릴스로 제작 (히트 사운드 없음)": ("Make reel (no hitsounds)", "Buat reel (tanpa hitsound)"),
+    "릴스 만드는 중…": ("Making the reel…", "Membuat reel…"),
+    "릴스 만드는 중… {n}%": ("Making the reel… {n}%", "Membuat reel… {n}%"),
+    "릴스 완성 · 폴더 열기": ("Reel done · Open folder", "Reel selesai · Buka folder"),
+    "만들지 못했어요 · 다시 하기": ("Failed · Try again", "Gagal · Coba lagi"),
+    "릴스 프로그램이 꺼져 있어요": ("ENSO Reels is not running", "ENSO Reels tidak berjalan"),
+
+    # 편집 창
+    "배치": ("Layout", "Tata letak"),
+    "기본": ("Standard", "Standar"),
+    "꽉 채우기": ("Fill screen", "Penuhi layar"),
+    "인포 창에 보일 것": ("Shown in the info panel", "Isi panel info"),
+    "커버": ("Cover", "Sampul"),
+    "제목": ("Title", "Judul"),
+    "아티스트": ("Artist", "Artis"),
+    "제작자": ("Mapper", "Mapper"),
+    "난이도와 별": ("Difficulty ★", "Kesulitan ★"),
+    "정확도": ("Accuracy", "Akurasi"),
+    "콤보": ("Combo", "Kombo"),
+    "플레이 배경": ("Gameplay background", "Latar permainan"),
+    "플레이 뒤에 맵 영상 깔기 (없으면 사진)": ("Use the map's video (or photo)", "Pakai video map (atau fotonya)"),
+    "어둡기 (dim)": ("Dim", "Keredupan"),
+    "뒷배경": ("Reel background", "Latar reel"),
+    "사진": ("Photo", "Foto"),
+    "맵 영상": ("Map video", "Video map"),
+    "플레이 영상": ("Gameplay", "Gameplay"),
+    "영상이 없는 맵은 사진으로 깔아요": ("Maps without a video use their photo", "Map tanpa video memakai fotonya"),
+    "흐림": ("Blur", "Blur"),
+    "그림자": ("Shadow", "Bayangan"),
+    "강조색": ("Accent color", "Warna aksen"),
+    " 직접 고르기": (" Pick a color", " Pilih warna"),
+    "자동": ("Auto", "Otomatis"),
+    "맵 노트 색 가운데 가장 또렷한 색": ("The clearest of the map's note colors", "Warna not yang paling jelas di map"),
+    "맵 배경": ("Map image", "Gambar map"),
+    "맵 노트": ("Map notes", "Not map"),
+    "난이도 표시는 난이도 색으로": ("Color difficulty label by star rating", "Warnai label kesulitan sesuai bintang"),
+    "인포 창 바탕": ("Info panel background", "Latar panel info"),
+    "인포 창 색": ("Info panel color", "Warna panel info"),
+    " 색": (" Color", " Warna"),
+    "진하기": ("Opacity", "Opasitas"),
+    "소리와 페이드": ("Sound and fade", "Suara dan fade"),
+    "크기": ("Volume", "Volume"),
+    "처음": ("Start", "Awal"),
+    "끝": ("End", "Akhir"),
+    "초": (" s", " dtk"),
+    "보기": ("View", "Tampilan"),
+    "인스타에서 가려지는 곳": ("Areas hidden by Instagram", "Area yang tertutup tampilan Instagram"),
+    "인스타 화면에서 가려지는 곳": ("Hidden by Instagram", "Tertutup tampilan Instagram"),
+    "커버 (줄 안쪽이 프로필에 보이는 곳)": ("Cover (inside the lines = profile)", "Sampul (dalam garis = tampil di profil)"),
+    "처음 모양으로": ("Reset look", "Reset tampilan"),
+    "릴스 길이 {t}": ("Reel length {t}", "Durasi reel {t}"),
+    "  (15분까지만 올릴 수 있어요)": ("  (15 minutes at most)", "  (maksimal 15 menit)"),
+    "만드는 중… {n}%  (누르면 취소)": ("Making… {n}%  (click to cancel)", "Membuat… {n}%  (klik untuk membatalkan)"),
+    "고른 곳 빼기": ("Remove selection", "Hapus yang dipilih"),
+    "막대를 끌어서 고른 곳을 빼요 (Delete)": (
+        "Removes the part you selected by dragging on the bar (Delete)",
+        "Menghapus bagian yang kamu pilih dengan menyeret di bilah (Delete)"),
+    "고른 곳만 남기기": ("Keep selection only", "Sisakan yang dipilih"),
+    "막대를 끌면 구간을 고를 수 있어요": ("Drag on the bar to select a part", "Seret di bilah untuk memilih bagian"),
+    "고른 길이 {n}초": ("Selected {n} s", "Dipilih {n} dtk"),
+    "하이라이트만": ("Highlight only", "Highlight saja"),
+    "레벨의 미리듣기 위치부터 이 길이만큼만 남겨요": (
+        "Keeps only this length, from the level's preview point",
+        "Hanya menyisakan durasi ini, mulai dari titik pratinjau level"),
+    "곡 전체로": ("Full song", "Lagu penuh"),
+
+    # 다른 녹화 영상으로 만들기
+    "다른 녹화 영상으로 만들기": ("Make a reel from another recording", "Buat reel dari rekaman lain"),
+    "녹화 영상": ("Recording", "Rekaman"),
+    "영상": ("Videos", "Video"),
+    "레벨 파일": ("Level file", "File level"),
+    "레벨 파일 (ensz)": ("Level file (ensz)", "File level (ensz)"),
+    "ENSO 레벨": ("ENSO level", "Level ENSO"),
+    "고르기": ("Choose", "Pilih"),
+    "플레이한 난이도": ("Difficulty you played", "Kesulitan yang kamu mainkan"),
+    "판정 기록이 없는 영상이라 DP·정확도·콤보는 안 나와요.": (
+        "This video has no hit data, so DP, accuracy and combo are not shown.",
+        "Video ini tidak punya data hit, jadi DP, akurasi, dan kombo tidak muncul."),
+    "편집 창 열기": ("Open editor", "Buka editor"),
+    "준비하는 중…": ("Preparing…", "Menyiapkan…"),
+
+    # 오류
+    "영상 파일이 아니에요.": ("That isn't a video file.", "Itu bukan file video."),
+    "레벨 파일을 읽지 못했어요.": ("Couldn't read the level file.", "Gagal membaca file level."),
+    "불러오지 못했어요.": ("Couldn't load it.", "Gagal memuat."),
+    "남은 구간이 없어요. 시작과 끝을 다시 골라 주세요.": (
+        "There is nothing left in the reel. Pick the start and end again.",
+        "Tidak ada bagian yang tersisa. Pilih lagi awal dan akhirnya."),
+    "릴스는 15분까지만 올릴 수 있어요. 구간을 줄여 주세요.": (
+        "Reels can be 15 minutes at most. Make it shorter.", "Reel maksimal 15 menit. Perpendek dulu."),
+    "영상을 만들지 못했어요. ": ("Couldn't make the video. ", "Gagal membuat video. "),
+    "소리를 읽지 못했어요: ": ("Couldn't read the sound: ", "Gagal membaca suara: "),
+    "파일을 읽지 못했어요: ": ("Couldn't read the file: ", "Gagal membaca file: "),
+    "ffmpeg 를 찾지 못했어요. 프로그램 폴더에 ffmpeg.exe 가 있어야 해요.": (
+        "ffmpeg not found. ffmpeg.exe has to be in the program's folder.",
+        "ffmpeg tidak ditemukan. ffmpeg.exe harus ada di folder program."),
+    ".ensz 안에 .enso 채보가 없어요": ("There is no .enso chart in the .ensz", "Tidak ada chart .enso di dalam .ensz"),
+
+    # 만든 파일 이름
+    "릴스.mp4": ("reel.mp4", "reel.mp4"),
+    "커버.jpg": ("cover.jpg", "sampul.jpg"),
+    "소개글.txt": ("caption.txt", "caption.txt"),
+}
+
+# Qt 가 스스로 넣는 글 (색 고르는 창, 글 칸의 오른쪽 클릭): (한국어, 인도네시아어)
+QT_TEXTS = {
+    "OK": ("확인", "OK"),
+    "Cancel": ("취소", "Batal"),
+    "&Basic colors": ("기본 색", "Warna dasar"),
+    "&Custom colors": ("내 색", "Warna kustom"),
+    "&Add to Custom Colors": ("내 색에 넣기", "Tambah ke warna kustom"),
+    "&Pick Screen Color": ("화면에서 색 고르기", "Ambil warna dari layar"),
+    "Cursor at %1, %2\nPress ESC to cancel": ("커서 위치 %1, %2\nESC 를 누르면 취소", "Kursor di %1, %2\nTekan ESC untuk batal"),
+    "Hu&e:": ("색상:", "Rona:"),
+    "&Sat:": ("채도:", "Saturasi:"),
+    "&Val:": ("명도:", "Kecerahan:"),
+    "&Red:": ("빨강:", "Merah:"),
+    "&Green:": ("초록:", "Hijau:"),
+    "Bl&ue:": ("파랑:", "Biru:"),
+    "&Undo": ("실행 취소", "Urungkan"),
+    "&Redo": ("다시 실행", "Ulangi"),
+    "Cu&t": ("잘라내기", "Potong"),
+    "&Copy": ("복사", "Salin"),
+    "&Paste": ("붙여넣기", "Tempel"),
+    "Delete": ("삭제", "Hapus"),
+    "Select All": ("모두 선택", "Pilih semua"),
+    "&Select All": ("모두 선택", "Pilih semua"),
+    "&Step up": ("한 칸 올리기", "Naikkan"),
+    "Step &down": ("한 칸 내리기", "Turunkan"),
+}
+
+
+def use(code: str) -> None:
+    global _now
+    _now = code if code in LANGS else "ko"
+
+
+def now() -> str:
+    return _now
+
+
+def tr(text: str, **kw) -> str:
+    """지금 언어의 글. {이름} 자리에는 kw 를 넣는다."""
+    out = text if _now == "ko" else TEXTS.get(text, (text, text))[_now == "id"]
+    return out.format(**kw) if kw else out
+
+
+def tr_error(e) -> str:
+    """오류 글: 아는 말로 시작하면 그 부분만 바꾸고, 뒤에 붙은 자세한 내용은 그대로 둔다."""
+    text = str(e)
+    known = max((k for k in TEXTS if text.startswith(k)), key=len, default="")
+    return tr(known) + text[len(known):]
+
+
+def tr_qt(text: str) -> str | None:
+    """Qt 가 스스로 넣는 글. 모르는 글이면 None (Qt 의 영어 그대로)."""
+    found = QT_TEXTS.get(text)
+    return found[_now == "id"] if found and _now != "en" else None

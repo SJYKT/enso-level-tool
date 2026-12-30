@@ -11,12 +11,13 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDoubleSpi
 from . import APP_TITLE, backdrop, panel
 from .canvas import Canvas
 from .controller import Controller, open_path
+from .lang import tr, tr_error
 from .layout import BASIC, ITEMS, KINDS, Layout
 from .play import LATENCY, Edit, Play, out_to_rec, rec_to_out, total
 from .player import Player
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
-from .ui import BackdropBox, RearBox, Swatch, app_icon, button, card, clock_text, label, slider
+from .ui import BackdropBox, Elided, RearBox, Swatch, app_icon, button, card, clock_text, label, say, slider
 
 STATS = ("dp", "acc", "combo")
 ACROSS = 7              # 한 줄에 놓는 색 수
@@ -33,7 +34,6 @@ class Editor(QWidget):
         self._loading = self._closed = False
         ctl.busy.add(play.dir)
         self.setObjectName("root")
-        self.setWindowTitle(f"{play.title} - {APP_TITLE}")
         self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
@@ -67,10 +67,8 @@ class Editor(QWidget):
         ctl._thread(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
                     self._got_wave)
         ctl._thread(lambda: backdrop.look(play), self._got_back)
-        self._cut_changed()
-        self._selection()
+        self.refresh_texts()
         self._look_changed()
-        self._make_state(play.id)
         self.player.seek(self.edit.start)
 
     # ------------------------------------------------------------ 화면 만들기
@@ -100,7 +98,7 @@ class Editor(QWidget):
         self.items: dict[str, QCheckBox] = {}
         shown = [x for x in ITEMS if self.play.has_stats or x[0] not in STATS]
         for i, (k, name) in enumerate(shown):
-            c = QCheckBox(name)
+            c = say(QCheckBox(), name)
             c.setChecked(self.lay.shows(k))
             c.toggled.connect(lambda on, k=k: self._show_item(k, on))
             self.items[k] = c
@@ -115,7 +113,7 @@ class Editor(QWidget):
 
         v.addWidget(label("강조색", "h2"))
         v.addLayout(self._accents())
-        self.star = QCheckBox("난이도 표시는 난이도 색으로")
+        self.star = say(QCheckBox(), "난이도 표시는 난이도 색으로")
         self.star.setChecked(self.lay.star_color)
         self.star.toggled.connect(self._look_changed)
         v.addWidget(self.star)
@@ -146,11 +144,11 @@ class Editor(QWidget):
         v.addLayout(row)
 
         v.addWidget(label("보기", "h2"))
-        self.guides = QCheckBox("인스타에서 가려지는 곳")
+        self.guides = say(QCheckBox(), "인스타에서 가려지는 곳")
         self.guides.setChecked(True)
         self.guides.toggled.connect(self._view)
         v.addWidget(self.guides)
-        self.cover = QCheckBox("커버 (줄 안쪽이 프로필에 보이는 곳)")
+        self.cover = say(QCheckBox(), "커버 (줄 안쪽이 프로필에 보이는 곳)")
         self.cover.toggled.connect(self._view)
         v.addWidget(self.cover)
         v.addWidget(button("처음 모양으로", self._reset_look, "flat"), 0, Qt.AlignmentFlag.AlignLeft)
@@ -201,7 +199,7 @@ class Editor(QWidget):
         v.setSpacing(8)
         self.length = label("")
         v.addWidget(self.length)
-        self.make_btn = button("릴스로 제작", self._make, "primary")
+        self.make_btn = button("", self._make, "primary")
         v.addWidget(self.make_btn)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
@@ -228,13 +226,12 @@ class Editor(QWidget):
         self.keep_btn = button("고른 곳만 남기기", self.line.keep_selection)
         row.addWidget(self.cut_btn)
         row.addWidget(self.keep_btn)
-        row.addStretch(1)
-        self.hint = label("", "muted")
-        row.addWidget(self.hint)
+        self.hint = Elided(muted=True, px=14, right=True)
+        row.addWidget(self.hint, 1)
         self.high_len = QSpinBox()
         self.high_len.setRange(5, 180)
         self.high_len.setValue(30)
-        self.high_len.setSuffix("초")
+        say(self.high_len, "초", "setSuffix")
         row.addWidget(self.high_len)
         row.addWidget(button("하이라이트만", self._highlight, tip="레벨의 미리듣기 위치부터 이 길이만큼만 남겨요"))
         row.addWidget(button("곡 전체로", self._whole))
@@ -245,7 +242,8 @@ class Editor(QWidget):
         w.setRange(0, 5)
         w.setSingleStep(0.1)
         w.setDecimals(1)
-        w.setSuffix("초")
+        say(w, "초", "setSuffix")
+        w.setMinimumWidth(92)               # 스스로 잡는 너비는 넉넉해서, 긴 말에서는 둘이 한 줄에 안 들어간다
         w.setValue(value)
         w.valueChanged.connect(lambda _v: self._look_changed())
         return w
@@ -254,7 +252,6 @@ class Editor(QWidget):
         g = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         h = min(int(g.height() * 0.9), 1010)
         self.resize(min(int(g.width() * 0.95), max(880, int((h - 170) * 9 / 16) + 312 + 220)), h)
-        self.setMinimumSize(820, 620)
 
     def _keys(self) -> None:
         def key(seq, fn):
@@ -266,6 +263,13 @@ class Editor(QWidget):
         key("Shift+Right", lambda: self._nudge(1 / 60))
         key(Qt.Key.Key_Delete, self.line.cut_selection)
         key(Qt.Key.Key_Escape, lambda: self.line.set_selection(None))
+
+    def refresh_texts(self) -> None:
+        """그때그때 달라지는 글 (언어를 바꿨을 때도)."""
+        self.setWindowTitle(f"{self.play.title} - {tr(APP_TITLE)}")
+        self._cut_changed()
+        self._selection()
+        self._make_state(self.play.id)
 
     # ------------------------------------------------------------ 재생
     def _segments(self):
@@ -321,9 +325,9 @@ class Editor(QWidget):
         self.player.set_segments(segs)
         self.canvas.set_segments(segs)
         n = total(segs) + self.edit.hold
-        text = f"릴스 길이 {clock_text(n)}"
+        text = tr("릴스 길이 {t}", t=clock_text(n))
         if n > MAX_SECONDS:
-            text += "  (15분까지만 올릴 수 있어요)"
+            text += tr("  (15분까지만 올릴 수 있어요)")
         self.length.setText(text)
         self._on_moved(self.player.t)
         self.line.update()
@@ -332,7 +336,7 @@ class Editor(QWidget):
         s = self.line.selection
         self.cut_btn.setEnabled(s is not None)
         self.keep_btn.setEnabled(s is not None)
-        self.hint.setText(f"고른 길이 {s[1] - s[0]:.1f}초" if s else "막대를 끌면 구간을 고를 수 있어요")
+        self.hint.set(tr("고른 길이 {n}초", n=f"{s[1] - s[0]:.1f}") if s else tr("막대를 끌면 구간을 고를 수 있어요"))
 
     def _highlight(self) -> None:
         n = self.high_len.value()
@@ -375,7 +379,7 @@ class Editor(QWidget):
         self._look_changed()
 
     def _pick_accent(self) -> None:
-        c = QColorDialog.getColor(self.canvas.info.accent, self, "강조색")
+        c = QColorDialog.getColor(self.canvas.info.accent, self, tr("강조색"))
         if c.isValid():
             self._use_accent(c.name())
 
@@ -384,7 +388,7 @@ class Editor(QWidget):
         self._look_changed()
 
     def _pick_panel(self) -> None:
-        c = QColorDialog.getColor(QColor(self.lay.panel_color), self, "인포 창 색")
+        c = QColorDialog.getColor(QColor(self.lay.panel_color), self, tr("인포 창 색"))
         if c.isValid():
             self.lay.panel_color = c.name()
             self._look_changed()
@@ -463,10 +467,10 @@ class Editor(QWidget):
         self.after.setVisible(state == "done")
         if working:
             self.bar.setValue(int(st["p"] * 100))
-            self.make_btn.setText(f"만드는 중… {int(st['p'] * 100)}%  (누르면 취소)")
+            self.make_btn.setText(tr("만드는 중… {n}%  (누르면 취소)", n=int(st["p"] * 100)))
         else:
-            self.make_btn.setText({"done": "다시 제작", "fail": "다시 만들기"}.get(state, "릴스로 제작"))
-        self.make_btn.setToolTip(st["error"] if state == "fail" else "")
+            self.make_btn.setText(tr({"done": "다시 제작", "fail": "다시 만들기"}.get(state, "릴스로 제작")))
+        self.make_btn.setToolTip(tr_error(st["error"]) if state == "fail" else "")
 
     def closeEvent(self, e) -> None:
         self._closed = True

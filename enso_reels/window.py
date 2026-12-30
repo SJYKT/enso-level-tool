@@ -4,19 +4,20 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QDateTime, QLocale, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QPainter
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMenu,
-                               QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QSystemTrayIcon, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMenu,
+                               QProgressBar, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import APP_TITLE, __version__, link, paths
+from . import APP_TITLE, __version__, lang, link, paths
 from .controller import Controller, open_path
+from .lang import tr, tr_error
 from .layout import Layout
 from .play import Play
 from .recorder import shows_border
-from .ui import BackdropBox, RearBox, app_icon, button, card, label, thumb
+from .ui import BackdropBox, Elided, RearBox, app_icon, button, card, label, retranslate, say, tell, thumb
 
+DATES = {"ko": "MM/dd HH:mm", "en": "MMM d HH:mm", "id": "d MMM HH:mm"}
 DOT = {"on": "#5ad19a", "rec": "#ff4d5e", "off": "#6b7288", "wait": "#f2c04c", "error": "#ff7a6b"}
 
 
@@ -36,27 +37,6 @@ class Dot(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(self.color)
         p.drawEllipse(1, 1, 10, 10)
-
-
-class Elided(QWidget):
-    """칸보다 길면 … 로 줄이는 한 줄 글자."""
-
-    def __init__(self, text: str, bold: bool = False, muted: bool = False):
-        super().__init__()
-        self.text, self.muted = text, muted
-        f = self.font()
-        f.setPixelSize(15 if bold else 13)
-        f.setBold(bold)
-        self.setFont(f)
-        self.setFixedHeight(20 if bold else 18)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setToolTip(text)
-
-    def paintEvent(self, _e) -> None:
-        p = QPainter(self)
-        p.setPen(QColor("#9aa1b6" if self.muted else "#e9ebf3"))
-        t = self.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, self.width())
-        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), t)
 
 
 class PlayRow(QWidget):
@@ -85,16 +65,16 @@ class PlayRow(QWidget):
         row.addLayout(mid, 1)
         side = QVBoxLayout()
         side.setSpacing(6)
-        self.main = button("릴스로 제작", self._make, "primary")
+        self.main = button("", lambda: self._do(), "primary")
         side.addWidget(self.main)
         low = QWidget()
-        low.setFixedWidth(150)
         h = QHBoxLayout(low)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(6)
         self.edit = button("편집", lambda: win.open_editor(play))
         self.copy = button("글 복사", self._copy, tip="소개 글을 복사해요")
-        low.setFixedHeight(self.edit.sizeHint().height())
+        room = self.edit.sizeHint().width() + h.spacing() + self.copy.sizeHint().width()
+        low.setFixedSize(max(150, room), self.edit.sizeHint().height())
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(10)
@@ -111,49 +91,40 @@ class PlayRow(QWidget):
             bits.append(f"{float(r.get('acc') or 0):.2f}%")
             bits.append(f"{r.get('max', 0)}x")
         elif not p.has_stats:
-            bits.append("따로 녹화한 영상")
+            bits.append(tr("따로 녹화한 영상"))
         if not p.heard:
-            bits.append("히트 사운드 없음")
-        bits.append(p.created[5:16].replace("-", "/").replace("T", " "))
+            bits.append(tr("히트 사운드 없음"))
+        when = QDateTime.fromString(p.created, Qt.DateFormat.ISODate)
+        bits.append(QLocale(lang.now()).toString(when, DATES[lang.now()]))
         return "  ·  ".join(bits)
 
     def refresh(self) -> None:
-        st = self.win.ctl.jobs.get(self.play.id)
+        ctl, play = self.win.ctl, self.play
+        st = ctl.jobs.get(play.id)
         state = st["state"] if st else ""
         working = state in ("wait", "work")
         self.bar.setVisible(working)
         self.edit.setVisible(not working)
         self.copy.setVisible(not working)
-        self.main.setToolTip("")
         if working:
             self.bar.setValue(int(st["p"] * 100))
-            self.main.setText("취소")
-        elif state == "fail":
-            self.main.setText("다시 만들기")
-            self.main.setToolTip(st["error"])
-        elif self.play.made and os.path.isdir(self.play.made):
-            self.main.setText("폴더 열기")
+            text, self._do = "취소", lambda: ctl.cancel_make(play.id)
+        elif state != "fail" and play.made and os.path.isdir(play.made):
+            text, self._do = "폴더 열기", lambda: open_path(play.made)
         else:
-            self.main.setText("릴스로 제작")
-
-    def _make(self) -> None:
-        text = self.main.text()
-        if text == "취소":
-            self.win.ctl.cancel_make(self.play.id)
-        elif text == "폴더 열기":
-            open_path(self.play.made)
-        else:
-            self.win.ctl.make(self.play)
+            text, self._do = "다시 만들기" if state == "fail" else "릴스로 제작", lambda: ctl.make(play)
+        self.main.setText(tr(text))
+        self.main.setToolTip(tr_error(st["error"]) if state == "fail" else "")
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText(self.play.intro)
-        self.copy.setText("복사됨")
-        QTimer.singleShot(1200, self, lambda: self.copy.setText("글 복사"))
+        self.copy.setText(tr("복사됨"))
+        QTimer.singleShot(1200, self, lambda: self.copy.setText(tr("글 복사")))
 
     def contextMenuEvent(self, e) -> None:
         m = QMenu(self)
-        m.addAction("릴스로 다시 제작", lambda: self.win.ctl.make(self.play))
-        m.addAction("녹화 원본 폴더 열기", lambda: open_path(self.play.dir))
+        m.addAction(tr("릴스로 다시 제작"), lambda: self.win.ctl.make(self.play))
+        m.addAction(tr("녹화 원본 폴더 열기"), lambda: open_path(self.play.dir))
         m.exec(e.globalPos())
 
 
@@ -166,9 +137,9 @@ class MainWindow(QWidget):
         self._quitting = False
         self._told = False
         self.setObjectName("root")
-        self.setWindowTitle(APP_TITLE)
+        say(self, APP_TITLE, "setWindowTitle")
         self.setWindowIcon(app_icon())
-        self.resize(560, 620)
+        self.resize(600, 640)
         self.setMinimumSize(460, 380)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
@@ -186,7 +157,7 @@ class MainWindow(QWidget):
         h.addWidget(self.dot)
         self.state = label("", wrap=True)
         h.addWidget(self.state, 1)
-        self.connect_btn = button("게임에 연결하기", self.connect_game, "primary")
+        self.connect_btn = button("", self.connect_game, "primary")
         h.addWidget(self.connect_btn)
         v.addWidget(box)
 
@@ -212,11 +183,10 @@ class MainWindow(QWidget):
         v.addLayout(foot)
 
         self.tray = QSystemTrayIcon(app_icon(), self)
-        self.tray.setToolTip(APP_TITLE)
         menu = QMenu()
-        menu.addAction("열기", self.show_front)
+        say(menu.addAction("", self.show_front), "열기")
         menu.addSeparator()
-        menu.addAction("종료", self.quit)
+        say(menu.addAction("", self.quit), "종료")
         self._menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda r: r != QSystemTrayIcon.ActivationReason.Context and self.show_front())
@@ -225,7 +195,7 @@ class MainWindow(QWidget):
         ctl.plays_changed.connect(self.reload)
         ctl.status_changed.connect(self.refresh_status)
         ctl.make_changed.connect(lambda i: i in self.rows and self.rows[i].refresh())
-        ctl.notify.connect(lambda a, b: self.tray.showMessage(a, b, app_icon()))
+        ctl.notify.connect(lambda a, b: self.tray.showMessage(tr(a), tr_error(b), app_icon()))
         ctl.server.show_requested.connect(self.show_front)
         self.reload()
         self.refresh_status()
@@ -249,14 +219,23 @@ class MainWindow(QWidget):
         need = not linked and not self.ctl.server.connected
         if need:
             kind = "error" if self.ctl.settings.game_dir else "off"
-            text = ("ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요."
-                    if self.ctl.settings.game_dir else "ENSO 가 깔린 폴더를 골라 주세요.")
+            text = tr("ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요."
+                      if self.ctl.settings.game_dir else "ENSO 가 깔린 폴더를 골라 주세요.")
         self.connect_btn.setVisible(need)
-        self.connect_btn.setText("게임에 연결하기" if self.ctl.settings.game_dir else "폴더 고르기")
+        self.connect_btn.setText(tr("게임에 연결하기" if self.ctl.settings.game_dir else "폴더 고르기"))
         self.dot.set(kind)
         self.state.setText(text)
         self.tray.setIcon(app_icon(kind == "rec"))
-        self.tray.setToolTip(f"{APP_TITLE}\n{text}")
+        self.tray.setToolTip(f"{tr(APP_TITLE)}\n{text}")
+
+    def change_language(self) -> None:
+        """열려 있는 창의 글을 고른 언어로 바꾼다."""
+        QApplication.setApplicationDisplayName(tr(APP_TITLE))
+        retranslate()
+        self.reload()
+        self.refresh_status()
+        for w in self.editors:
+            w.refresh_texts()
 
     def show_front(self) -> None:
         self.showNormal()
@@ -265,13 +244,13 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------ 연결
     def choose_game_dir(self) -> bool:
-        d = QFileDialog.getExistingDirectory(self, "ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)",
+        d = QFileDialog.getExistingDirectory(self, tr("ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)"),
                                              self.ctl.settings.game_dir)
         if not d:
             return False
         d = os.path.normpath(d)
         if not os.path.isfile(os.path.join(d, link.EXE)):
-            QMessageBox.warning(self, APP_TITLE, "그 폴더에는 enso.exe 가 없어요.")
+            tell(self, tr("그 폴더에는 enso.exe 가 없어요."), False)
             return False
         self.ctl.settings.game_dir = d
         self.ctl.settings.save()
@@ -283,19 +262,19 @@ class MainWindow(QWidget):
         if not s.game_dir and not self.choose_game_dir():
             return
         if not link.write_script(s.start_with_game, s.show_dp):
-            QMessageBox.information(self, APP_TITLE, "ENSO 를 한 번 켰다 끈 다음 다시 눌러 주세요.")
+            tell(self, tr("ENSO 를 한 번 켰다 끈 다음 다시 눌러 주세요."))
             return
         if link.set_link(s.game_dir, True):
-            QMessageBox.information(self, APP_TITLE, "연결했어요. ENSO 가 켜져 있으면 껐다 켜 주세요.")
+            tell(self, tr("연결했어요. ENSO 가 켜져 있으면 껐다 켜 주세요."))
         else:
-            QMessageBox.warning(self, APP_TITLE, "연결하지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.")
+            tell(self, tr("연결하지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요."), False)
         self.refresh_status()
 
     def disconnect_game(self) -> None:
         if link.set_link(self.ctl.settings.game_dir, False):
-            QMessageBox.information(self, APP_TITLE, "연결을 끊었어요. 게임은 원래대로예요.")
+            tell(self, tr("연결을 끊었어요. 게임은 원래대로예요."))
         else:
-            QMessageBox.warning(self, APP_TITLE, "연결을 끊지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.")
+            tell(self, tr("연결을 끊지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요."), False)
         self.refresh_status()
 
     # ------------------------------------------------------------ 창 열기
@@ -317,9 +296,12 @@ class MainWindow(QWidget):
         d = ImportDialog(self.ctl, self)
         if d.exec() == QDialog.DialogCode.Accepted and d.play is not None:
             self.open_editor(d.play)
+        d.deleteLater()
 
     def open_settings(self) -> None:
-        SettingsDialog(self).exec()
+        d = SettingsDialog(self)
+        d.exec()
+        d.deleteLater()
 
     # ------------------------------------------------------------ 닫기
     def closeEvent(self, e: QCloseEvent) -> None:
@@ -332,7 +314,7 @@ class MainWindow(QWidget):
         self.hide()
         if not self._told:
             self._told = True
-            self.tray.showMessage(APP_TITLE, "작업 표시줄에서 계속 켜져 있어요. 끄려면 아이콘 오른쪽 클릭 > 종료",
+            self.tray.showMessage(tr(APP_TITLE), tr("작업 표시줄에서 계속 켜져 있어요. 끄려면 아이콘 오른쪽 클릭 > 종료"),
                                   app_icon())
 
     def quit(self) -> None:
@@ -348,7 +330,7 @@ class SettingsDialog(QDialog):
     def __init__(self, win: MainWindow):
         super().__init__(win)
         self.win, self.s = win, win.ctl.settings
-        self.setWindowTitle("설정")
+        self.setWindowTitle(tr("설정"))
         whole = QVBoxLayout(self)
         whole.setContentsMargins(20, 18, 20, 18)
         whole.setSpacing(14)
@@ -363,12 +345,20 @@ class SettingsDialog(QDialog):
             box.setLayout(col)
             col.setContentsMargins(0, 0, 0, 0)
             two.addWidget(box)
+        row = QHBoxLayout()
+        row.addWidget(label("언어 (Language)", "muted"))
+        self.lang = QComboBox()
+        for code, name in lang.LANGS.items():
+            self.lang.addItem(name, code)
+        self.lang.setCurrentIndex(self.lang.findData(lang.now()))
+        row.addWidget(self.lang, 1)
+        v.addLayout(row)
         self.dp = self._check(v, "게임 화면에 실시간 DP 보이기", self.s.show_dp)
         self.auto = self._check(v, "ENSO 를 켜면 이 프로그램도 같이 켜기", self.s.start_with_game)
         self.folder = self._check(v, "릴스를 다 만들면 폴더 열기", self.s.open_folder)
         self.level = self._check(v, "소리 크기를 다른 릴스와 비슷하게 맞추기", self.s.level_sound)
         self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게", self.s.screen_capture)
-        self.screen_cap.setToolTip("대신 창 위에 뜬 알림도 같이 찍혀요")
+        self.screen_cap.setToolTip(tr("대신 창 위에 뜬 알림도 같이 찍혀요"))
         self.screen_cap.setVisible(shows_border() or self.s.screen_capture)
         lay = Layout.from_dict(self.s.layout)
         self.back, self.rear = BackdropBox(lay), RearBox(lay)
@@ -386,7 +376,7 @@ class SettingsDialog(QDialog):
         v.addLayout(row)
         v.addWidget(label("소개 글에 넣을 아이디 (비우면 레벨 도구에 저장한 것)", "muted"))
         self.handle = QLineEdit(self.s.handle)
-        self.handle.setPlaceholderText(self.s.intro_handle() or "@아이디")
+        self.handle.setPlaceholderText(self.s.intro_handle() or tr("@아이디"))
         v.addWidget(self.handle)
         v.addWidget(label("게임 연결", "muted"))
         row = QHBoxLayout()
@@ -412,16 +402,16 @@ class SettingsDialog(QDialog):
 
     @staticmethod
     def _check(v, text: str, on: bool) -> QCheckBox:
-        c = QCheckBox(text)
+        c = say(QCheckBox(), text)
         c.setChecked(on)
         v.addWidget(c)
         return c
 
     def _show_link(self) -> None:
         on = link.is_linked(self.s.game_dir)
-        self.where.setText((f"{'연결됨' if on else '연결 안 됨'}\n{self.s.game_dir}") if self.s.game_dir
-                           else "ENSO 폴더를 아직 못 찾았어요")
-        self.link_btn.setText("연결 끊기" if on else "연결하기")
+        self.where.setText(f"{tr('연결됨' if on else '연결 안 됨')}\n{self.s.game_dir}" if self.s.game_dir
+                           else tr("ENSO 폴더를 아직 못 찾았어요"))
+        self.link_btn.setText(tr("연결 끊기" if on else "연결하기"))
 
     def _toggle_link(self) -> None:
         if link.is_linked(self.s.game_dir):
@@ -435,13 +425,13 @@ class SettingsDialog(QDialog):
         self._show_link()
 
     def _pick_out(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "릴스를 저장할 폴더", self.out.text())
+        d = QFileDialog.getExistingDirectory(self, tr("릴스를 저장할 폴더"), self.out.text())
         if d:
             self.out.setText(os.path.normpath(d))
 
     def _find(self) -> None:
         self.win.ctl.find_again()
-        QMessageBox.information(self, APP_TITLE, "ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요.")
+        tell(self, tr("ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요."))
 
     def _log(self) -> None:
         path = os.path.join(paths.config_dir(), "log.txt")
@@ -450,6 +440,8 @@ class SettingsDialog(QDialog):
 
     def accept(self) -> None:
         s = self.s
+        s.lang, before = self.lang.currentData(), lang.now()
+        lang.use(s.lang)
         s.show_dp, s.start_with_game = self.dp.isChecked(), self.auto.isChecked()
         s.open_folder, s.level_sound = self.folder.isChecked(), self.level.isChecked()
         s.out_dir = self.out.text().strip() or paths.default_out_dir()
@@ -472,11 +464,13 @@ class SettingsDialog(QDialog):
         if link.is_linked(s.game_dir):
             link.write_script(s.start_with_game, s.show_dp)
         super().accept()
+        if s.lang != before:
+            self.win.change_language()
 
 
 def error_box(text: str) -> None:
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, APP_TITLE, 0x10)
+        ctypes.windll.user32.MessageBoxW(None, text, tr(APP_TITLE), 0x10)
     else:
         print(text, file=sys.stderr)

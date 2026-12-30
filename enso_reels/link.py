@@ -10,6 +10,7 @@ import os
 import sys
 
 from . import paths
+from .lang import tr
 from .server import PORT
 
 EXE = "enso.exe"
@@ -96,6 +97,11 @@ def _own_command() -> str:
     return sys.executable if getattr(sys, "frozen", False) else ""
 
 
+def texts() -> dict:
+    """게임 안에 보일 글 (프로그램이 꺼져 있을 때도 고른 언어로 나오게 설정에 같이 적는다)."""
+    return {"make": tr("방금 플레이 릴스로 제작"), "work": tr("릴스 만드는 중…"), "off": tr("릴스 프로그램이 꺼져 있어요")}
+
+
 def write_script(start_with_game: bool = True, show_dp: bool = True, port: int = PORT) -> bool:
     """사용자 폴더의 .gd 와 설정을 이 프로그램 것과 똑같이 맞춘다. 게임을 한 번도 안 켰으면(폴더가 없으면) False."""
     folder = paths.game_user_dir()
@@ -106,7 +112,7 @@ def write_script(start_with_game: bool = True, show_dp: bool = True, port: int =
         code = f.read()
     _write_if_new(os.path.join(folder, SCRIPT), code)
     cfg = {"port": port, "exe": _own_command().replace("\\", "/"), "autostart": bool(start_with_game),
-           "dp": bool(show_dp)}
+           "dp": bool(show_dp), "texts": texts()}
     _write_if_new(os.path.join(folder, CONFIG), json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
     return True
 
