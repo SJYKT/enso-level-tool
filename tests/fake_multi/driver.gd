@@ -64,11 +64,26 @@ func make_room() -> void:
 	await until("친구가 들어옴", func(): return m._players().size() == 2, 90)
 
 
+func key(code: int, letter := 0) -> void:         # 진짜 키보드처럼
+	for down in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = code
+		ev.unicode = letter if down else 0
+		ev.pressed = down
+		Input.parse_input_event(ev)
+		await get_tree().process_frame
+
+
 func join() -> void:
 	while not FileAccess.file_exists("user://code.txt"):
 		await sleep(0.1)
-	m._code_edit.text = "방 " + FileAccess.get_file_as_string("user://code.txt")
-	m._join()
+	m._open_btn.pressed.emit()
+	await until("입력 칸이 보임", func(): return m._code_edit.is_visible_in_tree(), 5)
+	m._code_edit.text = ""
+	m._code_edit.edit()
+	for ch in "방 " + FileAccess.get_file_as_string("user://code.txt"):
+		await key(ch.unicode_at(0), ch.unicode_at(0))
+	await key(KEY_ENTER)
 	await until("방에 들어감", func(): return m._online, 60)
 
 

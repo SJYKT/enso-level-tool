@@ -1278,6 +1278,9 @@ func _build_menu() -> void:
 	if Time.get_unix_time_from_system() - float(cfg.get("at", 0.0)) < 1800.0:
 		_code_edit.text = str(cfg.get("room", ""))      # 게임이 꺼졌다 켜졌으면 하던 방 번호
 	_code_edit.text_submitted.connect(func(_t): _join())
+	_code_edit.focus_exited.connect(func():            # 게임의 화면 키보드가 Enter 를 먼저 가로채고 칸에서 나가게 해서, 위의 신호가 안 온다
+		if Input.is_key_pressed(KEY_ENTER):
+			_join())
 	h.add_child(_code_edit)
 	h.add_child(_button("들어가기", _join))
 	_ui["make"] = _button("새 방 만들기", func(): _leave() if _want else _connect_room(""), true)
