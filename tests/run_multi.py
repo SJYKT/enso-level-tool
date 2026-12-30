@@ -4,6 +4,7 @@ python tests/run_multi.py               전부
 python tests/run_multi.py give slow     가짜 게임 두 개로 하는 시험 중에서 고른 것만, 기록까지 보여 준다
 python tests/run_multi.py setup         받기만 한다. 그다음부터는 인터넷 없이 된다
 python tests/run_multi.py live          올라가 있는 진짜 서버로 (저장소의 서버와 버전이 같을 때만)
+python tests/run_multi.py friend 123456 진짜 ENSO 로 만든 방에 가짜 친구가 들어가서 같이 친다 (혼자서 확인할 때)
 
 받은 것은 .tools 와 enso_multi/server/node_modules 에 있다. 다른 Godot 을 쓰려면 환경 변수 GODOT 에 적는다."""
 import importlib.util
@@ -127,10 +128,23 @@ def live(exe):
     return step("두 게임, 진짜 서버", pair(exe, "--server", url, "-v", "play", "keep", "crash", "give", "ca"), show=True)
 
 
+def friend(exe, code, version="0.7.1"):
+    sys.path.insert(0, ROOT)
+    from enso_multi import link
+    with tempfile.TemporaryDirectory(prefix="enso_friend_", ignore_cleanup_errors=True) as home:
+        os.environ.update(APPDATA=home, XDG_DATA_HOME=home)
+        link.write_script(lang="ko")
+        with open(os.path.join(link.game_user_dir(), "code.txt"), "w") as f:
+            f.write(code)
+        return not subprocess.run([exe, "--headless", "--path", os.path.join(ROOT, "tests", "fake_multi"), "--", "friend", "bot", version]).returncode
+
+
 def main(what):
     exe = setup()
     if what == ["setup"]:
         return True
+    if what[:1] == ["friend"]:
+        return friend(exe, *what[1:])
     check_local()
     if what == ["live"]:
         return live(exe)

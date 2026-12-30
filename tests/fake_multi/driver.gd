@@ -9,7 +9,7 @@ var args := []
 func _ready() -> void:
 	args = OS.get_cmdline_user_args()
 	m = get_node("/root/EnsoMulti")
-	m._name_edit.text = "방장" if args[0] == "host" else "친구"
+	m._name_edit.text = "방장" if args[0] == "host" else ("가짜 친구" if args[1] == "bot" else "친구")
 	await until("목록 화면", func(): return m._where == m.LIST_SCENE)
 	await call("%s_%s" % [args[1], args[0]])
 	print("DONE")
@@ -100,10 +100,11 @@ func join() -> void:
 	await until("방에 들어감", func(): return m._online, 60)
 
 
-func start() -> void:
-	await until("모두 준비", func(): return m._all_ready(), 60)
-	await sleep(0.3)
-	m._send({"t": "start"})
+func start() -> void:                      # 곡을 막 바꿨으면 준비가 풀린 소식이 아직 안 왔을 수 있어서, 시작될 때까지 누른다
+	await until("모두 준비하고 시작", func():
+		if m._all_ready():
+			m._send({"t": "start"})
+		return m._room.get("phase") != "lobby", 60)
 
 
 func ready_up() -> void:
@@ -362,6 +363,29 @@ func give_friend() -> void:
 	await until("방장이던 사람이 나감", func(): return m._run != 0 and m._scores[1]["state"] == "gone", 40)
 	await result()
 	check("나간 사람도 순위에", row(0).begins_with("1  친구") and row(1) == "2  방장 나갔어요")
+
+
+# ------------------------------------------------------------ 가짜 친구: 들어가서, 곡을 고르면 준비하고 같이 친다. 혼자 남으면 끝.
+# 진짜 ENSO 로 만든 방에도 들어간다: python tests/run_multi.py friend 방번호
+func bot_host() -> void:
+	await make_room()
+	for f in ["hard", "easy"]:
+		pick("user://levels/One/%s.enso" % f)
+		await start()
+		await result()
+		await lobby()
+
+
+func bot_friend() -> void:
+	if args.size() > 2:
+		ProjectSettings.set_setting("application/config/version", args[2])     # 게임 버전이 방과 같아야 들어간다
+	await join()
+	while m._players().size() > 1:
+		if m._where == m.LIST_SCENE and m._path != "" and not m._is_host() and not m._ready_on:
+			m._toggle_ready()
+		elif m._where == m.WIN_SCENE and not m._rank.is_empty():
+			m._go_list()
+		await sleep(0.5)
 
 
 # ------------------------------------------------------------ 시작을 기다리다 오래 끊기면 혼자 시작하고, 나중에 결과가 합쳐진다

@@ -24,10 +24,10 @@ def test_install_and_remove(tmp_path, monkeypatch):
     os.makedirs(link.game_user_dir())
     cfg = os.path.join(link.game_user_dir(), link.CONFIG)
     with open(cfg, "w", encoding="utf-8") as f:
-        json.dump({"name": "상준", "server": "old"}, f)
+        json.dump({"name": "이름", "server": "old"}, f)
     assert link.set_link(str(game), True, lang="en") and link.is_linked(str(game))
     with open(cfg, encoding="utf-8") as f:
-        assert json.load(f) == {"name": "상준", "server": link.SERVER, "lang": "en"}
+        assert json.load(f) == {"name": "이름", "server": link.SERVER, "lang": "en"}
     script = os.path.join(link.game_user_dir(), link.SCRIPT)
     assert link.is_current()
     with open(script, "a", encoding="utf-8") as f:              # 옛 버전이 들어 있으면 알아챈다
@@ -46,6 +46,20 @@ def test_install_and_remove(tmp_path, monkeypatch):
 def test_versions_match():
     with open(link.script_source(), encoding="utf-8") as f:
         assert re.search(r'const VERSION := "(.+)"', f.read())[1] == __version__
+
+
+def test_documents_are_current():
+    """STATUS.md 와 DESIGN.md 는 다음에 일하는 AI 가 믿고 시작하는 글이라, 코드와 달라지면 여기서 걸린다."""
+    def read(*path):
+        with open(os.path.join(os.path.dirname(app.__file__), *path), encoding="utf-8") as f:
+            return f.read()
+    status, design, server = read("STATUS.md"), read("DESIGN.md"), read("server", "src", "index.js")
+    assert re.search(r"^\| 프로그램 \| (\S+) ", status, re.M)[1] == re.search(r"^- (\S+) ", status.split("## 버전마다 한 일")[1], re.M)[1] == __version__
+    assert re.search(r"^\| 서버 코드 \| (\S+) ", status, re.M)[1] == re.search(r'const VERSION = "(.+)"', server)[1]
+    messages = {a or b for a, b in re.findall(r'case "(\w+)":|\bt: "(\w+)"', server)}
+    situations = set(re.findall(r"^func (\w+)_host\(", read("..", "tests", "fake_multi", "driver.gd"), re.M))
+    assert len(messages) > 10 and len(situations) > 5
+    assert [x for x in messages | situations if f"`{x}`" not in design] == []
 
 
 HANGUL = re.compile("[가-힣]")

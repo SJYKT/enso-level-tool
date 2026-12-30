@@ -1,7 +1,8 @@
 """가짜 게임 두 개를 켜서 같이 하기를 처음부터 끝까지 해 본다 (연결 스크립트 + 서버).
 
 python tests/multi_pair.py --godot GODOT [--server wss://…] [시나리오…]
---server 가 없으면 ws://127.0.0.1:8787 (npx wrangler dev) 을 쓰고, 게임과 서버 사이에서 줄을 끊고 느리게 한다."""
+--server 가 없으면 ws://127.0.0.1:8787 (npx wrangler dev) 을 쓰고, 게임과 서버 사이에서 줄을 끊고 느리게 한다.
+보통은 run_multi.py 가 서버까지 켜고 이것을 부른다."""
 import argparse
 import asyncio
 import json
@@ -17,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "crash", "hole", "give", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "crash", "hole", "give", "bot", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
