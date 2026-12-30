@@ -578,6 +578,74 @@ func solo_friend() -> void:
 	check("혼자서도 순위가 옴", m._rank.size() == 1 and m._record["rank"].size() == 1)
 
 
+func difficulty_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("기준 채보 선택", func(): return m._path != "")
+	check("난이도 버튼", m._ui.has("difficulty"))
+	await until("친구는 easy로 준비", func(): return m._all_ready() and m._diff_name(2) == "easy")
+	check("방장 기본 난이도 유지", m._diff_name(1) == "hard" and m._play_path() == m._path)
+	m._start_ready()
+	await difficulty_round(true)
+	await until("친구 복귀", func(): return m._messages.get_parsed_text().contains("again"))
+	pick("user://levels/One/fast.enso")
+	await until("다른 음원으로 전환", func(): return m._path.ends_with("fast.enso"))
+	check("다른 곡은 선택을 초기화", m._diff_picks.is_empty() and m._diff_name(2) == "fast")
+	await sleep(1.0)
+
+
+func difficulty_friend() -> void:
+	await join()
+	await until("채보가 왔다", func(): return m._path != "", 45)
+	check("같은 음원의 다른 표지도 전송", FileAccess.file_exists("user://levels/One/easy.enso") and FileAccess.file_exists("user://levels/One/easy.png"))
+	check("같은 내용이라도 다른 MP3이면 제외", not FileAccess.file_exists("user://levels/One/copy.enso") and not FileAccess.file_exists("user://levels/One/fast.enso"))
+	await until("내 난이도 선택 가능", func(): return m._ui["difficulty"].is_visible_in_tree() and not m._ui["difficulty"].disabled)
+	m._ui["difficulty"].pressed.emit()
+	await until("두 난이도만 표시", func(): return m._ui["diff_rows"].get_child_count() == 2)
+	m._ui["diff_rows"].get_child(1).pressed.emit()
+	await until("난이도 반영", func(): return m._play_path().ends_with("easy.enso"))
+	await until("곡 정보에 내 난이도", func(): return m._ui["info"].text.contains("easy"))
+	m._toggle_ready()
+	await difficulty_round(false)
+	m._tell({"chat":"again"})
+	await until("친구도 다른 곡", func(): return m._path.ends_with("fast.enso"))
+	check("선택지 한 개면 숨김", not m._ui["difficulty"].visible)
+
+
+func difficulty_round(host: bool) -> void:
+	await until("각자 난이도로 시작", func(): return m._where == m.GAME_SCENE and not m._hold)
+	check("실제 플레이 채보", Global.current_chart.chart_path.ends_with("hard.enso" if host else "easy.enso"))
+	check("10초부터, 9.999초는 제외", m._gaps([10000,19999,29999], 31000) == [Vector2i(0,10000),Vector2i(19999,29999)])
+	await until("공통 도입부", func(): return m._ui["skip"].visible and m._offer == Vector2i(0,12000))
+	if host:
+		await key(KEY_SPACE)
+		await key(KEY_SPACE)
+		await sleep(0.15)
+		check("혼자 두 번 눌러도 이동 안 함", m._votes.size()==1 and BgMusic.position_ms < 3000)
+		m._tell({"chat":"voted"})
+	else:
+		await until("다른 한 사람만 찬성", func(): return m._messages.get_parsed_text().contains("voted") and m._votes.size()==1)
+		m._ui["skip"].pressed.emit()
+	await until("첫 노트보다 2초 앞", func(): return BgMusic.position_ms >= 10000 and BgMusic.position_ms < 10500)
+	check("음악과 영상 같이 이동", BgMusic.seeks.size() == 1 and get_tree().current_scene.get_node("VideoStreamPlayer").stream_position >= 10.0)
+	await until("두 번째 구간은 새 투표", func(): return m._ui["skip"].visible and m._offer == Vector2i(16000,30000) and m._votes.is_empty())
+	if host:
+		m._on_message({"t":"files","from":2,"skip":"yes","run":m._run,"lo":0,"hi":12000})
+		check("직전 구간 표는 무시", m._votes.is_empty())
+		await sleep(0.20)
+		m._ui["skip"].pressed.emit()
+	else:
+		await until("재투표", func(): return m._votes.size()==1)
+		await key(KEY_SPACE)
+	await until("중간 구간도 함께 이동", func(): return BgMusic.position_ms >= 28000 and BgMusic.seeks.size()==2)
+	await until("완주", func(): return m._result.visible and m._rank.size()==2 and m._record.detail.size()==2)
+	var game: Dictionary = m._read_session(m.cfg["session"])["games"][0]
+	check("저장된 난이도", game["diffs"] == {"1":"hard","2":"easy"})
+	for i in 2:
+		check("결과에 난이도", row(i).contains(game["diffs"][str(int(m._rank[i]["id"]))]))
+	await lobby()
+
+
 func personal_host() -> void:
 	m._connect_room("")
 	await until("혼자 방에 입장", func(): return m._is_host())

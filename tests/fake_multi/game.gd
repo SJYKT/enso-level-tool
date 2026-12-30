@@ -1,6 +1,13 @@
 extends Control
 # 시작 애니메이션이 끝나면 곡이 나오고, 노트를 0.1초에 하나씩 친다. 다 치면 클리어 화면으로.
 
+class Video extends Control:
+	var stream_position := 0.0
+
+	func is_playing() -> bool:
+		return true
+
+
 var seed_ := 0
 
 
@@ -10,9 +17,23 @@ func _ready() -> void:
 	print("VIDEO ", chart.get_video_background())
 	var wav := AudioStreamWAV.new()
 	wav.data = PackedByteArray([0, 0, 0, 0])
+	var breaks := OS.get_cmdline_user_args()[1] == "difficulty"
+	if breaks:
+		wav.mix_rate = 8000
+		var silence := PackedByteArray()
+		silence.resize(40 * wav.mix_rate)
+		wav.data = silence
+		var video := Video.new()
+		video.name = "VideoStreamPlayer"
+		add_child(video)
 	BgMusic.stream = wav                 # 게임은 로딩이 끝나면 곡을 넣어 둔다
 	await %animator.animation_finished
 	print("START %.3f" % Time.get_unix_time_from_system())
+	if breaks:
+		BgMusic.play()
+		while BgMusic.position_ms < 28200:
+			await get_tree().process_frame
+		BgMusic.stop()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(OS.get_cmdline_user_args()[0])
 	for i in chart.note_count():
