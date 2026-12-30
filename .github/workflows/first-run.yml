@@ -1,0 +1,39 @@
+name: First run check (temporary)
+on:
+  pull_request:
+    paths: [".github/workflows/first-run.yml", "tests/win_first_run.py"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  first:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pywinauto psutil
+      - name: The ZIP that was handed over (v0.4.0) and Godot
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $h = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; "User-Agent" = "enso-level-tool-ci" }
+          Invoke-WebRequest -Headers $h "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18198896435/zip" -OutFile reels.zip
+          Expand-Archive reels.zip -DestinationPath C:\dl
+          Get-ChildItem C:\dl -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+          $v = "4.8-stable"
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/$v/Godot_v${v}_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath C:\godot
+          Get-ChildItem C:\godot
+      - run: python tests/win_first_run.py C:\dl C:\godot\Godot_v4.8-stable_win64.exe
