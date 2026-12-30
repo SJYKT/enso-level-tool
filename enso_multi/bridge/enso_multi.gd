@@ -4,7 +4,7 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.10.0"
+const VERSION := "0.11.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
@@ -83,6 +83,10 @@ var _asked_diffs := false
 var _chosen_info := {}             # 대기실에 내 채보의 난이도와 별을 표시한다.
 var _audio_id := ""
 var _host_audio := ""
+var _audio_until := 0
+var _wait_ready := false
+var _checks := {}
+var _sent_step := ""
 var _ready_on := false             # 서버가 아는 내 준비
 var _ready_said := false           # 내가 마지막으로 말한 준비
 var _room_name := ""
@@ -113,6 +117,13 @@ var _speed := 1.0                  # 방장이 적용한 배속
 # ---- 레벨 주고받기
 var _dl := {}                      # 받는 중인 레벨
 var _give := {}                    # 해시 → 보낼 파일 목록
+var _preview := {}                 # 다음 한 곡의 파일 목록만 미리 받는다.
+var _ticket := 0
+var _retries := 0
+var _stage := "idle"
+var _report_run := 0
+var _bytes_received := 0
+var _last_rate := 0
 var _queue := []                   # 보낼 조각 [받을 사람, 해시, 파일, 위치, 크기]
 
 # ---- 경기
@@ -135,6 +146,12 @@ var _offer := Vector2i.ZERO        # 모두에게 공통인 구간만 제안한�
 var _votes := []
 var _voted := false
 var _jump_at := 0
+var _reservation := {}
+var _last_prepare := 0
+var _cancel_until := 0
+var _split := false
+var _restart_votes := []
+var _skip_events := []
 var _scores := {}                  # id → {name, s, c, a, state, off}, 끝난 사람은 + n: 판정 수, dp. state: playing, done, quit(그만둠), gone(방에서 나감)
 var _last_score := ""
 var _next_score := 0
@@ -228,6 +245,8 @@ func _process(_delta: float) -> void:
 	_net()
 	_get_tick()
 	_give_tick()
+	_preview_tick()
+	_audio_tick()
 	if get_tree().current_scene == null:
 		return
 	_watch_scene()
@@ -438,6 +457,7 @@ func _out_of_room() -> void:
 	_messages.clear()
 	_draw_lineup()
 	_give = {}
+	_preview = {}
 	_queue = []
 
 
@@ -572,6 +592,10 @@ func _on_message(d: Dictionary) -> void:
 				_queue_request(int(d.get("from", 0)), d)
 			elif d.has("skip"):
 				_on_skip(d)
+			elif d.has("check"):
+				_read_check(d)
+			elif d.has("peek"):
+				_read_preview(d)
 			elif d.has("diff_base"):
 				_read_diffs(d)
 			elif d.has("my_diff"):
@@ -617,8 +641,17 @@ func _on_room(d: Dictionary) -> void:
 	var previous := _players()
 	var all_ready := _all_ready()
 	var was_host := _is_host()
+	var host_changed: bool = _room.get("host") != d.get("host")
 	var from_off := bool(_player(int(_dl.get("from", 0))).get("off", false))
 	_room = d
+	if host_changed or previous.size() != _players().size() or _sync_queue or _players().any(func(p): return previous.any(func(old): return p["id"] == old["id"] and p.get("off") != old.get("off"))):
+		_sent_step = ""
+		if host_changed:
+			_host_audio = ""
+			_checks = {}
+			_audio_until = Time.get_ticks_msec() + 3500
+			if _is_host() and _path != "":
+				_audio_id = _audio_hash(_path)
 	var chart = d.get("chart")
 	var hash := str(chart.get("hash", "")) if chart is Dictionary else ""
 	var mine := _player(_me)
@@ -1113,6 +1146,10 @@ func _clear_diffs() -> void:
 	_asked_diffs = false
 	_audio_id = ""
 	_host_audio = ""
+	_audio_until = Time.get_ticks_msec() + 3500
+	_wait_ready = false
+	_checks = {}
+	_sent_step = ""
 	_ui["diff_menu"].hide()
 
 
@@ -1131,17 +1168,113 @@ func _siblings(path: String) -> Array:
 	return paths
 
 
+func _audio_hash(path: String) -> String:
+	if path == "":
+		return ""
+	var song: String = _media(path)["names"][1]
+	if song == "":
+		return ""
+	var audio := path.get_base_dir().path_join(song)
+	if FileAccess.file_exists(audio):
+		return FileAccess.get_sha256(audio)
+	return audio.sha256_text() if audio.begins_with("res://") and ResourceLoader.exists(audio) else ""
+
+
+func _audio_conflict() -> bool:
+	return not _is_host() and _path != "" and _host_audio != "" and _audio_id != _host_audio
+
+
+func _waiting_audio() -> bool:
+	return not _is_host() and _path != "" and _host_audio == "" and Time.get_ticks_msec() < _audio_until
+
+
+func _audio_tick() -> void:
+	if _solo or not _online or _path_hash == "" or _room.get("phase") != "lobby":
+		return
+	if _audio_conflict():
+		_wait_ready = false
+		if _ready_said:
+			_send_ready(false)
+	elif _wait_ready and not _waiting_audio() and _path != "":
+		_wait_ready = false
+		_toggle_ready()
+	var step := "missing" if _path == "" else "ok"
+	if _dl.has("bad"):
+		step = "error"
+	elif _audio_conflict():
+		step = "conflict"
+	elif _waiting_audio():
+		step = "checking"
+	elif _path != "" and not _is_host() and _host_audio == "":
+		step = "unknown"
+	elif _dl.get("from", 0) != 0:
+		step = "video" if _dl.get("in", false) else ("level" if _path == "" else "extras")
+	if _sent_step != step:
+		_sent_step = step
+		_tell({"check":step, "base":_path_hash, "audio":_audio_id, "version":VERSION})
+
+
+func _read_check(d: Dictionary) -> void:
+	var id := int(d.get("from", 0))
+	if _player(id).is_empty() or d.get("base") != _path_hash or _room.get("phase") != "lobby":
+		return
+	if d.get("check") == "retry":
+		_sent_step = ""
+		if _is_host():
+			_share_lineup(id)
+		return
+	_checks[id] = {"step":str(d["check"]), "audio":str(d.get("audio", "")), "version":str(d.get("version", "")).left(16)}
+
+
+func _check_step(id: int) -> String:
+	var info: Dictionary = _checks.get(id, {})
+	if id == _me:
+		return _sent_step
+	if _is_host() and _audio_id != "" and info.get("audio", "") != "" and info["audio"] != _audio_id:
+		return "conflict"
+	return str(info.get("step", ""))
+
+
+func _retry_checks() -> void:
+	if not _can_pick():
+		return
+	_sent_step = ""
+	_tell({"check":"retry", "base":_path_hash})
+	if _path != "":
+		_scan_diffs()
+	if _is_host():
+		_share_lineup()
+	if _dl.has("bad") or _path == "":
+		_get_stop()
+		_find_level()
+	elif not _is_host():
+		_asked_diffs = false
+		_request_extras()
+
+
+func _repair_audio() -> void:
+	if not _can_pick() or not _audio_conflict():
+		return
+	_wait_ready = false
+	_get_stop()
+	_preview = {}
+	_path = ""
+	_audio_id = ""
+	_variants = {}
+	_send_ready(false)
+	_get_level()
+	_dl["source"] = int(_room["host"])
+	_dl["repair"] = true
+
+
 func _scan_diffs() -> void:
 	_variants = {}
 	for path in _siblings(_path):
 		var key := FileAccess.get_sha256(path)
 		if key != "" and not _variants.has(key):
 			_variants[key] = path
-	var song: String = _media(_path)["names"][1]
-	var audio := _path.get_base_dir().path_join(song)
-	_audio_id = FileAccess.get_sha256(audio) if song != "" and FileAccess.file_exists(audio) else ""
-	if _audio_id == "" and song != "" and audio.begins_with("res://") and ResourceLoader.exists(audio):
-		_audio_id = audio.sha256_text()
+	_audio_id = _audio_hash(_path)
+	_sent_step = ""
 	if _is_host():
 		_give.erase(_path_hash)
 		_share_diffs()
@@ -1181,6 +1314,14 @@ func _read_diffs(d: Dictionary) -> void:
 	if d.get("last") != true:
 		return
 	_host_audio = str(d.get("audio", ""))
+	if _audio_conflict():
+		# 복구한 사본이 있으면 원본은 그대로 두고 그쪽을 고른다.
+		for path in _charts_in(LEVELS):
+			if path != _path and _length(path) == _length(_path) and FileAccess.get_sha256(path) == _path_hash and _audio_hash(path) == _host_audio:
+				_path = path
+				_scan_diffs()
+				_show_level()
+				break
 	var before := _play_path()
 	_diff_picks = {}
 	for p in _players():
@@ -1533,12 +1674,26 @@ func _toggle_ready() -> void:
 	if _path == "":
 		_get_stop()
 		_find_level()                  # 그사이에 레벨을 가져왔을 수도 있다
-	if _play_path() != "":
-		_send_ready(not _ready_on)
+	if _play_path() == "":
+		return
+	if _ready_on:
+		_wait_ready = false
+		_send_ready(false)
+		return
+	if _waiting_audio():
+		_wait_ready = true
+		return
+	_audio_id = _audio_hash(_path)
+	if not _audio_conflict() and _audio_id != "":
+		_send_ready(true)
 
 
 func _start_ready() -> void:
 	if _is_host() and _can_pick() and _all_ready() and _room["chart"]["hash"] == _path_hash:
+		var current := _audio_hash(_path)
+		if current == "" or current != _audio_id:
+			_scan_diffs()
+			return
 		_send({"t": "start"})
 
 
@@ -1546,7 +1701,7 @@ func _all_ready() -> bool:
 	if not _pending.is_empty() or not _same_mode() or not (_room.get("chart") is Dictionary) or _players().is_empty() or _play_path() == "":
 		return false
 	for p in _players():
-		if int(p.get("id", 0)) != _me and (not bool(p.get("ready", false)) or bool(p.get("off", false))):
+		if int(p.get("id", 0)) != _me and (not bool(p.get("ready", false)) or bool(p.get("off", false)) or _check_step(int(p["id"])) in ["conflict", "checking", "missing", "level"]):
 			return false
 	return true
 
@@ -1557,20 +1712,106 @@ func _call(o, m: String, default):
 
 # ============================================================ 레벨 보내기 (가진 사람)
 # 없는 사람이 목록을 부탁하고(ask), 조각을 하나씩 부탁하면(ask + f, o, n) 그만큼 보낸다. 서버는 넘기기만 한다.
+# 대기 중 다음 한 곡의 목록만 확인한다. 재생 중에는 파일을 읽지 않는다.
+func _preview_tick() -> void:
+	if _solo or not _online or _run != 0 or _room.get("phase") != "lobby":
+		return
+	if _lineup.is_empty() or _lineup[0]["hash"] == _path_hash:
+		_preview = {}
+		return
+	var first: Dictionary = _lineup[0]
+	var owner := int(first["owner"])
+	if _preview.get("hash") != first["hash"] or _preview.get("owner") != owner or _preview.get("id") != first["id"]:
+		_ticket += 1
+		_preview = {"hash":first["hash"], "owner":owner, "id":first["id"], "ticket":_ticket, "at":Time.get_ticks_msec()+350}
+	if not _dl.is_empty() or not _pending.is_empty() or not _preview.has("at") or Time.get_ticks_msec() < _preview["at"]:
+		return
+	if _player(owner).get("off", true):
+		return
+	_preview.erase("at")
+	if _local_chart(first["hash"], first["size"]) != "":
+		_preview["local"] = true
+	elif owner != _me:
+		_tell({"peek":true, "ticket":_preview["ticket"], "hash":first["hash"]}, owner)
+
+
+func _read_preview(d: Dictionary) -> void:
+	if _solo or _run != 0 or _room.get("phase") != "lobby" or _lineup.is_empty():
+		return
+	var first: Dictionary = _lineup[0]
+	var who := int(d.get("from", 0))
+	if d.get("hash") != first["hash"] or _player(who).is_empty():
+		return
+	if d.has("files"):
+		if not d.has("ticket") or first["id"] != _preview.get("id") or _preview.get("hash") != first["hash"]:
+			return
+		if who == first["owner"] and _collect_list(_preview, d) and not d["files"].is_empty() and d.has("name") and d.has("late"):
+			_preview["list"] = {"from":who, "hash":first["hash"], "files":d["files"], "name":d["name"], "late":d["late"]}
+		return
+	if first["owner"] != _me or int(d.get("ticket", 0)) <= 0:
+		return
+	var hash: String = first["hash"]
+	if not _give.has(hash):
+		var path := _local_chart(hash, first["size"])
+		if path == "":
+			return
+		_give[hash] = _list_files(path)
+	_send_list(who, hash, _give[hash], int(d["ticket"]), true)
+
+
 func _on_ask(d: Dictionary) -> void:
 	if _run != 0 and _where != WIN_SCENE:   # 결과를 보는 동안에는 다음 곡을 보낼 수 있다
 		return
 	var hash := str(d.get("hash", ""))
 	var to := int(d.get("from", 0))
+	if not _give.has(hash) and hash == _path_hash and _path != "":
+		_give[hash] = _list_files(_path)
 	if d.has("f") and _give.has(hash):
 		if _queue.size() < 256:
 			_queue.append([to, hash, int(d["f"]), int(d.get("o", 0)), int(d.get("n", 0))])
 		return
-	if not _give.has(hash) and hash == _path_hash and _path != "":
-		_give[hash] = _list_files(_path)
-	var g: Dictionary = _give.get(hash, {})
-	_log("send level to %d: %d files" % [to, g.get("files", []).size()])
-	_send({"t": "files", "to": to, "hash": hash, "name": g.get("name", ""), "files": g.get("files", []), "late": g.get("late", 0)})
+	_send_list(to, hash, _give.get(hash, {}), int(d.get("ticket", 0)))
+
+
+# 4096자 제한 안에서 파일 번호와 영상 시작 번호는 전체 목록 기준으로 유지한다.
+func _send_list(to: int, hash: String, g: Dictionary, ticket: int, peek := false) -> void:
+	var part := {"hash": hash, "name": g.get("name", ""), "files": [], "late": g.get("late", 0)}
+	if ticket > 0:
+		part.merge({"ticket": ticket, "page": 0})
+	if peek:
+		part["peek"] = true
+	for f in g.get("files", []):
+		part["files"].append(f)
+		if JSON.stringify(part).to_utf16_buffer().size() > 7800:
+			part["files"].pop_back()
+			if ticket == 0:
+				break
+			_tell(part, to)
+			part["page"] += 1
+			part["files"] = [f]
+	if ticket > 0:
+		part["last"] = true
+	_tell(part, to)
+
+
+func _collect_list(state: Dictionary, d: Dictionary) -> bool:
+	if not d.has("ticket"):
+		return not state.has("parts")
+	if d.get("ticket") != state.get("ticket") or not d.get("files") is Array:
+		return false
+	if d.get("page") == 0:
+		state["parts"] = []
+		state["page"] = 0
+		state["peer"] = d.get("from")
+	if not state.has("parts") or d.get("page") != state["page"] or d.get("from") != state["peer"]:
+		return false
+	state["parts"].append_array(d["files"])
+	state["page"] += 1
+	if not d.get("last"):
+		return false
+	d["files"] = state["parts"]
+	state.erase("parts")
+	return true
 
 
 # 보낼 파일 [이름, 크기, sha256]: 채보, 같은 노래를 쓰는 다른 난이도, 배경, 노래, 그리고 late 번째부터 영상
@@ -1589,12 +1830,9 @@ func _list_files(path: String) -> Dictionary:
 			if n == "" or seen.has(n) or not _safe(n) or not FileAccess.file_exists(dir.path_join(n)):
 				continue
 			if n == media[2]:
-				late.append([n, _length(dir.path_join(n)), ""])
+				late.append(_entry(dir, n))
 			else:
 				main.append(_entry(dir, n))
-		# 긴 이름이 많아도 채보와 그 채보가 쓰는 파일은 한 묶음으로 보낸다.
-		if JSON.stringify(files + main + videos + late).to_utf16_buffer().size() > 7400:
-			continue
 		for n in media:
 			seen[n] = true
 		files.append_array(main)
@@ -1666,13 +1904,28 @@ func _get_level() -> void:
 		return
 	_get_stop()
 	_dl = {"hash": _path_hash, "from": 0, "next": 0, "tries": 0, "need": [], "all": []}
+	_stage = "list"
+	if _path == "" and _preview.get("hash") == _path_hash and _preview.has("list") and not _player(_preview["owner"]).get("off", true):
+		_dl["cached"] = _preview["list"]
+		_preview = {}
 
 
 func _get_stop() -> void:
-	_dl = {}                          # 열어 둔 파일은 저절로 닫힌다. 받던 조각은 남아 있어서 다음에 이어 받는다
+	# 목록을 다시 읽을 때 마지막 조각까지 파일 길이에 반영돼야 한다.
+	_close_parts()
+	_dl = {}
+
+
+func _close_parts() -> void:
+	for f in _dl.get("need", []):
+		if f.get("file") is FileAccess:
+			f["file"].close()
+			f["file"] = null
 
 
 func _get_bad(why: String) -> void:
+	_close_parts()
+	_stage = "error"
 	_log("get: " + why)
 	_dl = {"hash": _dl["hash"], "bad": true}
 
@@ -1685,12 +1938,20 @@ func _get_tick() -> void:
 		_dl["at"] = now - 6000        # 돌아오면 곧 다시 부탁한다
 		return
 	if _dl["from"] == 0:
+		if _dl.has("cached"):
+			var manifest: Dictionary = _dl["cached"]
+			_dl.erase("cached")
+			_on_files(manifest)
+			return
 		if now >= _dl["next"]:
 			_dl["next"] = now + 6000
 			_dl["tries"] += 1
-			var source := int(_dl.get("source", 0))
+			var source := int(_room.get("host", 0)) if _dl.get("repair") else int(_dl.get("source", 0))
 			_dl.erase("source")
-			_send({"t": "ask", "hash": _dl["hash"], "to": source})
+			_ticket += 1
+			_dl["ticket"] = _ticket
+			_dl.erase("parts")
+			_send({"t": "ask", "hash": _dl["hash"], "ticket": _ticket, "to": source})
 		return
 	if _dl["fly"] > 0 and now - _dl["at"] > 8000:
 		_get_again()
@@ -1703,7 +1964,7 @@ func _get_tick() -> void:
 		chunk = mini(CHUNK, limit >> 2)
 	while _dl["from"] != 0 and _dl["fly"] < limit and _dl["k"] < need.size():
 		var f: Dictionary = need[_dl["k"]]
-		if f["late"] and _path == "":
+		if f["late"] and not _dl.get("in", false):
 			break
 		var n := mini(chunk, f["size"] - f["asked"])
 		if n <= 0:
@@ -1719,6 +1980,8 @@ func _get_tick() -> void:
 func _get_again() -> void:
 	if int(_dl.get("from", 0)) == 0:
 		return
+	_retries += 1
+	_close_parts()
 	for f in _dl["need"]:
 		f["asked"] = f["got"]
 	_dl.merge({"k": 0, "fly": 0, "win": MIN_WINDOW, "times": [], "at": Time.get_ticks_msec(), "tries": _dl["tries"] + 1}, true)
@@ -1731,44 +1994,55 @@ func _get_again() -> void:
 func _on_files(d: Dictionary) -> void:
 	if _dl.is_empty() or _dl.has("bad") or str(d.get("hash", "")) != _dl["hash"]:
 		return
+	if _dl["from"] != 0 or not _collect_list(_dl, d):
+		return
 	var list = d.get("files")
 	var from := int(d.get("from", 0))
 	if from == 0 or not (list is Array) or list.is_empty():     # 보낼 사람이 없거나 잠깐 끊겼다 → 조금 뒤에 다시
 		_dl.merge({"from": 0, "next": Time.get_ticks_msec() + 2000 * mini(_dl["tries"], 5)}, true)
-		return
-	if _dl["from"] != 0:
 		return
 	var name := _clean(str(d.get("name", "")))
 	var home := _path.get_base_dir() if _path != "" else ""     # 영상만 빠진 레벨이면 그 폴더에 채운다
 	var all := []
 	var need := []
 	var big := 0
-	var ok := home != ""
+	var ok := false
+	if home != "":
+		name = home.get_file()
+	# 긴 목록에서 파일마다 똑같은 20곳을 확인하면 채팅까지 기다리게 된다.
+	var folders := []
+	if home != "":
+		folders.append(home)
+	for j in 20:
+		var folder := _folder(name, j)
+		if folder != home and DirAccess.dir_exists_absolute(folder):
+			folders.append(folder)
 	for i in list.size():
 		var x = list[i]
 		if not (x is Array) or x.size() < 3 or not _safe(str(x[0])) or int(x[1]) <= 0:
 			continue
-		if home != "" and str(x[0]).get_extension().to_lower() == "enso":
-			if not str(x[2]) in _offered or FileAccess.file_exists(home.path_join(str(x[0]))):
-				continue
+		if home != "" and str(x[0]).get_extension().to_lower() == "enso" and str(x[2]) != _path_hash and not str(x[2]) in _offered:
+			continue
 		var f := {"i": i, "n": str(x[0]), "size": int(x[1]), "sha": str(x[2]), "late": i >= int(d.get("late", 999)), "got": 0, "asked": 0}
 		if f["late"] and f["size"] > MAX_VIDEO:
 			continue
-		f["src"] = _find_same(home, name, f)
+		f["src"] = _find_same(folders, f)
 		if not f["late"]:
 			big += f["size"]
 			ok = ok or f["sha"] == _dl["hash"] and f["n"].get_extension().to_lower() == "enso"
 		all.append(f)
 		if f["src"] == "":
-			f["part"] = TMP_DIR.path_join(("%s|%d|%s" % [f["n"], f["size"], f["sha"]]).md5_text())
-			f["got"] = mini(_length(f["part"]), f["size"]) if FileAccess.file_exists(f["part"]) else 0
+			f["part"] = TMP_DIR.path_join(("%s|%s|%d|%s" % [_path_hash, f["n"], f["size"], f["sha"]]).sha256_text())
+			# 옛 버전이 해시를 보내지 않은 영상은 처음부터 받는다.
+			if f["sha"] != "" and FileAccess.file_exists(f["part"]) and _length(f["part"]) <= f["size"]:
+				f["got"] = _length(f["part"])
 			f["asked"] = f["got"]
 			need.append(f)
 	if not ok or big > MAX_LEVEL:
 		_get_bad("can not use this list")
 		return
 	DirAccess.make_dir_recursive_absolute(TMP_DIR)
-	_dl.merge({"from": from, "name": name, "dir": home, "all": all, "need": need, "k": 0, "fly": 0, "win": MIN_WINDOW,
+	_dl.merge({"from": from, "name": name, "dir": "", "all": all, "need": need, "k": 0, "fly": 0, "win": MIN_WINDOW,
 		"times": [], "at": Time.get_ticks_msec(), "tries": 0, "tag": _tag(_dl["hash"]), "p": -1}, true)
 	_dl.erase("base")
 	_reset_rate()
@@ -1794,7 +2068,9 @@ func _on_chunk(raw: PackedByteArray) -> void:
 			_get_bad("can not write")
 			return
 		f["file"].seek(f["got"])
-	f["file"].store_buffer(raw.slice(16))
+	if not f["file"].store_buffer(raw.slice(16)):
+		_get_bad("write failed")
+		return
 	f["got"] += n
 	if f["got"] >= f["size"]:
 		f["file"].close()
@@ -1806,10 +2082,12 @@ func _on_chunk(raw: PackedByteArray) -> void:
 	elif took - _dl["base"] > 250:
 		_dl["win"] = maxi(_dl["win"] - CHUNK, MIN_WINDOW)
 	_dl["bytes"] += n
+	_bytes_received += n
 	var elapsed := now - int(_dl["since"])
 	if elapsed >= 500 or (_dl["fly"] == 0 and elapsed > 0):
 		var rate := float(_dl["bytes"]) * 1000 / elapsed
 		_dl["rate"] = lerpf(_dl["rate"], rate, 0.4) if _dl["rate"] > 0 else rate
+		_last_rate = roundi(_dl["rate"])
 		_dl["since"] = now
 		_dl["bytes"] = 0
 	_dl["at"] = now
@@ -1835,6 +2113,7 @@ func _get_step() -> void:
 			_dl["p"] = p
 			_send({"t": "get", "p": p})
 	if main_left:
+		_stage = "level" if _path == "" else "extras"
 		return
 	if not _dl.has("in"):
 		if not _install(false):
@@ -1842,34 +2121,35 @@ func _get_step() -> void:
 		_dl["in"] = true
 		if _dl["rate"] > 0 and _dl["p"] == 100:
 			_log("get: playable, %.0f KiB/s" % (_dl["rate"] / 1024))
+	_stage = "video" if late_left else "complete"
 	if not late_left and _install(true):
 		_log("get: done")
 		_dl = {}
+		_request_extras()
 
 
 func _get_percent() -> float:
 	var got := 0
 	var size := 0
+	var video := bool(_dl.get("in", false))
 	for f in _dl.get("need", []):
-		if f["late"] == (_path != ""):
+		if f["late"] == video:
 			got += f["got"]
 			size += f["size"]
 	return 100.0 * got / size if size > 0 else 0.0
 
 
-# 내 PC 에 이미 똑같은 파일이 있으면 그 자리. 영상은 커서 이름과 크기만 본다.
-func _find_same(home: String, name: String, f: Dictionary) -> String:
-	if home != "":
-		return home.path_join(f["n"]) if FileAccess.file_exists(home.path_join(f["n"])) else ""
-	for i in 20:
-		var dir := _folder(name, i)
-		if DirAccess.dir_exists_absolute(dir) and _is_same(dir.path_join(f["n"]), f):
-			return dir.path_join(f["n"])
+# 이름과 길이가 같아도 다른 영상일 수 있다.
+func _find_same(folders: Array, f: Dictionary) -> String:
+	for dir: String in folders:
+		var path := dir.path_join(f["n"])
+		if _is_same(path, f):
+			return path
 	return ""
 
 
 func _is_same(path: String, f: Dictionary) -> bool:
-	return FileAccess.file_exists(path) and _length(path) == f["size"] and (f["sha"] == "" or FileAccess.get_sha256(path) == f["sha"])
+	return f["sha"] != "" and FileAccess.file_exists(path) and _length(path) == f["size"] and FileAccess.get_sha256(path) == f["sha"]
 
 
 func _folder(name: String, i: int) -> String:
@@ -1886,16 +2166,19 @@ func _pick_folder(files: Array) -> String:
 		var ok := true
 		for f in files:
 			var p: String = dir.path_join(f["n"])
-			if FileAccess.file_exists(p) and not _is_same(p, f) and str(mine.get(f["n"], "")) != _sign(p):
+			if FileAccess.file_exists(p) and not _is_same(p, f) and (p.get_extension().to_lower() != "enso" or not mine.has(f["n"]) or str(mine[f["n"]]) != _sign(p)):
 				ok = false
 				break
 		if ok:
 			return dir
-	return _folder(_dl["name"] + " " + str(_dl["hash"]).left(6), 0)
+	var i := 20
+	while DirAccess.dir_exists_absolute(_folder(_dl["name"], i)):
+		i += 1
+	return _folder(_dl["name"], i)
 
 
 func _sign(path: String) -> String:
-	return FileAccess.get_sha256(path) if path.get_extension().to_lower() == "enso" else str(_length(path))
+	return FileAccess.get_sha256(path)
 
 
 func _install(late: bool) -> bool:
@@ -1909,14 +2192,19 @@ func _install(late: bool) -> bool:
 				_get_bad("broken files")
 			return false
 	if _dl["dir"] == "":
-		_dl["dir"] = _pick_folder(files)
+		_dl["dir"] = _pick_folder(_dl["all"])
 	var dir: String = _dl["dir"]
 	var got: Dictionary = cfg.get("got", {})
 	var mine: Dictionary = got.get(dir.get_file(), {})
 	for f in files:
 		var to: String = dir.path_join(f["n"])
-		if f["src"] == to:
-			continue
+		# 폴더를 고른 뒤 영상이 도착하기 전에도 원본이 바뀔 수 있다.
+		if FileAccess.file_exists(to):
+			if _is_same(to, f):
+				continue
+			if to.get_extension().to_lower() != "enso" or not mine.has(f["n"]) or mine[f["n"]] != _sign(to):
+				_get_bad("destination changed")
+				return false
 		DirAccess.make_dir_recursive_absolute(to.get_base_dir())
 		var from: String = f["src"] if f["src"] != "" else f["part"]
 		var err := DirAccess.copy_absolute(from, to) if f["src"] != "" else DirAccess.rename_absolute(from, to)
@@ -1926,11 +2214,11 @@ func _install(late: bool) -> bool:
 			_get_bad("can not put %s (%d)" % [f["n"], err])
 			return false
 		f["src"] = to
-		mine[f["n"]] = _sign(to)
+		mine[f["n"]] = f["sha"] if f["sha"] != "" else _sign(to)
 	got[dir.get_file()] = mine
 	cfg["got"] = got
 	_save_cfg()
-	if not late and _path == "":
+	if not late and (_path == "" or _path.get_base_dir() != dir):
 		for f in files:
 			if f["sha"] == _dl["hash"]:
 				_path = dir.path_join(f["n"])
@@ -1978,6 +2266,9 @@ func _start_match(run: int) -> void:
 	var can_load := _where == LIST_SCENE or _solo and _where == WIN_SCENE
 	var path := _play_path()
 	var choice = _diff_picks.get(str(_me))
+	if not _is_host() and _host_audio != "" and _audio_hash(path) != _host_audio:
+		_send_done({"run": run, "quit": true})
+		return
 	if choice != null and (path == "" or FileAccess.get_sha256(path) != choice[0] or _media(path)["names"][1] != _media(_path)["names"][1]):
 		_send_done({"run": run, "quit": true})
 		return
@@ -1986,6 +2277,7 @@ func _start_match(run: int) -> void:
 		_send_done({"run": run, "quit": true})
 		return
 	_run = run
+	_report_run = run
 	_begin_record(run)
 	_advance = true
 	_return_at = 0
@@ -2009,6 +2301,10 @@ func _start_match(run: int) -> void:
 	_set_mods()
 	_begin_cpu(chart)
 	_skip_members = _record["ids"].filter(func(id): return id > 0)
+	_split = false
+	_last_prepare = 0
+	_cancel_until = 0
+	_restart_votes = []
 	_reset_skip()
 	_rest_index = -1
 	_base_notes = PackedInt32Array()
@@ -2250,6 +2546,7 @@ func _find_rests(end: int) -> void:
 
 
 func _reset_skip() -> void:
+	_reservation = {}
 	_windows = {}
 	_local_rest = Vector2i.ZERO
 	_offer = Vector2i.ZERO
@@ -2268,6 +2565,11 @@ func _skip_target() -> int:
 
 
 func _watch_skip() -> void:
+	if _split:
+		return
+	_check_landing()
+	if _split:
+		return
 	var bgm := get_node_or_null("/root/BgMusic") as AudioStreamPlayer
 	if bgm == null or not bgm.playing or bgm.stream == null:
 		_ui["skip"].hide()
@@ -2277,6 +2579,8 @@ func _watch_skip() -> void:
 	if _rests.is_empty():
 		return
 	if not _online or _skip_members.any(func(id): return _player(id).get("off", true) or _player(id).get("state") == "quit" or _scores[id]["state"] == "quit"):
+		if _reservation.get("committed"):
+			_warn_split()
 		_reset_skip()
 		return
 	var pos := roundi(bgm.get_playback_position() * 1000.0)
@@ -2296,24 +2600,36 @@ func _watch_skip() -> void:
 				_windows[_me] = span
 				_offer_skip()
 			else:
-				_tell({"skip": "window", "run": _run, "lo": span.x, "hi": span.y}, int(_room["host"]))
+				_tell({"skip": "window2", "run": _run, "lo": span.x, "hi": span.y}, int(_room["host"]))
 	var button := _ui["skip"] as Button
 	button.visible = not _ask.visible and _offer != Vector2i.ZERO and pos < _skip_target() - 1100 * _skip_speed()
 	if _jump_at > 0:
 		var late := roundi(_clock() + _offset) - _jump_at
 		if late >= 0:
 			var target := _skip_target() + roundi(late * _skip_speed())
-			if pos < target and target < _offer.y - 1000 * _skip_speed():
+			var safe := pos < target and target < _offer.y - 1000 * _skip_speed()
+			if safe:
 				_seek_together(bgm, target / 1000.0)
+			_skip_log("jump" if safe else "missed", late, target)
+			if not _reservation.is_empty():
+				_reservation["outcomes"][_me] = safe
+				_skip_signal("outcome", 0, safe)
 			_offer = Vector2i.ZERO
 			_jump_at = 0
 			button.hide()
 			return
+	if not button.visible and not _ask.visible and Time.get_ticks_msec() < _cancel_until:
+		button.visible = true
+		button.text = _t("응답이 늦어 스킵을 취소했어요.")
+		button.disabled = true
+		return
 	if button.visible:
 		var seconds := ceili((_skip_target() - pos) / (1000.0 * _skip_speed()))
 		var action := _t("찬성 완료") if _voted else _t("건너뛰기")
 		if _jump_at > 0:
 			action = _t("곧 건너뛰어요")
+		elif not _reservation.is_empty():
+			action = _t("응답 확인 중")
 		button.text = "%s   ·   %s   ·   %d/%d" % [action, _t("%d초") % seconds, _votes.size(), _skip_members.size()]
 		if not _voted:
 			button.text += "    [Space]"
@@ -2344,11 +2660,124 @@ func _offer_skip() -> void:
 	_share_votes()
 
 
+# 전원 동의와 실행 예약을 분리한다. 늦은 답은 이미 취소한 예약을 살릴 수 없다.
 func _share_votes() -> void:
-	if _votes.size() == _skip_members.size():
-		var delay := SKIP_SYNC_MS if _skip_members.size() > 1 else 0
-		_jump_at = roundi(_clock() + _offset) + delay
-	_tell({"skip": "offer", "run": _run, "lo": _offer.x, "hi": _offer.y, "votes": _votes, "at": _jump_at})
+	var full := _votes.size() == _skip_members.size()
+	if full and _skip_members.size() == 1:
+		_jump_at = roundi(_clock() + _offset)
+		return
+	if full:
+		_reserve(roundi(_clock() + _offset) + SKIP_SYNC_MS)
+		if not _can_reserve(_last_prepare):
+			_cancel_reservation()
+			return
+	_tell({"skip":"offer", "run":_run, "lo":_offer.x, "hi":_offer.y, "votes":_votes, "prepare":_reservation.get("at", 0)})
+
+
+func _can_reserve(at: int) -> bool:
+	var wait := at - roundi(_clock() + _offset)
+	var bgm := get_node_or_null("/root/BgMusic") as AudioStreamPlayer
+	if wait < 250 or wait > SKIP_SYNC_MS + 500 or bgm == null or not bgm.playing:
+		return false
+	var pos := roundi(bgm.get_playback_position() * 1000.0)
+	return pos >= _offer.x and pos + wait * _skip_speed() < _skip_target()
+
+
+func _reserve(at: int) -> void:
+	_last_prepare = at
+	_skip_log("prepare", 0, _skip_target())
+	_reservation = {"at":at, "span":_offer, "acks":[_me], "outcomes":{}, "committed":false}
+
+
+func _skip_signal(kind: String, to := 0, moved := false) -> void:
+	var span: Vector2i = _reservation["span"]
+	_tell({"skip":kind, "run":_run, "lo":span.x, "hi":span.y, "at":_reservation["at"], "moved":moved}, to)
+
+
+func _cancel_reservation() -> void:
+	if _is_host():
+		_skip_signal("cancel")
+	_offer = Vector2i.ZERO
+	_reservation = {}
+	_jump_at = 0
+	_ui["skip"].hide()
+	_cancel_until = Time.get_ticks_msec() + 1800
+	_skip_log("cancel")
+
+
+func _check_landing() -> void:
+	if _reservation.is_empty():
+		return
+	var remaining := int(_reservation["at"]) - roundi(_clock() + _offset)
+	if not _reservation["committed"]:
+		if remaining < (250 if _is_host() else -1500):
+			_cancel_reservation()
+		return
+	var results: Dictionary = _reservation["outcomes"]
+	if results.size() == _skip_members.size() or remaining < -2000:
+		if results.size() != _skip_members.size() or results.values().has(false):
+			_warn_split()
+		else:
+			_reservation = {}
+
+
+func _warn_split() -> void:
+	if _split:
+		return
+	_split = true
+	_tell({"skip":"split", "run":_run, "at":_last_prepare})
+	_skip_log("split")
+	_reset_skip()
+
+
+func _restart_vote() -> void:
+	if not _split or _me in _restart_votes or not _online:
+		return
+	_restart_votes.append(_me)
+	_tell({"skip":"restart", "run":_run, "at":_last_prepare})
+	_restart_if_agreed()
+
+
+func _restart_if_agreed() -> void:
+	if _restart_votes.size() == _skip_members.size():
+		_advance = false
+		_return_at = 0
+		_go_list()
+
+
+func _reservation_signal(d: Dictionary, id: int, span: Vector2i) -> void:
+	if _reservation.get("span") != span or d.get("at") != _reservation.get("at"):
+		return
+	var at := int(_reservation["at"])
+	if d["skip"] == "outcome" and d.get("moved") is bool:
+		_reservation["outcomes"][id] = d["moved"]
+		if not _reservation["committed"] and d["moved"]:
+			_warn_split()
+		return
+	if _reservation["committed"]:
+		return
+	if _is_host():
+		if d["skip"] != "ack" or id in _reservation["acks"] or at - roundi(_clock() + _offset) < 250:
+			return
+		_reservation["acks"].append(id)
+		if _reservation["acks"].size() == _skip_members.size():
+			_jump_at = at
+			_skip_log("commit", 0, _skip_target())
+			_reservation["committed"] = true
+			_skip_signal("commit")
+	elif id == int(_room["host"]):
+		if d["skip"] == "cancel":
+			_cancel_reservation()
+		elif d["skip"] == "commit" and _voted and span == _offer:
+			_reservation["committed"] = true
+			_skip_log("commit", 0, _skip_target())
+			_jump_at = at
+
+
+func _skip_log(event: String, delay := 0, position := 0) -> void:
+	_skip_events.append({"event":event, "run":_run, "server_ms":roundi(_clock()+_offset), "late_ms":delay, "target_ms":position})
+	if _skip_events.size() > 24:
+		_skip_events.pop_front()
 
 
 func _vote_skip() -> void:
@@ -2366,13 +2795,28 @@ func _on_skip(d: Dictionary) -> void:
 	var id := int(d.get("from", 0))
 	if _run == 0 or _where != GAME_SCENE or d.get("run") != _run or not id in _skip_members or id == _me:
 		return
+	if d["skip"] in ["restart", "split"] and (_last_prepare == 0 or d.get("at") != _last_prepare):
+		return
+	if d["skip"] == "restart":
+		if _split and not id in _restart_votes:
+			_restart_votes.append(id)
+			_restart_if_agreed()
+		return
+	if d["skip"] == "split" and _voted:
+		_warn_split()
+		return
+	if _split or not _online:
+		return
 	if not (d.get("lo") is float or d.get("lo") is int) or not (d.get("hi") is float or d.get("hi") is int):
 		return
 	var span := Vector2i(int(d["lo"]), int(d["hi"]))
 	if span.x < 0 or span.y - span.x < GAP_MS:
 		return
+	if d["skip"] in ["ack", "commit", "cancel", "outcome"]:
+		_reservation_signal(d, id, span)
+		return
 	if _is_host():
-		if d["skip"] == "window":
+		if d["skip"] == "window2":
 			_windows[id] = span
 			_offer_skip()
 		elif d["skip"] == "yes" and span == _offer and not id in _votes:
@@ -2385,8 +2829,15 @@ func _on_skip(d: Dictionary) -> void:
 			_voted = false
 		_offer = span
 		_votes = _skip_members.filter(func(who): return d["votes"].any(func(v): return v == who))
-		if _voted and _votes.size() == _skip_members.size() and (d.get("at") is int or d.get("at") is float):
-			_jump_at = int(d["at"])
+		if _voted and _votes.size() == _skip_members.size() and _reservation.is_empty():
+			var at := int(d.get("prepare", 0))
+			if at <= _last_prepare:
+				return
+			_reserve(at)
+			if _can_reserve(at):
+				_skip_signal("ack", id)
+			else:
+				_cancel_reservation()
 
 
 func _game_loaded() -> bool:
@@ -2626,6 +3077,12 @@ func _open_session(back: bool) -> void:
 	if back and not _session.is_empty():
 		return
 	_save_failed = false
+	_report_run = 0
+	_retries = 0
+	_bytes_received = 0
+	_last_rate = 0
+	_stage = "idle"
+	_skip_events = []
 	_last_done = {}
 	_session = _read_session(str(cfg.get("session", ""))) if back else {}
 	_record = {}
@@ -2663,7 +3120,7 @@ func _read_session(key: String) -> Dictionary:
 			return {}
 		if not game["rank"].all(func(r): return r is Dictionary and r.get("id") is float):
 			return {}
-		if not game.get("diffs", {}) is Dictionary:
+		if not game.get("diffs", {}) is Dictionary or not game.get("chart_notes", {}) is Dictionary:
 			return {}
 		if not game.get("visions", {}) is Dictionary or not game.get("cpu", {}) is Dictionary:
 			return {}
@@ -2692,14 +3149,22 @@ func _begin_record(run: int) -> void:
 		_session["title"] = _room_title()
 	_record = {"run": run, "vision": _vision, "personal": _personal, "visions": {}, "cpu": {}, "diffs": {},
 		"chart": _room["chart"].duplicate(), "speed": _room.get("speed", 1.0), "rank": [], "detail": {}, "ids": []}
+	_record["chart_notes"] = {}
+	var counts := {}
 	for p in _participants():
 		var id := int(p["id"])
+		var key: String = _diff_picks.get(str(id), [_path_hash])[0]
+		if not counts.has(key):
+			var path: String = _variants.get(key, "")
+			counts[key] = _note_times(path).size() if path != "" else 0
+		_record["chart_notes"][str(id)] = counts[key]
 		_record["ids"].append(id)
 		_record["diffs"][str(id)] = _diff_name(id)
 		if id < 0:
 			_record["cpu"][str(id)] = p["level"]
 		else:
 			_record["visions"][str(id)] = _vision_for(id)
+	_record["mixed"] = counts.size() > 1
 
 
 func _valid_totals(counts) -> bool:
@@ -2790,7 +3255,9 @@ func _count_results() -> void:
 func _input(event: InputEvent) -> void:
 	if _where == LIST_SCENE and (_open or _joined) and event.is_action_pressed("ui_cancel"):
 		var focus := get_viewport().gui_get_focus_owner()
-		if focus is LineEdit:
+		if _ui["report"].visible:
+			_ui["report"].hide()
+		elif focus is LineEdit:
 			focus.release_focus()
 		elif _ui["modes"].visible:
 			_ui["modes"].hide()
@@ -2817,6 +3284,66 @@ func _input(event: InputEvent) -> void:
 
 
 # ============================================================ 화면
+# 공유할 수 있는 숫자와 정해진 상태값만 담고 원본 로그와 방 정보는 읽지 않는다.
+func _open_report() -> void:
+	var data := {"multiplayer":VERSION, "game":_game_version(), "godot":Engine.get_version_info()["string"],
+		"platform":OS.get_name(), "round":_report_run, "stage":_stage, "retries":_retries,
+		"received_bytes":_bytes_received, "last_bytes_per_second":_last_rate,
+		"clock_offset_ms":roundi(_clock() + _offset - Time.get_unix_time_from_system() * 1000) if not _samples.is_empty() else 0,
+		"rtt_ms":roundi(_samples.back()[0] * 2) if not _samples.is_empty() else 0,
+		"skips":_skip_events}
+	_ui["report_data"].text = JSON.stringify(data, "  ")
+	_ui["folder"].hide()
+	_ui["save_report"].disabled = false
+	_ui["report_status"].text = _t("표시된 내용만 이 PC에 저장합니다. 자동 전송하지 않습니다.")
+	_ui["report"].show()
+
+
+func _save_report() -> void:
+	var folder := "user://enso_multi_reports"
+	if DirAccess.make_dir_recursive_absolute(folder) == OK:
+		var path := folder.path_join("ENSO-%d.json" % int(Time.get_unix_time_from_system() * 1000000))
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file != null and file.store_string(_ui["report_data"].text):
+			file.flush()
+			if file.get_error() == OK:
+				file.close()
+				_ui["report_status"].text = _t("저장 완료") + "  ·  " + path.get_file()
+				_ui["save_report"].disabled = true
+				_ui["folder"].show()
+				return
+	_ui["report_status"].text = _t("진단 파일을 저장하지 못했어요.")
+
+
+func _build_report() -> void:
+	var shade := ColorRect.new()
+	shade.color = Color("#000000b9")
+	shade.hide()
+	_layer.add_child(shade)
+	_ui["report"] = shade
+	var panel := _surface(shade, 32)
+	(panel.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = Color("#101012")
+	_ui["report_panel"] = panel
+	var v := _column(panel, 16)
+	v.custom_minimum_size.x = 830
+	var h := _top(v, _t("진단 보고서"))
+	_spacer(h)
+	_action(h, _t("닫기"), shade.hide)
+	_rule(v, RED)
+	var preview := TextEdit.new()
+	preview.editable = false
+	preview.add_theme_color_override("font_readonly_color", Color("#e4e4ec"))
+	preview.custom_minimum_size = Vector2(820, 480)
+	preview.add_theme_font_size_override("font_size", 20)
+	v.add_child(preview)
+	_ui["report_data"] = preview
+	_ui["report_status"] = _text(v, "", 20, MUTED)
+	h = _row(v)
+	_ui["folder"] = _action(h, _t("폴더 열기"), func(): OS.shell_open(ProjectSettings.globalize_path("user://enso_multi_reports")))
+	_spacer(h)
+	_ui["save_report"] = _action(h, _t("파일로 저장"), _save_report, true)
+
+
 func _build_ui() -> void:
 	var fallback := SystemFont.new()
 	fallback.font_names = PackedStringArray(["Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Noto Sans KR", "sans-serif"])
@@ -2862,6 +3389,11 @@ func _build_ui() -> void:
 	_ui["skip"] = _action(_layer, "", _vote_skip, true)
 	_ui["skip"].custom_minimum_size = Vector2(360, 66)
 	_ui["skip"].hide()
+	_ui["split"] = _panel()
+	var split_box := _column(_ui["split"], 8)
+	_text(split_box, _t("스킵 위치가 다를 수 있어요. 전원 동의 시 같은 곡의 대기실로 돌아갑니다."), 21)
+	_ui["restart"] = _action(split_box, "", _restart_vote, true)
+	_ui["split"].hide()
 
 	_wait_label = _label("", 40)
 	_wait_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2895,6 +3427,7 @@ func _build_ui() -> void:
 	_ui["stay"] = _action(h, _t("계속 보기"), func(): _return_at = 0)
 	_ui["back"] = _action(h, _t("대기실로"), _go_list, true)
 	_grow(_ui["back"])
+	_build_report()
 
 
 func _language_button(parent: Control) -> Button:
@@ -3085,6 +3618,7 @@ func _build_menu() -> void:
 	var v := _column(_menu, 24)
 	var top := _row(v)
 	_line(top, "ENSO   /   v" + VERSION, 25, MUTED)
+	_action(top, _t("진단 보고서"), _open_report)
 	_language_button(top)
 	_action(top, _t("닫기"), _close_menu)
 	var h := _row(v)
@@ -3246,7 +3780,7 @@ func _show_session(key: String, index: int) -> void:
 		var game: Dictionary = games[i]
 		var c: Dictionary = game["chart"]
 		var title := "%02d   %s" % [i + 1, str(c.get("title", ""))]
-		var info := "%s    ·    %.2fx" % [str(c.get("diff", "")), float(game.get("speed", 1.0))]
+		var info := "%s    ·    %.2fx" % [_t("난이도 혼합") if game.get("mixed") else str(c.get("diff", "")), float(game.get("speed", 1.0))]
 		_choice(box, title, info, _show_round.bind(game, i))
 	box.get_child(0).pressed.emit()
 
@@ -3256,7 +3790,7 @@ func _show_round(game: Dictionary, index: int) -> void:
 	var c: Dictionary = game["chart"]
 	_ui["map_title"].text = str(c.get("title", ""))
 	var mode: String = _t("각자 선택") if game.get("personal") else _vision_names()[_mode_number(game.get("vision"), TIMING_BLIND)]
-	_ui["map_info"].text = _chart_text(c) + "    ·    %s   %.2fx" % [mode, float(game.get("speed", 1.0))]
+	_ui["map_info"].text = (_t("난이도 혼합") + "  ·  " if game.get("mixed") else "") + _chart_text(c) + "    ·    %s   %.2fx" % [mode, float(game.get("speed", 1.0))]
 	_show_results(_ui["results"], game["rank"], game["detail"], true, game)
 
 
@@ -3315,6 +3849,7 @@ func _build_lobby() -> void:
 	var h := _top(v, _t("같이 하기"))
 	_ui["room_title"] = _line(h, "", 30, MUTED)
 	_ui["code"] = _text(h, "", 34)
+	_ui["report_btn"] = _action(h, _t("진단 보고서"), _open_report)
 	_ui["language"] = _language_button(h)
 	_ui["copy"] = _action(h, _t("번호 복사"), func(): DisplayServer.clipboard_set(code))
 	_action(h, _t("나가기"), _leave)
@@ -3401,6 +3936,8 @@ func _build_lobby() -> void:
 	status.add_child(progress)
 	_ui["progress"] = progress
 	_ui["rate"] = _text(h, "", 22, Color.WHITE)
+	_ui["repair"] = _action(h, _t("방장 음원 받기"), _repair_audio)
+	_ui["retry"] = _action(h, _t("다시 확인"), _retry_checks)
 	_ui["start"] = _action(h, _t("시작"), _start_ready, true)
 	_ui["ready"] = _action(h, _t("준비"), _toggle_ready, true)
 	for b in [_ui["start"], _ui["ready"]]:
@@ -3458,7 +3995,7 @@ func _transfer_status() -> void:
 		return
 	var left := 0
 	for f in _dl["need"]:
-		if f["late"] == (_path != ""):
+		if f["late"] == _dl.get("in", false):
 			left += f["size"] - f["got"]
 	var speed := "%.2f MiB/s" % (rate / 1048576) if rate >= 1048576 else "%.0f KiB/s" % (rate / 1024)
 	_ui["rate"].text = _t("%s   ·   약 %d초 남음") % [speed, ceili(left / rate)]
@@ -3533,8 +4070,17 @@ func _update_ui() -> void:
 		else:
 			_place(_ui["modes"], Rect2(Vector2.ZERO, _view))
 			_center(_ui["mode_panel"], 0.5)
+	if _ui["report"].visible:
+		_ui["report"].visible = _lobby.visible or _menu.visible
+		_place(_ui["report"], Rect2(Vector2.ZERO, _view))
+		_center(_ui["report_panel"], 0.5)
 	var playing := _run != 0 and _where == GAME_SCENE
 	_board.visible = playing
+	_ui["split"].visible = playing and _split and not _ask.visible
+	if _ui["split"].visible:
+		_ui["restart"].text = _t("다시 연주 요청  %d/%d") % [_restart_votes.size(), _skip_members.size()]
+		_ui["restart"].disabled = _me in _restart_votes or not _online
+		_center(_ui["split"], 0.94)
 	if playing and _ui["skip"].visible:
 		var skip := _ui["skip"] as Button
 		skip.reset_size()
@@ -3578,6 +4124,20 @@ func _color(id: int) -> Color:
 	return COLORS[posmod(id - 1 if id > 0 else id, COLORS.size())]
 
 
+func _check_label(id: int) -> String:
+	match _check_step(id):
+		"conflict": return _t("음원 불일치")
+		"checking": return _t("음원 확인 중")
+		"unknown": return _t("음원 확인 불가")
+		"missing": return _t("목록 요청 중")
+		"level": return _t("레벨 받는 중")
+		"extras": return _t("추가 채보 받는 중")
+		"video": return _t("영상 받는 중")
+		"error": return _t("받기 실패")
+		"ok": return _t("음원 일치")
+	return _t("버전 확인 중")
+
+
 func _update_lobby() -> void:
 	var host := _is_host()
 	var idle := str(_room.get("phase", "lobby")) == "lobby"
@@ -3607,10 +4167,19 @@ func _update_lobby() -> void:
 	_ui["mode_button"].disabled = not _can_choose_mode() or (picked and _path == "")
 	_ui["mode_button"].text = _t("내 모드") if _personal and not host else _t("플레이 모드")
 	_transfer_status()
+	if not _lineup.is_empty():
+		var next := _t("한 판이 끝나면 다음 곡을 불러와요.")
+		if _preview.has("list"):
+			next = _t("다음 곡 파일 목록 확인 완료")
+		elif _preview.get("local"):
+			next = _t("다음 곡이 내 PC에 있어요.")
+		_ui["queue_note"].text = next
 	var box: VBoxContainer = _ui["players"]
 	_fit_rows(box, list.size(), _lobby_row)
 	var off := ""
 	var getting := ""
+	var mismatch := ""
+	var waiting := ""
 	for i in list.size():
 		var p: Dictionary = list[i]
 		var id := int(p.get("id", 0))
@@ -3634,7 +4203,18 @@ func _update_lobby() -> void:
 			if picked:
 				state = _diff_name(id).left(14) + "  ·  " + state
 		var nick := str(p.get("name", ""))
-		_row_text(row, _color(id), nick + (_t(" (나)") if id == _me and nick != _t("나") else ""), state)
+		var reason := ""
+		if id > 0 and picked and not _solo and idle and not p.get("off"):
+			reason = _check_label(id)
+			if _check_step(id) == "conflict":
+				mismatch = nick
+			elif host and id != _me and not _same_mode() and _confirmed.get(id) != _mode_key():
+				reason = _t("설정·버전 확인 중")
+				waiting = nick
+			var version := VERSION if id == _me else str(_checks.get(id, {}).get("version", ""))
+			if version.split(".").size() == 3 and version.replace(".", "").is_valid_int():
+				reason += "  ·  v" + version
+		_row_text(row, _color(id), nick + (_t(" (나)") if id == _me and nick != _t("나") else ""), state, reason)
 		var status := row.get_child(0).get_child(0).get_child(1) as Label
 		var tint := _color(id) if boss else (JUDGES["OK"] if ready and not p.get("off") else MUTED)
 		if status.get_theme_color("font_color") != tint:
@@ -3692,7 +4272,25 @@ func _update_lobby() -> void:
 	elif _path == "":
 		note = _get_text()
 	else:
-		note = _t("배속 %.2fx") % _speed + (_t("   ·   영상 받는 중 %d%%") % int(_get_percent()) if int(_dl.get("from", 0)) != 0 else "")
+		note = _t("배속 %.2fx") % _speed
+	_ui["repair"].visible = _can_pick() and _audio_conflict()
+	_ui["retry"].visible = picked and idle and not _solo and not _audio_conflict() and (_dl.has("bad") or waiting != "" or _host_audio == "" and not host or mismatch != "" or host and not _all_ready())
+	_ui["retry"].disabled = not _can_pick()
+	if idle and _online and picked:
+		if _audio_conflict():
+			note = _t("방장과 음원이 달라요. 원본을 보존하고 별도 폴더로 받으세요.")
+		elif mismatch != "":
+			note = _t("%s 님의 음원이 달라요. 방장 음원을 다시 받아야 해요.") % mismatch
+		elif _waiting_audio():
+			note = _t("음원 확인 중")
+		elif not host and _path != "" and _host_audio == "":
+			note = _t("음원 확인 불가 · 방장 버전을 확인해 주세요.")
+		elif waiting != "":
+			note = waiting + "  ·  " + note
+		elif _dl.has("bad") and _path != "":
+			note = _t("받기 실패")
+	if _path != "" and int(_dl.get("from", 0)) != 0:
+		note += (_t("   ·   영상 받는 중 %d%%") if _dl.get("in", false) else _t("   ·   추가 채보 받는 중 %d%%")) % int(_get_percent())
 	_ui["note"].text = _t("전적을 저장하지 못했어요. 디스크 공간을 확인해 주세요.") if _save_failed else note
 	_ui["mode_button"].visible = host or _personal
 	_ui["host_row"].visible = host
@@ -3702,7 +4300,7 @@ func _update_lobby() -> void:
 	_ui["start"].visible = host
 	_ui["start"].disabled = not (_can_pick() and _all_ready() and c.get("hash") == _path_hash)
 	var busy := _path == "" and int(_dl.get("from", 0)) != 0
-	_ui["ready"].disabled = not idle or not picked or busy or not _online or (_path != "" and _play_path() == "")
+	_ui["ready"].disabled = not idle or not picked or busy or not _online or _audio_conflict() or _waiting_audio() or (_path != "" and _play_path() == "")
 	_ui["ready"].text = _t("레벨 받는 중 %d%%") % int(_get_percent()) if busy else \
 		(_t("다시 찾기") if picked and _path == "" else (_t("준비 취소") if _ready_on else _t("준비")))
 
@@ -3775,7 +4373,7 @@ func _update_result() -> void:
 		var ids := _order()
 		var done := func(id): return _scores[id]["state"] == "done"
 		rows = (ids.filter(done) + ids.filter(func(id): return not done.call(id))).map(func(id): return _scores[id].merged({"id": id}))
-	_ui["rank_song"].text = str(_record.get("chart", {}).get("title", "")) + "   ·   %.2fx" % float(_record.get("speed", 1.0))
+	_ui["rank_song"].text = (_t("난이도 혼합") + "  ·  " if _record.get("mixed") else "") + str(_record.get("chart", {}).get("title", "")) + "   ·   %.2fx" % float(_record.get("speed", 1.0))
 	_show_results(_ui["rank"], rows, _scores, false, _record)
 	_ui["rank_msg"].text = "" if not waiting else (_t("다른 사람이 끝나기를 기다리는 중…") if _online else _t("다시 연결하는 중…"))
 	_ui["rank_msg"].visible = waiting
@@ -3803,7 +4401,8 @@ func _show_results(box: VBoxContainer, rows: Array, details: Dictionary, archive
 		var row := box.get_child(i) as Control
 		var more: Dictionary = details.get(str(id), {}) if archived else details.get(id, {})
 		var place := "%d  " % (i + 1) if not archived or st == "done" else ""
-		_row_text(row, _color(id), place + str(r.get("name", "")), right)
+		var notes := int(game.get("chart_notes", {}).get(str(id), 0))
+		_row_text(row, _color(id), place + str(r.get("name", "")), right, _t("노트 %d개") % notes if notes > 0 and st != "gone" else "")
 		var mode := row.find_child("Mode", true, false) as Label
 		if id < 0:
 			mode.text = _cpu_name(_mode_number(game.get("cpu", {}).get(str(id)), 4))
@@ -3811,7 +4410,7 @@ func _show_results(box: VBoxContainer, rows: Array, details: Dictionary, archive
 			var vision = game.get("visions", {}).get(str(id), game.get("vision"))
 			mode.text = _vision_names()[_mode_number(vision, TIMING_BLIND)] if vision != null else ""
 		var diff := str(game.get("diffs", {}).get(str(id), ""))
-		mode.tooltip_text = diff
+		mode.tooltip_text = diff + ("  ·  " + _t("노트 %d개") % notes if notes > 0 else "")
 		if diff != "":
 			var limit := 18 if archived else 11
 			mode.text = (diff.left(limit) + "…" if diff.length() > limit else diff) + "  ·  " + mode.text
@@ -4078,6 +4677,36 @@ func _button(s: String, action: Callable, strong := false) -> Button:
 
 # ============================================================ 영어 (코드 안의 한국어가 열쇠. 화면에 새 글을 넣으면 여기에도 넣는다)
 const EN := {
+	"응답이 늦어 스킵을 취소했어요.": "Skip canceled. A reply was late.",
+	"응답 확인 중": "Checking players",
+	"표시된 내용만 이 PC에 저장합니다. 자동 전송하지 않습니다.": "Only the preview below is saved on this PC. Nothing is sent automatically.",
+	"저장 완료": "Saved",
+	"진단 파일을 저장하지 못했어요.": "Could not save the diagnostic report.",
+	"진단 보고서": "Diagnostics",
+	"폴더 열기": "Open folder",
+	"파일로 저장": "Save file",
+	"스킵 위치가 다를 수 있어요. 전원 동의 시 같은 곡의 대기실로 돌아갑니다.": "Skip positions may differ. Vote to return to the room with this song.",
+	"난이도 혼합": "Mixed charts",
+	"방장 음원 받기": "Get host audio",
+	"다시 확인": "Recheck",
+	"다시 연주 요청  %d/%d": "Vote to replay  %d/%d",
+	"음원 불일치": "Audio mismatch",
+	"음원 확인 중": "Checking audio",
+	"음원 확인 불가": "Audio unverified",
+	"목록 요청 중": "Requesting files",
+	"레벨 받는 중": "Getting level",
+	"추가 채보 받는 중": "Getting charts",
+	"영상 받는 중": "Getting video",
+	"받기 실패": "Download failed",
+	"음원 일치": "Audio matches",
+	"버전 확인 중": "Checking version",
+	"다음 곡 파일 목록 확인 완료": "Next song file list checked",
+	"다음 곡이 내 PC에 있어요.": "Next song available locally",
+	"설정·버전 확인 중": "Checking settings and version",
+	"방장과 음원이 달라요. 원본을 보존하고 별도 폴더로 받으세요.": "Your audio differs. Get a separate copy from the host to keep your original.",
+	"%s 님의 음원이 달라요. 방장 음원을 다시 받아야 해요.": "%s has different audio and needs the host’s copy.",
+	"음원 확인 불가 · 방장 버전을 확인해 주세요.": "Audio unverified. Check the host’s version.",
+	"   ·   추가 채보 받는 중 %d%%": "   ·   Getting charts %d%%",
 	"건너뛰기": "Skip",
 	"찬성 완료": "Voted",
 	"곧 건너뛰어요": "Skipping soon",
