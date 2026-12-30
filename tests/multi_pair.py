@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "room", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "room", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
