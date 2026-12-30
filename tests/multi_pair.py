@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
 ALL = ["play", "keep", "slow", "room", "queue", "solo", "personal", "difficulty", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
+ALL += ["protect", "resume", "audio", "extras", "pack", "lag", "confirm", "preview"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
@@ -143,7 +144,16 @@ class Pair:
             small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)
-                if self.what == "difficulty":
+                if self.what == "extras":
+                    with open(user + "/levels/One/easy.enso", "a", encoding="utf-8") as f:
+                        f.write(" " * 400000)
+                if self.what == "resume":
+                    make_level(user + "/levels/Two", 2, song=10000, video=self.a.video)
+                if self.what == "pack":
+                    for i in range(48):
+                        with open(user + f"/levels/One/Extra{i:02}.enso", "w", encoding="utf-8") as f:
+                            f.write(CHART.format(name=f"Extra{i:02}", song="media/song.ogg", notes=f"@ {10000+i} 0.5 0.5\n"))
+                if self.what in ("difficulty", "lag", "confirm"):
                     folder = user + "/levels/One"
                     for diff, start, last in (("hard", 14500, 32500), ("easy", 12000, 30000)):
                         beats = "".join(f"@ {t} 0.5 0.5\n" for t in (start, 15000, 16000, last, 33000))
@@ -158,6 +168,17 @@ class Pair:
                     shutil.copy(folder + "/media/song.mp3", folder + "/copy.mp3")
                     with open(folder + "/copy.enso", "w", encoding="utf-8") as f:
                         f.write(CHART.format(name="copy", song="copy.mp3", notes=beats))
+            elif self.what == "protect":
+                os.makedirs(user + "/levels/One")
+                with open(user + "/levels/One/video.mp4", "wb") as f:
+                    f.write(b"local video")
+            elif self.what in ("audio", "extras"):
+                make_level(user + "/levels/One", 1, **small)
+                if self.what == "audio":
+                    with open(user + "/levels/One/media/song.ogg", "r+b") as f:
+                        f.write(b"test audio")
+                else:
+                    os.remove(user + "/levels/One/easy.enso")
             elif self.what == "queue":
                 make_level(user + "/levels/Two", 2, **small)
             elif self.what in ("keep", "crash", "hole", "alone", "solo"):

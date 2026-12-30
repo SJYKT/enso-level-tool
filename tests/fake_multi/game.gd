@@ -17,7 +17,7 @@ func _ready() -> void:
 	print("VIDEO ", chart.get_video_background())
 	var wav := AudioStreamWAV.new()
 	wav.data = PackedByteArray([0, 0, 0, 0])
-	var breaks := OS.get_cmdline_user_args()[1] == "difficulty"
+	var breaks := OS.get_cmdline_user_args()[1] in ["difficulty", "lag", "confirm"]
 	if breaks:
 		wav.mix_rate = 8000
 		var silence := PackedByteArray()
@@ -33,6 +33,9 @@ func _ready() -> void:
 		BgMusic.play()
 		while BgMusic.position_ms < 28200:
 			await get_tree().process_frame
+			if not is_inside_tree():
+				BgMusic.stop()
+				return
 		BgMusic.stop()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(OS.get_cmdline_user_args()[0])

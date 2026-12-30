@@ -578,6 +578,212 @@ func solo_friend() -> void:
 	check("혼자서도 순위가 옴", m._rank.size() == 1 and m._record["rank"].size() == 1)
 
 
+
+# 파일 전송은 실제 서버를 통과시킨다. 시험 폴더의 영상과 음원은 임의 바이트다.
+func send_level() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("전송 시험 완료", func(): return m._messages.get_parsed_text().contains("checked"), 45)
+
+
+func checked() -> void:
+	m._tell({"chat":"checked"})
+	await sleep(0.4)
+
+
+func protect_host() -> void:
+	await send_level()
+
+
+func protect_friend() -> void:
+	net("rate 1600000")
+	var path := "user://levels/One/video.mp4"
+	var original := sha(path)
+	await join()
+	await until("분리한 폴더에서 영상 전송 중",func():return m._path != "" and m._dl.get("in",false) and m._get_percent()>3 and m._get_percent()<85)
+	var file:Dictionary=m._dl["need"].back()
+	var part:String=file["part"]
+	var received:int=file["got"]
+	m._get_stop()
+	m._get_level()
+	await until("같은 영상의 이어받기",func():return m._dl.get("from",0)!=0 and not m._dl["need"].is_empty())
+	check("동일한 영상의 조각은 재사용",m._dl["need"].back()["part"]==part and m._dl["need"].back()["got"]>=received)
+	await until("영상 설치 완료",func(): return m._path != "" and m._dl.is_empty())
+	check("채보와 음원이 겹치지 않아도 기존 영상 보존",sha(path) == original and m._path.contains("(multi)"))
+	check("새 폴더에 영상도 함께 설치",FileAccess.file_exists(m._path.get_base_dir()+"/video.mp4"))
+	var changed: String = m._path.get_base_dir()+"/video.mp4"
+	var sha_before:=sha(changed)
+	var tmp:=FileAccess.open("user://incoming.mp4",FileAccess.WRITE)
+	tmp.store_string("updated")
+	tmp.close()
+	m._dl={"dir":changed.get_base_dir(), "hash":m._path_hash, "all":[{"late":true,"src":"","n":"video.mp4","size":7,"part":"user://incoming.mp4","sha":sha("user://incoming.mp4")}]}
+	check("저장 직전 영상이 달라지면 중단",not m._install(true) and m._dl.has("bad") and sha(changed)==sha_before)
+	await checked()
+
+
+func resume_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("첫 곡 전송 중",func(): return m._messages.get_parsed_text().contains("change"))
+	pick("user://levels/Two/hard.enso")
+	await until("두 번째 음원",func(): return m._path.contains("/Two/"))
+	m._tell({"chat":sha("user://levels/Two/video.mp4")})
+	await until("다른 영상 완료",func(): return m._messages.get_parsed_text().contains("checked"),45)
+
+
+func resume_friend() -> void:
+	net("rate 1000000")
+	await join()
+	await until("첫 곡 영상 일부",func(): return m._path != "" and m._get_percent() > 5.0 and m._get_percent() < 80)
+	m._tell({"chat":"change"})
+	await until("두 번째 영상 완료",func(): return m._path.contains("/Two/") and m._dl.is_empty(),45)
+	var hash := sha("user://levels/Two/video.mp4")
+	check("같은 이름과 크기인 다른 영상의 조각을 섞지 않는다",hash != "" and m._messages.get_parsed_text().contains(hash))
+	await checked()
+
+
+func audio_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("방장에게 음원 차이 표시",func(): return m._ui["note"].text.contains("음원") and not m._all_ready())
+	await until("음원 복구 후에 준비",func(): return m._all_ready())
+	m._start_ready()
+	await result()
+
+
+func audio_friend() -> void:
+	var path := "user://levels/One/media/song.ogg"
+	var before := sha(path)
+	await join()
+	await until("서로 다른 음원",func(): return m._host_audio != "" and m._audio_id != "" and m._audio_id != m._host_audio)
+	await sleep(0.3)
+	m._toggle_ready()
+	check("음원 불일치 준비 금지",not m._ready_said and m._ui["ready"].disabled)
+	check("음원 복구 안내",m._ui["repair"].visible and m._ui["note"].text.contains("음원"))
+	m._ui["repair"].pressed.emit()
+	await until("방장 음원과 일치",func(): return m._path != "" and m._host_audio == m._audio_id and not m._ui["ready"].disabled)
+	check("원본을 보존한 복구",sha(path)==before and m._path.contains("(multi)"))
+	m._retry_checks()
+	check("재확인도 복구한 음원 유지",m._host_audio==m._audio_id and not m._audio_conflict())
+	m._toggle_ready()
+	await result()
+
+
+func extras_host() -> void:
+	await send_level()
+
+
+func extras_friend() -> void:
+	net("rate 180000")
+	await join()
+	await until("영상 없는 추가 채보",func(): return m._path != "" and m._dl.get("from",0) != 0 and m._dl["need"].size() == 1 and m._dl["need"][0]["got"] > 0)
+	var f: Dictionary = m._dl["need"][0]
+	check("추가 채보 진행률", absf(m._get_percent() - 100.0*f["got"]/f["size"]) < 0.1)
+	check("영상으로 잘못 표시하지 않음",m._ui["note"].text.contains("추가 채보") and not m._ui["note"].text.contains("영상"))
+	await until("추가 채보 설치",func(): return m._diff_keys().size()==2 and m._dl.is_empty())
+	await checked()
+
+
+func pack_host() -> void:
+	await send_level()
+
+
+func pack_friend() -> void:
+	await join()
+	await until("대형 묶음 다운로드 완료",func(): return m._path != "" and m._dl.is_empty() and m._offered.size()==50)
+	check("같은 음원 채보 50개 모두 선택 가능",m._diff_keys().size()==50)
+	await checked()
+
+
+func lag_host() -> void:
+	await skip_delay(true,false)
+
+
+func lag_friend() -> void:
+	await skip_delay(false,false)
+
+
+func confirm_host() -> void:
+	await skip_delay(true,true)
+
+
+func confirm_friend() -> void:
+	await skip_delay(false,true)
+
+
+func skip_delay(host: bool, final_only: bool) -> void:
+	if host:
+		await make_room()
+		pick("user://levels/One/easy.enso")
+		await start()
+	else:
+		await join()
+		await ready_up()
+	await until("빈 도입부",func(): return m._ui["skip"].visible and m._offer==Vector2i(0,12000))
+	if host:
+		await until("친구만 찬성",func(): return m._votes.size()==1)
+		await sleep(0.55)
+		m._vote_skip()
+	else:
+		m._vote_skip()
+		await until("첫 표 전달",func(): return m._votes.size()==1)
+		if not final_only:
+			net("hole 2.8")
+		else:
+			await until("최종 이동 대기",func(): return m._jump_at > 0)
+			m._offset += 1800.0  # 최종 예약을 이미 놓친 프레임
+			await sleep(0.08)
+			m._offset -= 1800.0
+	await sleep(3.6)
+	if final_only:
+		check("양쪽에 이동 실패 경고",m._ui["split"].is_visible_in_tree())
+		check("다른 구간 강제 이동 없음",BgMusic.seeks.size()==(1 if host else 0))
+		if host:
+			m._ui["restart"].pressed.emit()
+		else:
+			await until("첫 표만으로는 재시작하지 않음",func(): return m._restart_votes.size()==1 and m._run!=0)
+			m._ui["restart"].pressed.emit()
+		await until("같은 곡 대기실",func():return m._lobby.visible and m._room["phase"]=="lobby" and m._path.ends_with("easy.enso"))
+		await sleep(0.4)
+	else:
+		check("응답 없는 사람을 두고 먼저 스킵하지 않는다",BgMusic.seeks.is_empty())
+		check("예약 취소 기록",m._skip_events.any(func(e):return e["event"]=="cancel"))
+
+
+func preview_host() -> void:
+	await make_room()
+	m._request_song("add",0,m._chart_info("user://levels/One/fast.enso"))
+	await until("목록만 받음",func():return m._messages.get_parsed_text().contains("peek1"))
+	m._request_song("edit",1,m._chart_info("user://levels/One/hard.enso"))
+	await until("이전 목록 폐기",func():return m._messages.get_parsed_text().contains("peek2"))
+	m._play_entry(1)
+	await until("미리 확인한 곡 설치",func():return m._messages.get_parsed_text().contains("checked"))
+
+
+func preview_friend() -> void:
+	await join()
+	await until("미리 확인",func():return m._preview.has("list"))
+	check("선택 전 파일 본문은 받지 않음",m._dl.is_empty() and m._bytes_received==0)
+	var first:String=m._preview["hash"]
+	m._tell({"chat":"peek1"})
+	await until("새 곡 목록",func():return m._preview.has("list") and m._preview["hash"]!=first)
+	check("목록의 곡과 대기열 일치",m._preview["list"]["hash"]==m._lineup[0]["hash"])
+	m._tell({"chat":"peek2"})
+	await until("바뀐 곡 설치",func():return m._path.ends_with("hard.enso") and m._dl.is_empty())
+	check("취소한 곡은 설치하지 않는다",not FileAccess.file_exists("user://levels/One/fast.enso"))
+	m._ui["language"].pressed.emit()
+	await get_tree().process_frame
+	m._ui["report_btn"].pressed.emit()
+	var preview:String=m._ui["report_data"].text
+	var data:Dictionary=JSON.parse_string(preview)
+	check("영어 진단 보고서",m._ui["report_btn"].text=="Diagnostics" and data["received_bytes"]>0 and data["multiplayer"]==m.VERSION)
+	check("민감한 항목 없음",not ["peek1","peek2","user://","room","name","chat","key","code","hard.enso",m._key].any(func(s):return preview.contains(s)))
+	m._ui["save_report"].pressed.emit()
+	var reports:=DirAccess.get_files_at("user://enso_multi_reports")
+	check("미리 본 내용만 저장",reports.size()==1 and FileAccess.get_file_as_string("user://enso_multi_reports/"+reports[0])==preview)
+	await checked()
+
+
 func difficulty_host() -> void:
 	await make_room()
 	pick("user://levels/One/hard.enso")
@@ -641,6 +847,8 @@ func difficulty_round(host: bool) -> void:
 	await until("완주", func(): return m._result.visible and m._rank.size()==2 and m._record.detail.size()==2)
 	var game: Dictionary = m._read_session(m.cfg["session"])["games"][0]
 	check("저장된 난이도", game["diffs"] == {"1":"hard","2":"easy"})
+	check("결과에 혼합 표시와 노트 수",m._ui["rank_song"].text.contains("난이도 혼합") and row(0).contains("노트 5개"))
+	check("전적에 참가자별 노트 수",game.get("mixed") and int(game["chart_notes"]["1"])==5 and int(game["chart_notes"]["2"])==5)
 	for i in 2:
 		check("결과에 난이도", row(i).contains(game["diffs"][str(int(m._rank[i]["id"]))]))
 	await lobby()
