@@ -158,3 +158,42 @@ jobs:
           files: ENSO-Reels-win64.zip
           overwrite_files: true
           make_latest: "false"
+
+  multi-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: enso_multi/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm test
+
+  multi:
+    needs: [test, multi-server]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - name: Build
+        run: >
+          pyinstaller --noconfirm --windowed --onefile --name "ENSO Multi"
+          --add-data "enso_multi/bridge;enso_multi/bridge"
+          run_enso_multi.py
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/ENSO Multi.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ENSO-Multi-win64
+          path: dist/ENSO Multi.exe
