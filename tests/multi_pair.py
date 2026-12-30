@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "room", "queue", "solo", "personal", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "room", "queue", "solo", "personal", "difficulty", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
@@ -143,6 +143,21 @@ class Pair:
             small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)
+                if self.what == "difficulty":
+                    folder = user + "/levels/One"
+                    for diff, start, last in (("hard", 14500, 32500), ("easy", 12000, 30000)):
+                        beats = "".join(f"@ {t} 0.5 0.5\n" for t in (start, 15000, 16000, last, 33000))
+                        song = "./media/song.mp3" if diff == "hard" else "media\\song.mp3"
+                        chart = CHART.format(name=diff, song=song, notes=beats)
+                        if diff == "easy":
+                            chart = chart.replace("bg.png", "easy.png").replace("video.mp4", "easy.mp4")
+                        with open(f"{folder}/{diff}.enso", "w", encoding="utf-8") as f:
+                            f.write(chart)
+                    shutil.copy(folder + "/bg.png", folder + "/easy.png")
+                    shutil.copy(folder + "/media/song.ogg", folder + "/media/song.mp3")
+                    shutil.copy(folder + "/media/song.mp3", folder + "/copy.mp3")
+                    with open(folder + "/copy.enso", "w", encoding="utf-8") as f:
+                        f.write(CHART.format(name="copy", song="copy.mp3", notes=beats))
             elif self.what == "queue":
                 make_level(user + "/levels/Two", 2, **small)
             elif self.what in ("keep", "crash", "hole", "alone", "solo"):
