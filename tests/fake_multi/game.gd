@@ -19,7 +19,9 @@ func _ready() -> void:
 		await get_tree().create_timer(0.1).timeout
 		%accuracy_manager.judge(0 if rng.randf() < 0.8 else rng.randi_range(1, 3))
 	var acc: float = %accuracy_manager.avg_accuracy
+	Global.result_counts = %accuracy_manager.counts.duplicate()
 	Global.result_accuracy = acc
 	Global.result_combo = %accuracy_manager.max_combo
 	Global.result_score = roundi(int(1000000 * (acc / 100.0 * 0.3 + float(%accuracy_manager.max_combo) / chart.note_count() * 0.7)) * Mods.score_multiplier)
+	Global.result_pp = roundi(acc * 2.0)
 	get_tree().change_scene_to_file("res://scenes/gameplay/win_screen.tscn")

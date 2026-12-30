@@ -112,7 +112,28 @@ func ready_up() -> void:
 func result() -> void:
 	await until("클리어 화면", func(): return m._where == m.WIN_SCENE, 40)
 	await until("순위", func(): return not m._rank.is_empty(), 45)
-	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"]]))
+	await details()
+
+
+# 끝낸 사람마다 판정 수와 DP 가 와서 화면에 나온다. RANK 줄은 두 게임이 같아야 한다.
+func details() -> void:
+	var done := func(r): return r["state"] == "done"
+	await until("판정 수와 DP", func(): return m._result.visible and m._rank.filter(done).all(func(r): return m._scores[int(r["id"])].has("n")), 10)
+	await get_tree().process_frame
+	for i in m._rank.size():
+		var r: Dictionary = m._rank[i]
+		var row: Control = m._ui["rank"].get_child(i)
+		var shown := row.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text)
+		var grade: Texture2D = row.find_child("Grade", true, false).texture
+		if done.call(r):
+			var x: Dictionary = m._scores[int(r["id"])]
+			var want: Array = [m._comma(int(r["s"])), "%.2f%%" % r["a"], str(x["dp"]), "%dx" % int(r["c"])] + x["n"].map(func(v): return str(v))
+			check("화면에 %s" % [want], want.all(func(w): return w in shown) and x["n"].reduce(func(a, b): return a + b) >= 39)
+			check("등급", grade == [SkinManager.grade_ss, SkinManager.grade_s, SkinManager.grade_a, SkinManager.grade_b, SkinManager.grade_c, SkinManager.grade_d][
+				[100, 95, 90, 80, 70, 0].find_custom(func(v): return r["a"] >= v)])
+		else:
+			check("안 끝낸 사람은 등급이 없다", grade == null)
+	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"], m._scores[int(r["id"])].get("n"), m._scores[int(r["id"])].get("dp")]))
 
 
 func lobby() -> void:
@@ -246,8 +267,10 @@ func crash_friend() -> void:
 		await until("다시 들어감", func(): return m._online)
 		check("같은 자리", m._me == 2)
 		await until("다음 판을 고름", func(): return m._room.get("phase") == "lobby" and m._path != "", 40)
-		await sleep(1.5)
-		m._toggle_ready()
+		while m._run == 0:                                    # 방장이 곡을 고르면 준비가 풀린다
+			if not m._ready_on:
+				m._toggle_ready()
+			await sleep(0.5)
 		await result()
 		return
 	await join()
@@ -292,7 +315,7 @@ func alone_host() -> void:
 	await start()
 	await result()
 	await until("늦은 결과가 들어옴", func(): return m._rank.all(func(r): return r["state"] == "done"), 60)
-	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"]]))
+	await details()
 	await sleep(1.0)
 
 

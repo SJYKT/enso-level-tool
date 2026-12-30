@@ -4,7 +4,7 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.3.0"
+const VERSION := "0.4.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
@@ -18,6 +18,8 @@ const LOADER := "res://scripts/ui/level_selector/level_loader.gd"
 const PARSER := "res://scripts/chart/chart_parser.gd"
 const MEDIA := ["enso", "ogv", "mp4", "opus", "ogg", "mp3", "wav", "png", "jpg", "jpeg", "webp"]
 const COLORS := [Color("#7aa2ff"), Color("#ff9e64"), Color("#9ece6a"), Color("#e68cff")]
+const JUDGES := {"PERFECT": Color("#00e7f7"), "OK": Color("#59f28c"), "BAD": Color("#ff9933"), "MISS": Color("#ff4d59")}    # 게임의 판정 순서와 색
+const GRADES := {"ss": 100.0, "s": 95.0, "a": 90.0, "b": 80.0, "c": 70.0, "d": 0.0}     # 게임 클리어 화면과 같은 기준
 const CONNECT_MS := 12000          # 한 번 연결해 보는 시간
 const CONNECT_TRIES := 4
 const BACK_MS := [300, 1000, 2000, 3000]    # 끊긴 뒤 다시 해 보는 간격
@@ -83,7 +85,7 @@ var _go_srv := 0.0                 # 시작할 서버 시각
 var _frames := 0
 var _sent_loaded := false
 var _last_done := {}               # 마지막으로 보낸 결과 (끊겨서 못 갔으면 다시 보낸다)
-var _scores := {}                  # id → {name, s, c, a, state, off}
+var _scores := {}                  # id → {name, s, c, a, state, off}, 끝난 사람은 + n: 판정 수, dp
 var _last_score := ""
 var _next_score := 0
 var _rank := []
@@ -410,7 +412,12 @@ func _on_message(d: Dictionary) -> void:
 		"ask":
 			_on_ask(d)
 		"files":
-			_on_files(d)
+			if d.has("want"):
+				_tell_detail(int(d.get("from", 0)))
+			elif d.has("n"):
+				_on_detail(d)
+			else:
+				_on_files(d)
 
 
 # 끊긴 사이에 못 간 것을 다시 보낸다 (이미 받은 것이면 서버가 넘어간다)
@@ -418,8 +425,11 @@ func _resend() -> void:
 	_last_score = ""
 	if not _last_done.is_empty():
 		_send(_last_done)
+		_tell_detail()
 	elif _run != 0 and _sent_loaded:
 		_send({"t": "loaded", "run": _run})
+	if _run != 0:
+		_tell({"want": "n"})
 
 
 func _reason(why: String) -> String:
@@ -1172,6 +1182,9 @@ func _put_score(id: int, d: Dictionary) -> void:
 	x["s"] = int(d.get("s", x["s"]))
 	x["c"] = int(d.get("c", x["c"]))
 	x["a"] = float(d.get("a", x["a"]))
+	if d.get("n") is Array and d["n"].size() == JUDGES.size():
+		x["n"] = d["n"].map(func(v): return int(v))
+		x["dp"] = int(d.get("dp", 0))
 	if d.has("state"):
 		x["state"] = str(d["state"])
 
@@ -1187,14 +1200,39 @@ func _send_done(d: Dictionary) -> void:
 	_send(d)
 
 
+# 서버가 모르는 것은 상대에게 바로 말한다 (서버는 "files" 를 읽지 않고 그대로 넘겨준다)
+func _tell(d: Dictionary, to := 0) -> void:
+	for p in _players():
+		var id := int(p["id"])
+		if id != _me and (to == 0 or to == id):
+			_send(d.merged({"t": "files", "to": id}, true))
+
+
+# 판정 수와 DP. 그때 끊겨 있던 사람은 돌아와서 물어본다 (want).
+func _tell_detail(to := 0) -> void:
+	if _last_done.has("n"):
+		_tell(_last_done, to)
+
+
+func _on_detail(d: Dictionary) -> void:
+	if int(d.get("run", 0)) == _run and int(d.get("from", 0)) != _row_me:
+		_put_score(int(d.get("from", 0)), d)
+
+
 func _finish() -> void:
 	_ask.visible = false
 	_rank_at = Time.get_ticks_msec() + int(RESULT_SECONDS * 1000.0)
 	var d := {"s": int(_global("result_score")), "c": int(_global("result_combo")), "a": float(_global("result_accuracy"))}
+	var counts = _global("result_counts")
+	var dp = _global("result_pp")
+	if counts is Dictionary and dp != null:
+		d["n"] = range(JUDGES.size()).map(func(kind): return int(counts.get(kind, 0)))
+		d["dp"] = roundi(float(dp))
 	_put_score(_row_me, d)
 	_scores[_row_me]["state"] = "done"
 	d["run"] = _run
 	_send_done(d)
+	_tell_detail()
 
 
 func _quit_match() -> void:
@@ -1394,8 +1432,9 @@ func _update_ui() -> void:
 	_result.visible = _run != 0 and _where == WIN_SCENE and Time.get_ticks_msec() >= _rank_at
 	if _result.visible:
 		_update_result()
-		_center(_result, 0.4)
-		_result.position.x = _view.x * 0.75 - _result.size.x / 2.0   # 점수는 보이게 오른쪽 등급 글자 위에
+		_result.reset_size()           # 게임이 보여 주는 내 점수와 아래 버튼들은 안 가리게 오른쪽 등급 글자 위에
+		var half := _result.size / 2.0
+		_result.position = Vector2(minf(_view.x * 0.79, _view.x - half.x - 16), maxf(452, half.y + 16)) - half
 
 
 func _place(c: Control, r: Rect2) -> void:
@@ -1421,7 +1460,7 @@ func _update_lobby() -> void:
 	_ui["code"].text = _t("방 ") + code + ("" if _online else _t("  (연결 끊김)"))
 	var list := _players()
 	var box: VBoxContainer = _ui["players"]
-	_fit_rows(box, list.size())
+	_fit_rows(box, list.size(), _player_row.bind(false))
 	var off := ""
 	var getting := ""
 	for i in list.size():
@@ -1505,7 +1544,7 @@ func _out(x: Dictionary) -> bool:
 
 func _update_board() -> void:
 	var ids := _order()
-	_fit_rows(_board, ids.size(), true)
+	_fit_rows(_board, ids.size(), _player_row.bind(true))
 	for i in ids.size():
 		var x: Dictionary = _scores[ids[i]]
 		var info := "%dx   %.2f%%" % [x["c"], x["a"]]
@@ -1531,11 +1570,12 @@ func _update_result() -> void:
 			x["id"] = id
 			rows = rows + [x]
 	var box: VBoxContainer = _ui["rank"]
-	_fit_rows(box, rows.size())
+	_fit_rows(box, rows.size(), _result_row)
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var id := int(r.get("id", 0))
 		var st := str(r.get("state", "done"))
+		var acc := float(r.get("a", 0.0))
 		var right := _comma(int(r.get("s", 0)))
 		if st == "quit":
 			right = _t("그만뒀어요")
@@ -1543,11 +1583,25 @@ func _update_result() -> void:
 			right = _t("끊겼어요  ") + right
 		elif st == "playing" or st == "late":
 			right = _t("치는 중  ") + right
-		else:
-			right += "   %.2f%%" % float(r.get("a", 0.0))
-		_row_text(box.get_child(i), _color(id), "%d  %s" % [i + 1, str(r.get("name", ""))], right)
+		var row := box.get_child(i) as Control
+		_row_text(row, _color(id), "%d  %s" % [i + 1, str(r.get("name", ""))], right)
+		(row.find_child("Grade", true, false) as TextureRect).texture = _grade(acc) if st == "done" else null
+		var more: Dictionary = _scores.get(id, {})      # 아직 치고 있거나 옛 버전이면 없다
+		var cells := row.find_child("Cells", true, false)
+		cells.visible = st != "quit"
+		var values: Array = ["%.2f%%" % acc, str(more.get("dp", "-")), "%dx" % int(r.get("c", 0))] + more.get("n", ["-", "-", "-", "-"])
+		for k in values.size():
+			(cells.get_child(k).get_child(1) as Label).text = str(values[k])
 	_ui["rank_msg"].text = "" if not waiting else (_t("다른 사람이 끝나기를 기다리는 중…") if _online else _t("다시 연결하는 중…"))
 	_ui["rank_msg"].visible = waiting
+
+
+func _grade(acc: float) -> Texture2D:
+	var skin := get_node_or_null("/root/SkinManager")
+	for k in GRADES:
+		if skin != null and acc >= GRADES[k]:
+			return skin.get("grade_" + k) as Texture2D
+	return null
 
 
 func _comma(n: int) -> String:
@@ -1560,17 +1614,17 @@ func _comma(n: int) -> String:
 
 
 # ---- 만들기 도우미
-func _fit_rows(box: VBoxContainer, n: int, dark := false) -> void:
+func _fit_rows(box: VBoxContainer, n: int, make: Callable) -> void:
 	while box.get_child_count() > n:
 		var c := box.get_child(box.get_child_count() - 1)
 		box.remove_child(c)
 		c.queue_free()
 	while box.get_child_count() < n:
-		box.add_child(_player_row(dark))
+		box.add_child(make.call())
 
 
 # 색 막대 | 이름 | 오른쪽 글 (| 아래 작은 글)
-func _player_row(dark: bool) -> Control:
+func _player_row(dark: bool) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box := StyleBoxFlat.new()
@@ -1598,6 +1652,40 @@ func _player_row(dark: bool) -> Control:
 	h.add_child(a)
 	h.add_child(_label("", 24 if dark else 26))
 	v.add_child(_label("", 18, 0.7))
+	return p
+
+
+# 결과 한 사람: 등급 그림 | 순위·이름, 점수 | 게임 클리어 화면에 나오는 숫자들. 칸 너비는 비율로 정해서 사람끼리 줄이 맞는다.
+func _result_row() -> PanelContainer:
+	var p := _player_row(false)
+	p.custom_minimum_size.x = 680
+	(p.get_child(0).get_child(0).get_child(1) as Label).add_theme_font_size_override("font_size", 30)     # 점수
+	(p.get_theme_stylebox("panel") as StyleBoxFlat).content_margin_left = 96
+	var left := Control.new()          # 넓힌 왼쪽 여백에 등급 그림을 둔다
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(left)
+	var pic := TextureRect.new()
+	pic.name = "Grade"
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var at := {"anchor_top": 0.5, "anchor_bottom": 0.5, "offset_left": -76, "offset_right": -12, "offset_top": -32, "offset_bottom": 32}
+	for k in at:
+		pic.set(k, at[k])
+	left.add_child(pic)
+	var h := _row(p.get_child(0))
+	h.name = "Cells"
+	h.add_theme_constant_override("separation", 8)
+	var heads := [[_t("정확도"), 1.6], ["DP", 0.95], [_t("콤보"), 1.1], ["PERFECT", 1.15], ["OK", 0.85], ["BAD", 0.85], ["MISS", 0.85]]
+	for x in heads:
+		var c := _column(h, -4)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.size_flags_stretch_ratio = x[1]
+		for l in [_label(x[0], 16, 0.6), _label("", 24)]:
+			l.clip_text = true
+			c.add_child(l)
+		if JUDGES.has(x[0]):
+			(c.get_child(0) as Label).add_theme_color_override("font_color", JUDGES[x[0]])
 	return p
 
 
@@ -1752,6 +1840,8 @@ const EN := {
 	"그만하기": "Quit",
 	"나갔어요": "Left",
 	"순위": "Results",
+	"정확도": "Accuracy",
+	"콤보": "Combo",
 	"끊겼어요  ": "Disconnected  ",
 	"치는 중  ": "Playing  ",
 	"다른 사람이 끝나기를 기다리는 중…": "Waiting for the others to finish…",

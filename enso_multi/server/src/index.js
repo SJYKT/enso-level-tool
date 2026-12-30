@@ -187,7 +187,7 @@ export class Room extends DurableObject {
         else ws.send(JSON.stringify({ t: "files", hash: m.hash, from: 0, files: [] }));
         break;
       }
-      case "files":
+      case "files":                               // 모르는 칸도 그대로 넘긴다: 결과의 판정 수와 DP 도 이 길로 간다
         this.sock(m.to)?.send(JSON.stringify({ ...m, from: p.id }));
         break;
       case "get":                                 // 얼마나 받았는지 (%)

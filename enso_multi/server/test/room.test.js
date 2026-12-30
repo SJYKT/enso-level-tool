@@ -314,6 +314,9 @@ describe("방", { concurrency: true }, () => {                    // 방이 서�
     assert.deepEqual(await a.get("ask"), { t: "ask", hash: CHART.hash, from: ib });
     a.say({ t: "files", to: ib, hash: CHART.hash, files: [["hard.enso", 10]] });
     assert.equal((await b.get("files")).from, ia);
+    const detail = { t: "files", to: ib, run: 3, n: [310, 20, 4, 6], dp: 245 };
+    a.say(detail);
+    assert.deepEqual(await b.get("files"), { ...detail, from: ia });
     b.say({ t: "ask", to: ia, hash: CHART.hash, f: 0, o: 0, n: 200000 });
     await a.get("ask");
     const part = Buffer.alloc(200016, 7);
