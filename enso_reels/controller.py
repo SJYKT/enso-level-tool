@@ -131,7 +131,7 @@ class Controller(QObject):
         except OSError:
             pass
 
-    def _thread(self, work, done) -> None:
+    def aside(self, work, done) -> None:
         """work 를 다른 스레드에서 하고 결과(또는 오류)를 화면 스레드의 done 에 넘긴다."""
         def run():
             try:
@@ -212,7 +212,7 @@ class Controller(QObject):
             if m and then:
                 then()
         screen = self.settings.screen_capture
-        self._thread(lambda: find_method(target, known, self.log, screen), done)
+        self.aside(lambda: find_method(target, known, self.log, screen), done)
 
     # ------------------------------------------------------------ 게임 소식
     def _on_online(self, on: bool) -> None:
@@ -356,7 +356,7 @@ class Controller(QObject):
                 if folder:
                     self.store.delete(folder)
             take.state = "failed"
-            self._thread(work, lambda r, e: None)
+            self.aside(work, lambda r, e: None)
 
     def _save(self, take: Take | None = None) -> None:
         take = take or self.take
@@ -401,7 +401,7 @@ class Controller(QObject):
             take.recorder = None
             self.plays_changed.emit()
             self.status_changed.emit()
-        self._thread(work, done)
+        self.aside(work, done)
 
     def _was_silent(self, take: Take) -> None:
         """게임 소리를 못 녹음한 판이라고 알린다 (맵 음원만 들어가서 히트 사운드가 없다)."""
@@ -483,7 +483,7 @@ class Controller(QObject):
                 self.plays_changed.emit()
             self._make_state(play)
             self._next()
-        self._thread(job.run, done)
+        self.aside(job.run, done)
 
     def _progress(self, play: Play, x: float) -> None:
         st = self.jobs.get(play.id)

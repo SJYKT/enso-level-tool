@@ -12,6 +12,7 @@ from .paths import config_dir, default_out_dir
 class Settings:
     lang: str = "ko"                   # 화면의 언어 (lang.LANGS)
     game_dir: str = ""                 # enso.exe 가 있는 폴더
+    linked: bool = False               # 게임 연결을 켜 두었는지 (업데이트 등으로 풀리면 알려 주려고)
     out_dir: str = field(default_factory=default_out_dir)
     show_dp: bool = True               # 게임 화면에 실시간 DP
     start_with_game: bool = True       # ENSO 를 켜면 이 프로그램도 켜기

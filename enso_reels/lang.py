@@ -45,25 +45,46 @@ TEXTS = {
     "ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요.": (
         "Not connected to ENSO yet. You only set it up once.",
         "Belum terhubung ke ENSO. Cukup lakukan ini sekali."),
-    "ENSO 가 깔린 폴더를 골라 주세요.": (
-        "Choose the folder where ENSO is installed.", "Pilih folder tempat ENSO terpasang."),
     "ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)": (
         "ENSO folder (the one with enso.exe)", "Folder ENSO (yang berisi enso.exe)"),
-    "그 폴더에는 enso.exe 가 없어요.": (
-        "There is no enso.exe in that folder.", "Tidak ada enso.exe di folder itu."),
-    "ENSO 를 한 번 켰다 끈 다음 다시 눌러 주세요.": (
-        "Open ENSO once, close it, then press this again.", "Buka ENSO sekali, tutup, lalu tekan lagi."),
-    "연결했어요. ENSO 가 켜져 있으면 껐다 켜 주세요.": (
-        "Connected. If ENSO is open, close it and open it again.",
-        "Terhubung. Kalau ENSO sedang terbuka, tutup lalu buka lagi."),
-    "연결하지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.": (
-        "Couldn't connect. Press 'Yes' when Windows asks for administrator permission.",
-        "Gagal terhubung. Tekan 'Ya' saat Windows meminta izin administrator."),
+    "ENSO 를 켜 주세요. 켜면 알아서 찾아요.": (
+        "Open ENSO. It is found automatically once it's running.",
+        "Buka ENSO. Program ini akan menemukannya sendiri."),
+    "그 폴더에서 ENSO 를 못 찾았어요. ENSO 를 켜 두면 알아서 찾아요.": (
+        "ENSO wasn't found in that folder. Open ENSO and it is found automatically.",
+        "ENSO tidak ditemukan di folder itu. Buka ENSO agar ditemukan otomatis."),
+    "ENSO 다시 켜기": ("Restart ENSO", "Mulai ulang ENSO"),
+    "ENSO 를 껐다 켜면 연결돼요.": (
+        "Close ENSO and open it again to connect.", "Tutup lalu buka lagi ENSO agar terhubung."),
+    "ENSO 를 다시 켜는 중이에요": ("Restarting ENSO", "Memulai ulang ENSO"),
+    "ENSO 와 연결하는 중이에요": ("Connecting to ENSO", "Menghubungkan ke ENSO"),
+    "보안 프로그램이 ENSO 와의 연결을 막고 있어요. 백신에서 ENSO Reels 를 허용해 주세요.": (
+        "Security software is blocking the connection to ENSO. Allow ENSO Reels in your antivirus.",
+        "Program keamanan memblokir koneksi ke ENSO. Izinkan ENSO Reels di antivirus kamu."),
+    "ENSO 가 연결 파일을 읽지 못했어요. 기록을 복사해서 보내 주세요.": (
+        "ENSO couldn't read the connection file. Copy the log and send it.",
+        "ENSO tidak bisa membaca file koneksi. Salin log lalu kirimkan."),
+    "기록 복사": ("Copy log", "Salin log"),
+    "연결했어요. 이제 ENSO 를 켜면 돼요.": (
+        "Connected. Now open ENSO.", "Terhubung. Sekarang buka ENSO."),
+    "연결했어요. ENSO 를 껐다 켜야 해요. 지금 다시 켤까요?": (
+        "Connected. ENSO has to restart. Restart it now?",
+        "Terhubung. ENSO harus dimulai ulang. Mulai ulang sekarang?"),
+    "다시 켜기": ("Restart", "Mulai ulang"),
+    "나중에": ("Later", "Nanti"),
+    "ENSO 가 안 꺼져요. ENSO 를 직접 끈 다음 다시 켜 주세요.": (
+        "ENSO didn't close. Close it yourself, then open it again.",
+        "ENSO tidak mau tertutup. Tutup sendiri, lalu buka lagi."),
+    "연결하지 못했어요.": ("Couldn't connect.", "Gagal terhubung."),
+    "연결을 끊지 못했어요.": ("Couldn't disconnect.", "Gagal memutus koneksi."),
+    "관리자 확인 창에서 '예'를 눌러야 해요.": (
+        "Press 'Yes' when Windows asks for administrator permission.",
+        "Tekan 'Ya' saat Windows meminta izin administrator."),
+    "ENSO 폴더에 파일을 쓸 수 없어요. 백신에서 ENSO Reels 를 허용한 다음 다시 눌러 주세요.": (
+        "Files can't be written to the ENSO folder. Allow ENSO Reels in your antivirus, then press this again.",
+        "Tidak bisa menulis file ke folder ENSO. Izinkan ENSO Reels di antivirus kamu, lalu tekan lagi."),
     "연결을 끊었어요. 게임은 원래대로예요.": (
         "Disconnected. The game is back to how it was.", "Koneksi diputus. Game kembali seperti semula."),
-    "연결을 끊지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요.": (
-        "Couldn't disconnect. Press 'Yes' when Windows asks for administrator permission.",
-        "Gagal memutus koneksi. Tekan 'Ya' saat Windows meminta izin administrator."),
 
     # 설정 창
     "언어 (Language)": ("Language", "Bahasa (Language)"),

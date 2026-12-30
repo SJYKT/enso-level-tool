@@ -78,9 +78,11 @@ def check_link(out) -> None:
         game = os.path.join(d, "게임 폴더")
         os.makedirs(game)
         open(os.path.join(game, link.EXE), "wb").close()
-        put = link._run_as_admin if sys.platform == "win32" else lambda g, on: link.write_override(g, on) or True
-        assert put(game, True) and link.is_linked(game), os.listdir(game)
-        assert put(game, False) and os.listdir(game) == [link.EXE], os.listdir(game)
+        put = link._run_as_admin if sys.platform == "win32" else lambda g, on: link.write_override(g, on) or 0
+        for on in (True, False):
+            code = put(game, on)
+            assert code == 0 and link.is_linked(game) is on, (code, os.listdir(game))
+        assert os.listdir(game) == [link.EXE], os.listdir(game)
 
 
 def _orange_movie(play) -> None:

@@ -6,11 +6,14 @@ extends Node
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_reels.json"
 const COVER_PATH := "user://enso_reels_cover.png"
+const STATE_PATH := "user://enso_reels_state.txt"      # 어디까지 됐는지. 연결이 안 될 때 프로그램이 읽고 이유를 알려 준다
 const GAME_SCENE := "res://scenes/gameplay/game.tscn"
 const WIN_SCENE := "res://scenes/gameplay/win_screen.tscn"
 const RESULT_SECONDS := 2.4        # 클리어 화면을 이만큼 녹화한 뒤에 버튼을 띄운다 (숫자 애니메이션 약 1.9초)
 const RETRY_MS := 1500
-const WAIT_MS := 700               # 같은 PC 라서 켜져 있으면 바로 연결된다. Windows 는 꺼져 있어도 오류 없이 계속 기다린다
+# 같은 PC 라서 켜져 있으면 바로 연결된다. Windows 는 꺼져 있어도 오류 없이 계속 기다려서 적당히 끊고 다시 건다.
+# 보안 프로그램이 검사하느라 늦게 통과시키는 PC 도 있어서 가끔은 오래 기다린다.
+const WAITS_MS := [700, 700, 4000]
 
 var cfg := {"port": 47631, "exe": "", "autostart": true, "dp": true, "button": true,
 	"texts": {"make": "방금 플레이 릴스로 제작", "work": "릴스 만드는 중…", "off": "릴스 프로그램이 꺼져 있어요"}}
@@ -21,6 +24,8 @@ var _rx := PackedByteArray()
 var _online := false
 var _next_try := 0
 var _give_up := 0
+var _tries := 0
+var _noted := ""
 var _launched := false
 var _seen := false             # 이번에 게임을 켠 뒤로 연결된 적이 있음
 
@@ -56,6 +61,7 @@ var _win := []
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 1000            # 게임이 이번 프레임 판정을 끝낸 다음에 읽는다
+	_note("loaded")
 	_load_cfg()
 	_build_ui()
 	var g := get_node_or_null("/root/Global")
@@ -97,7 +103,8 @@ func _link() -> void:
 	if _tcp == null:
 		if now < _next_try:
 			return
-		_give_up = now + WAIT_MS
+		_give_up = now + int(WAITS_MS[_tries % WAITS_MS.size()])
+		_tries += 1
 		_tcp = StreamPeerTCP.new()
 		if _tcp.connect_to_host("127.0.0.1", int(cfg.get("port", 47631))) != OK:
 			_drop()
@@ -108,11 +115,14 @@ func _link() -> void:
 		return
 	if st != StreamPeerTCP.STATUS_CONNECTED:
 		_drop()
+		_note("waiting")
 		_launch_app()
 		return
 	if not _online:
 		_online = true
 		_seen = true
+		_tries = 0
+		_note("online")
 		_tcp.set_no_delay(true)
 		_rx.clear()
 		_hello()
@@ -136,6 +146,16 @@ func _drop() -> void:
 		_online = false
 		_btn_state = ""
 	_next_try = Time.get_ticks_msec() + RETRY_MS
+
+
+func _note(state: String) -> void:
+	if state == _noted:
+		return
+	_noted = state
+	var f := FileAccess.open(STATE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_line("%d %s" % [OS.get_process_id(), state])
+		f.close()
 
 
 func _launch_app() -> void:

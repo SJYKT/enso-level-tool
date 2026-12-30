@@ -9,14 +9,15 @@ import json
 import os
 import sys
 
-from . import paths
+from . import finder, paths
+from .finder import EXE
 from .lang import tr
 from .server import PORT
 
-EXE = "enso.exe"
 OVERRIDE = "override.cfg"
 SCRIPT = "enso_reels_bridge.gd"
 CONFIG = "enso_reels.json"
+STATE = "enso_reels_state.txt"          # 연결 스크립트가 어디까지 됐는지 적는 곳
 KEY = "EnsoReels"
 LINE = f'{KEY}="*user://{SCRIPT}"'
 
@@ -51,19 +52,7 @@ def remove_line(text: str) -> str:
 
 # ------------------------------------------------------------ 게임 폴더
 def find_game_dir(saved: str = "") -> str:
-    for d in [saved, *_candidates()]:
-        if d and os.path.isfile(os.path.join(d, EXE)):
-            return d
-    return ""
-
-
-def _candidates() -> list[str]:
-    out = []
-    for env in ("ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LOCALAPPDATA"):
-        base = os.environ.get(env)
-        if base:
-            out += [os.path.join(base, "ENSO"), os.path.join(base, "Programs", "ENSO")]
-    return out
+    return next((d for d in [saved, *finder.places()] if finder.game_exe(d)), "")
 
 
 def _read(path: str) -> str:
@@ -76,6 +65,23 @@ def _read(path: str) -> str:
 
 def is_linked(game_dir: str) -> bool:
     return any(x.strip() == LINE for x in _read(os.path.join(game_dir, OVERRIDE)).splitlines()) if game_dir else False
+
+
+def ready_since(game_dir: str) -> float:
+    """게임이 연결 스크립트를 읽을 수 있게 된 시각 (time.time). 줄이나 스크립트가 없으면 0. 이보다 먼저 켠 ENSO 는 껐다 켜야 한다."""
+    if not is_linked(game_dir):
+        return 0.0
+    try:
+        a, b = os.stat(os.path.join(game_dir, OVERRIDE)), os.stat(os.path.join(paths.game_user_dir(), SCRIPT))
+    except OSError:
+        return 0.0
+    return max(a.st_mtime, getattr(b, "st_birthtime", b.st_mtime))      # 스크립트는 새 버전으로 바뀌어도 처음 생긴 때
+
+
+def heard(pid: int) -> str:
+    """그 ENSO 에 들어간 연결 스크립트가 적은 상태 (loaded, waiting, online). 스크립트가 안 돌고 있으면 빈 글자."""
+    x = _read(os.path.join(paths.game_user_dir(), STATE)).split()
+    return x[1] if len(x) >= 2 and x[0] == str(pid) else ""
 
 
 def write_override(game_dir: str, on: bool) -> None:
@@ -102,11 +108,9 @@ def texts() -> dict:
     return {"make": tr("방금 플레이 릴스로 제작"), "work": tr("릴스 만드는 중…"), "off": tr("릴스 프로그램이 꺼져 있어요")}
 
 
-def write_script(start_with_game: bool = True, show_dp: bool = True, port: int = PORT) -> bool:
-    """사용자 폴더의 .gd 와 설정을 이 프로그램 것과 똑같이 맞춘다. 게임을 한 번도 안 켰으면(폴더가 없으면) False."""
+def write_script(start_with_game: bool = True, show_dp: bool = True, port: int = PORT) -> None:
+    """사용자 폴더의 .gd 와 설정을 이 프로그램 것과 똑같이 맞춘다. 게임을 한 번도 안 켜서 폴더가 없으면 만든다 (게임이 그대로 쓴다)."""
     folder = paths.game_user_dir()
-    if not os.path.isdir(os.path.dirname(folder)):
-        return False
     os.makedirs(folder, exist_ok=True)
     with open(paths.data_file("bridge", SCRIPT), encoding="utf-8") as f:
         code = f.read()
@@ -114,7 +118,6 @@ def write_script(start_with_game: bool = True, show_dp: bool = True, port: int =
     cfg = {"port": port, "exe": _own_command().replace("\\", "/"), "autostart": bool(start_with_game),
            "dp": bool(show_dp), "texts": texts()}
     _write_if_new(os.path.join(folder, CONFIG), json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
-    return True
 
 
 def _write_if_new(path: str, text: str) -> None:
@@ -125,7 +128,7 @@ def _write_if_new(path: str, text: str) -> None:
 
 
 def remove_script() -> None:
-    for name in (SCRIPT, CONFIG, "enso_reels_cover.png"):
+    for name in (SCRIPT, CONFIG, STATE, "enso_reels_cover.png"):
         try:
             os.remove(os.path.join(paths.game_user_dir(), name))
         except OSError:
@@ -133,16 +136,43 @@ def remove_script() -> None:
 
 
 # ------------------------------------------------------------ 켜기/끄기
-def set_link(game_dir: str, on: bool) -> bool:
-    """연결을 켜거나 끈다. 권한이 필요하면 관리자 확인 창이 한 번 뜬다. 됐으면 True."""
+REFUSED = "관리자 확인 창에서 '예'를 눌러야 해요."
+BLOCKED = "ENSO 폴더에 파일을 쓸 수 없어요. 백신에서 ENSO Reels 를 허용한 다음 다시 눌러 주세요."
+_CANCELLED = 1223               # 관리자 확인 창에서 '아니요'
+
+
+def set_link(game_dir: str, on: bool) -> str:
+    """연결을 켜거나 끈다. 권한이 필요하면 관리자 확인 창이 한 번 뜬다. 됐으면 빈 글자, 안 됐으면 이유."""
+    code = 0
     try:
         write_override(game_dir, on)
     except OSError:
-        if sys.platform != "win32" or not _run_as_admin(game_dir, on):
-            return False
+        code = _run_as_admin(game_dir, on) if sys.platform == "win32" else 3
+    if is_linked(game_dir) != on:
+        return REFUSED if code == _CANCELLED else BLOCKED
     if not on:
         remove_script()
-    return is_linked(game_dir) == on
+    return ""
+
+
+def connect(game_dir: str, start_with_game: bool = True, show_dp: bool = True) -> str:
+    """처음 연결. 스크립트를 먼저 두고 override.cfg 에 줄을 넣는다. 됐으면 빈 글자, 안 됐으면 이유."""
+    try:
+        write_script(start_with_game, show_dp)
+    except OSError:
+        return BLOCKED
+    return set_link(game_dir, True)
+
+
+def refresh(game_dir: str, start_with_game: bool, show_dp: bool) -> bool:
+    """연결돼 있으면 게임에 넣는 코드와 설정을 이 프로그램에 맞춘다. 연결돼 있는지를 돌려준다."""
+    if not is_linked(game_dir):
+        return False
+    try:
+        write_script(start_with_game, show_dp)
+    except OSError:
+        pass                    # 못 바꾸면 전에 넣은 것으로 돈다
+    return True
 
 
 def admin_main(argv: list[str]) -> int:
@@ -150,7 +180,7 @@ def admin_main(argv: list[str]) -> int:
     for flag, on in (("--link-on", True), ("--link-off", False)):
         if flag in argv:
             game_dir = argv[argv.index(flag) + 1]
-            if not os.path.isfile(os.path.join(game_dir, EXE)):
+            if not finder.game_exe(game_dir):
                 return 2
             try:
                 write_override(game_dir, on)
@@ -160,7 +190,8 @@ def admin_main(argv: list[str]) -> int:
     return 1
 
 
-def _run_as_admin(game_dir: str, on: bool) -> bool:
+def _run_as_admin(game_dir: str, on: bool) -> int:
+    """관리자로 다시 켜서 admin_main 을 돌린다. 그 결과(0 = 됨)나, 켜지도 못했으면 윈도우 오류 번호."""
     import ctypes
     import subprocess
     from ctypes import wintypes as w
@@ -176,11 +207,11 @@ def _run_as_admin(game_dir: str, on: bool) -> bool:
         args[:0] = [os.path.abspath(sys.argv[0])]
     i = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=sys.executable,     # 끝날 때까지 기다리려고
              lpParameters=subprocess.list2cmdline(args), nShow=0)
-    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(i)) or not i.hProcess:
-        return False
+    if not ctypes.WinDLL("shell32", use_last_error=True).ShellExecuteExW(ctypes.byref(i)) or not i.hProcess:
+        return ctypes.get_last_error() or 1
     k = ctypes.windll.kernel32
     k.WaitForSingleObject(w.HANDLE(i.hProcess), 60000)
     code = w.DWORD(1)
     k.GetExitCodeProcess(w.HANDLE(i.hProcess), ctypes.byref(code))
     k.CloseHandle(w.HANDLE(i.hProcess))
-    return code.value == 0
+    return code.value

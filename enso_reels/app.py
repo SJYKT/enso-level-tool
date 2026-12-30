@@ -44,8 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     if found != settings.game_dir:
         settings.game_dir = found
         settings.save()
-    if link.is_linked(found):           # 프로그램을 새 버전으로 바꿨으면 게임에 넣는 코드도 맞춘다
-        link.write_script(settings.start_with_game, settings.show_dp)
+    if link.refresh(found, settings.start_with_game, settings.show_dp) and not settings.linked:
+        settings.linked = True          # 0.4.0 까지는 안 적어 두었다
+        settings.save()
     store = Store()
     store.clean()
     ctl = Controller(settings, server, store)

@@ -3,19 +3,22 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 from PySide6.QtCore import QDateTime, QLocale, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMenu,
                                QProgressBar, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import APP_TITLE, __version__, lang, link, paths
+from . import APP_TITLE, __version__, connection, finder, lang, link, paths
+from .connection import FIND, LINK, RESTART
 from .controller import Controller, open_path
 from .lang import tr, tr_error
 from .layout import Layout
 from .play import Play
 from .recorder import shows_border
-from .ui import BackdropBox, Elided, RearBox, app_icon, button, card, label, retranslate, say, tell, thumb
+from .report import report
+from .ui import BackdropBox, Elided, RearBox, app_icon, ask, button, card, label, retranslate, say, tell, thumb
 
 DATES = {"ko": "MM/dd HH:mm", "en": "MMM d HH:mm", "id": "d MMM HH:mm"}
 DOT = {"on": "#5ad19a", "rec": "#ff4d5e", "off": "#6b7288", "wait": "#f2c04c", "error": "#ff7a6b"}
@@ -136,6 +139,9 @@ class MainWindow(QWidget):
         self.editors: list = []
         self._quitting = False
         self._told = False
+        self.game: finder.Running | None = None     # 켜져 있는데 아직 연결이 안 된 ENSO
+        self._todo = ""                            # 연결 버튼이 할 일
+        self._restarting, self._warned = False, 0
         self.setObjectName("root")
         say(self, APP_TITLE, "setWindowTitle")
         self.setWindowIcon(app_icon())
@@ -157,7 +163,9 @@ class MainWindow(QWidget):
         h.addWidget(self.dot)
         self.state = label("", wrap=True)
         h.addWidget(self.state, 1)
-        self.connect_btn = button("", self.connect_game, "primary")
+        self.copy_btn = button("기록 복사", self.copy_report)
+        h.addWidget(self.copy_btn)
+        self.connect_btn = button("", self._do, "primary")
         h.addWidget(self.connect_btn)
         v.addWidget(box)
 
@@ -197,6 +205,10 @@ class MainWindow(QWidget):
         ctl.make_changed.connect(lambda i: i in self.rows and self.rows[i].refresh())
         ctl.notify.connect(lambda a, b: self.tray.showMessage(tr(a), tr_error(b), app_icon()))
         ctl.server.show_requested.connect(self.show_front)
+        self._look = QTimer(self)           # 연결되기 전에는 ENSO 가 켜졌는지, 어디서 막혔는지 계속 본다
+        self._look.setInterval(1500)
+        self._look.timeout.connect(lambda: self.ctl.server.connected or self.refresh_status())
+        self._look.start()
         self.reload()
         self.refresh_status()
 
@@ -214,19 +226,48 @@ class MainWindow(QWidget):
         self.empty.setVisible(not self.rows)
 
     def refresh_status(self) -> None:
-        kind, text = self.ctl.status()
-        linked = link.is_linked(self.ctl.settings.game_dir)
-        need = not linked and not self.ctl.server.connected
-        if need:
-            kind = "error" if self.ctl.settings.game_dir else "off"
-            text = tr("ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요."
-                      if self.ctl.settings.game_dir else "ENSO 가 깔린 폴더를 골라 주세요.")
-        self.connect_btn.setVisible(need)
-        self.connect_btn.setText(tr("게임에 연결하기" if self.ctl.settings.game_dir else "폴더 고르기"))
+        on = self.ctl.server.connected
+        if on or self._restarting:
+            self.game = None
+            kind, text = self.ctl.status() if on else ("wait", tr("ENSO 를 다시 켜는 중이에요"))
+            st = connection.State(kind, text, stuck=on and bool(self.ctl.method_error))
+        else:
+            self.game = finder.running()
+            if self.game is not None:
+                self._use(self.game.folder)
+            st = connection.look(self.ctl.settings.game_dir, self.game)
+            kind, text = st.kind, tr(st.text)
+        self._todo = st.do
+        self.connect_btn.setVisible(bool(st.do))
+        if st.do:
+            self.connect_btn.setText(tr(connection.BUTTONS[st.do]))
+        self.copy_btn.setVisible(st.stuck)
+        if self.state.text() != text:
+            self.copy_btn.setText(tr("기록 복사"))
         self.dot.set(kind)
         self.state.setText(text)
         self.tray.setIcon(app_icon(kind == "rec"))
         self.tray.setToolTip(f"{tr(APP_TITLE)}\n{text}")
+        self._warn(st)
+
+    def _warn(self, st: connection.State) -> None:
+        """창이 안 보일 때 ENSO 를 켰는데 연결이 안 되면 한 번 알려 준다 (사람이 끊은 것은 빼고)."""
+        if self.game is None or st.kind != "error" or self.isVisible() or not self.ctl.settings.linked \
+                or self._warned == self.game.pid:
+            return
+        self._warned = self.game.pid
+        self.tray.showMessage(tr(APP_TITLE), tr(st.text), app_icon())
+
+    def _use(self, folder: str) -> None:
+        s = self.ctl.settings
+        if os.path.normcase(os.path.normpath(folder)) != os.path.normcase(os.path.normpath(s.game_dir or ".")):
+            s.game_dir = os.path.normpath(folder)
+            s.save()
+
+    def copy_report(self) -> None:
+        text = report(self.ctl.settings.game_dir, finder.running(), self.state.text(), self.ctl.log_lines)
+        QGuiApplication.clipboard().setText(text)
+        self.copy_btn.setText(tr("복사됨"))
 
     def change_language(self) -> None:
         """열려 있는 창의 글을 고른 언어로 바꾼다."""
@@ -243,39 +284,84 @@ class MainWindow(QWidget):
         self.activateWindow()
 
     # ------------------------------------------------------------ 연결
+    def _do(self) -> None:
+        {FIND: self.pick_and_connect, LINK: self.connect_game, RESTART: self.restart_game}.get(self._todo, lambda: None)()
+
     def choose_game_dir(self) -> bool:
         d = QFileDialog.getExistingDirectory(self, tr("ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)"),
-                                             self.ctl.settings.game_dir)
+                                             self.ctl.settings.game_dir
+                                             or os.environ.get("SystemDrive", "") + os.sep)
         if not d:
             return False
-        d = os.path.normpath(d)
-        if not os.path.isfile(os.path.join(d, link.EXE)):
-            tell(self, tr("그 폴더에는 enso.exe 가 없어요."), False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            found = finder.look_around(os.path.normpath(d))
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not found:
+            tell(self, tr("그 폴더에서 ENSO 를 못 찾았어요. ENSO 를 켜 두면 알아서 찾아요."), False)
             return False
-        self.ctl.settings.game_dir = d
-        self.ctl.settings.save()
+        self._use(found)
         self.refresh_status()
         return True
 
+    def pick_and_connect(self) -> None:
+        if self.choose_game_dir():
+            self.connect_game()
+
     def connect_game(self) -> None:
         s = self.ctl.settings
-        if not s.game_dir and not self.choose_game_dir():
+        why = link.connect(s.game_dir, s.start_with_game, s.show_dp)
+        self.ctl.log(f"연결하기: {s.game_dir} → {why or '됨'}")
+        if not why:
+            s.linked = True
+            s.save()
+        self.refresh_status()
+        if why:
+            tell(self, f"{tr('연결하지 못했어요.')} {tr(why)}", False)
+        elif self.game is None:
+            tell(self, tr("연결했어요. 이제 ENSO 를 켜면 돼요."))
+        elif ask(self, tr("연결했어요. ENSO 를 껐다 켜야 해요. 지금 다시 켤까요?"), tr("다시 켜기"), tr("나중에")):
+            self.restart_game()
+
+    def restart_game(self) -> None:
+        """켜져 있는 ENSO 를 닫고 같은 것을 다시 켠다."""
+        game = finder.running()
+        if game is None:
+            self.refresh_status()
             return
-        if not link.write_script(s.start_with_game, s.show_dp):
-            tell(self, tr("ENSO 를 한 번 켰다 끈 다음 다시 눌러 주세요."))
-            return
-        if link.set_link(s.game_dir, True):
-            tell(self, tr("연결했어요. ENSO 가 켜져 있으면 껐다 켜 주세요."))
-        else:
-            tell(self, tr("연결하지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요."), False)
+        self._restarting = True
         self.refresh_status()
 
+        def work() -> bool:
+            if not finder.close(game):
+                return False
+            finder.start(game.exe)
+            end = time.monotonic() + 15
+            while finder.running() is None and time.monotonic() < end:
+                time.sleep(0.3)
+            return True
+
+        def done(ok, err) -> None:
+            self._restarting = False
+            self.ctl.log(f"ENSO 다시 켜기: {'됨' if ok else err or '안 꺼짐'}")
+            self.refresh_status()
+            if not ok:
+                tell(self, tr("ENSO 가 안 꺼져요. ENSO 를 직접 끈 다음 다시 켜 주세요."), False)
+        self.ctl.aside(work, done)
+
     def disconnect_game(self) -> None:
-        if link.set_link(self.ctl.settings.game_dir, False):
-            tell(self, tr("연결을 끊었어요. 게임은 원래대로예요."))
-        else:
-            tell(self, tr("연결을 끊지 못했어요. 관리자 확인 창에서 '예'를 눌러야 해요."), False)
+        s = self.ctl.settings
+        why = link.set_link(s.game_dir, False)
+        self.ctl.log(f"연결 끊기: {s.game_dir} → {why or '됨'}")
+        if not why:
+            s.linked = False
+            s.save()
         self.refresh_status()
+        if why:
+            tell(self, f"{tr('연결을 끊지 못했어요.')} {tr(why)}", False)
+        else:
+            tell(self, tr("연결을 끊었어요. 게임은 원래대로예요."))
 
     # ------------------------------------------------------------ 창 열기
     def open_editor(self, play: Play) -> None:
@@ -319,6 +405,7 @@ class MainWindow(QWidget):
 
     def quit(self) -> None:
         self._quitting = True
+        self._look.stop()
         for w in list(self.editors):
             w.close()
         self.tray.hide()
@@ -421,7 +508,8 @@ class SettingsDialog(QDialog):
         self._show_link()
 
     def _pick_game(self) -> None:
-        self.win.choose_game_dir()
+        if self.win.choose_game_dir() and not link.is_linked(self.s.game_dir):
+            self.win.connect_game()
         self._show_link()
 
     def _pick_out(self) -> None:
@@ -461,8 +549,7 @@ class SettingsDialog(QDialog):
         if other:
             self.win.ctl.find_again()
         self.win.ctl.apply_config()
-        if link.is_linked(s.game_dir):
-            link.write_script(s.start_with_game, s.show_dp)
+        link.refresh(s.game_dir, s.start_with_game, s.show_dp)
         super().accept()
         if s.lang != before:
             self.win.change_language()

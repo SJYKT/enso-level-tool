@@ -120,4 +120,4 @@ class ImportDialog(QDialog):
             self.play = play
             self.ctl.plays_changed.emit()
             self.accept()
-        self.ctl._thread(lambda: play_from_video(video, level, diff, folder, handle), done)
+        self.ctl.aside(lambda: play_from_video(video, level, diff, folder, handle), done)

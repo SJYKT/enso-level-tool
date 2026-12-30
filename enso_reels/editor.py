@@ -64,9 +64,9 @@ class Editor(QWidget):
         self.line.changed.connect(self._cut_changed)
         self.line.selection_changed.connect(self._selection)
         ctl.make_changed.connect(self._make_state)
-        ctl._thread(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
+        ctl.aside(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
                     self._got_wave)
-        ctl._thread(lambda: backdrop.look(play), self._got_back)
+        ctl.aside(lambda: backdrop.look(play), self._got_back)
         self.refresh_texts()
         self._look_changed()
         self.player.seek(self.edit.start)

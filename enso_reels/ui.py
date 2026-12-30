@@ -120,6 +120,18 @@ def tell(parent, text: str, ok: bool = True) -> None:
     (QMessageBox.information if ok else QMessageBox.warning)(parent, tr(APP_TITLE), text)
 
 
+def ask(parent, text: str, yes: str, no: str) -> bool:
+    """둘 중 하나를 고르는 창. yes 를 눌렀으면 True."""
+    box = QMessageBox(QMessageBox.Icon.Question, tr(APP_TITLE), text, parent=parent)
+    ok = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(no, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(ok)
+    box.exec()
+    chosen = box.clickedButton() is ok
+    box.deleteLater()
+    return chosen
+
+
 # ------------------------------------------------------------ 부품
 def label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
     w = say(QLabel(), text)
