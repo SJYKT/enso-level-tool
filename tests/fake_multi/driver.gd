@@ -138,6 +138,10 @@ func details() -> void:
 	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"], m._scores[int(r["id"])].get("n"), m._scores[int(r["id"])].get("dp")]))
 
 
+func give(i: int) -> Button:               # 대기실의 i 번째 사람 줄에 있는 '방장 넘기기'
+	return m._ui["players"].get_child(i).find_child("Give", true, false)
+
+
 func row(i: int) -> String:                # 결과창의 i 번째 사람 줄에 보이는 글
 	return " ".join(m._ui["rank"].get_child(i).find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text))
 
@@ -229,14 +233,18 @@ func keep_friend() -> void:
 	await result()
 
 
-# ------------------------------------------------------------ 느린 인터넷, 받는 도중에 끊김
+# ------------------------------------------------------------ 느린 인터넷, 받는 도중에 끊김, 받는 중에 방장을 넘겨받음
 func slow_host() -> void:
 	net("rate 400000")
 	net("delay 80")
 	await make_room()
 	pick("user://levels/One/hard.enso")
 	await until("받는 중 %가 보인다", func(): return int(m._player(2).get("get", 0)) > 5, 40)
-	await start()
+	await until("친구가 끊김", func(): return m._player(2).get("off", false), 40)
+	await until("친구가 돌아옴", func(): return not m._player(2).get("off", false))
+	give(1).pressed.emit()
+	await until("친구가 방장", func(): return not m._is_host())
+	m._toggle_ready()
 	await result()
 
 
@@ -249,7 +257,10 @@ func slow_friend() -> void:
 	await until("끊김", func(): return not m._online)
 	await until("다시 들어감", func(): return m._online)
 	check("받던 데부터", m._get_percent() > 25.0)
-	await ready_up()
+	await until("방장이 됨", func(): return m._is_host())
+	await get_tree().process_frame
+	check("방장이지만 아직 시작을 못 한다", m._ui["start"].disabled and m._ui["note"].text.begins_with("이 레벨이 내 PC에 없어서"))
+	await start()
 	await result()
 	check("끊긴 적은 한 번뿐", FileAccess.get_file_as_string(m.LOG_PATH).count("silent") == 0)
 
@@ -324,12 +335,11 @@ func give_host() -> void:
 	await until("친구 준비", func(): return m._all_ready(), 60)
 	await sleep(0.5)
 	check("준비가 안 풀린다", m._all_ready())
-	var give := func(i): return m._ui["players"].get_child(i).find_child("Give", true, false)
-	check("넘기는 버튼은 친구 줄에만", give.call(1).is_visible_in_tree() and not give.call(0).is_visible_in_tree())
-	give.call(1).pressed.emit()
+	check("넘기는 버튼은 친구 줄에만", give(1).is_visible_in_tree() and not give(0).is_visible_in_tree())
+	give(1).pressed.emit()
 	await until("친구가 방장", func(): return m._players()[0]["id"] == 2 and not m._is_host())
 	await get_tree().process_frame
-	check("이제 준비 버튼", m._ui["ready"].visible and not m._ui["host_row"].visible and not give.call(0).visible and not give.call(1).visible)
+	check("이제 준비 버튼", m._ui["ready"].visible and not m._ui["host_row"].visible and not give(0).visible and not give(1).visible)
 	await until("친구가 고른 곡", func(): return m._path == "user://levels/One/easy.enso", 40)
 	m._toggle_ready()
 	await until("시작", func(): return m._run != 0 and not m._hold)
