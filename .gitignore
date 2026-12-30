@@ -8,3 +8,4 @@ ffmpeg/
 *.ensz
 *.olz
 *.osz
+.tools/

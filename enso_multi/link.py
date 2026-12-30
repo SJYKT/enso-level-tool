@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 
 from . import SERVER
@@ -14,6 +15,8 @@ EXE = "enso.exe"
 OVERRIDE = "override.cfg"
 SCRIPT = "enso_multi.gd"
 CONFIG = "enso_multi.json"
+CA = "enso_multi_ca.pem"
+LEFT = ("enso_multi.log", "enso_multi_tmp")          # 게임 안에서 생기는 것
 KEY = "EnsoMulti"
 LINE = f'{KEY}="*user://{SCRIPT}"'
 
@@ -87,6 +90,11 @@ def is_linked(game_dir: str) -> bool:
     return any(x.strip() == LINE for x in _read(os.path.join(game_dir, OVERRIDE)).splitlines()) if game_dir else False
 
 
+def is_current() -> bool:
+    """게임에 들어 있는 것이 이 프로그램과 같은 버전인지."""
+    return _read(os.path.join(game_user_dir(), SCRIPT)) == _read(script_source())
+
+
 def write_override(game_dir: str, on: bool) -> None:
     """게임 폴더의 override.cfg 를 고친다 (권한이 없으면 PermissionError)."""
     path = os.path.join(game_dir, OVERRIDE)
@@ -101,7 +109,21 @@ def write_override(game_dir: str, on: bool) -> None:
 
 
 # ------------------------------------------------------------ 게임에 넣는 코드
-def write_script(server: str = SERVER) -> None:
+def config() -> dict:
+    try:
+        cfg = json.loads(_read(os.path.join(game_user_dir(), CONFIG)))
+    except ValueError:
+        cfg = {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def set_config(**new) -> None:
+    text = json.dumps({**config(), **new}, ensure_ascii=False, indent=1) + "\n"
+    with open(os.path.join(game_user_dir(), CONFIG), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def write_script(**new) -> None:
     """사용자 폴더에 스크립트와 설정을 둔다. 전에 적은 이름은 남긴다."""
     folder = game_user_dir()
     os.makedirs(folder, exist_ok=True)
@@ -109,29 +131,30 @@ def write_script(server: str = SERVER) -> None:
         code = f.read()
     with open(os.path.join(folder, SCRIPT), "w", encoding="utf-8", newline="\n") as f:
         f.write(code)
-    path = os.path.join(folder, CONFIG)
-    try:
-        cfg = json.loads(_read(path))
-    except ValueError:
-        cfg = {}
-    cfg = cfg if isinstance(cfg, dict) else {}
-    cfg["server"] = server
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
+    write_ca(folder)
+    set_config(server=SERVER, **new)
+
+
+def write_ca(folder: str) -> None:
+    """믿을 수 있는 인증서 목록 (certifi). 윈도우 목록이 덜 채워진 PC 에서도 서버에 연결되게 같이 넣는다."""
+    import certifi
+    with open(os.path.join(folder, CA), "w", encoding="utf-8", newline="\n") as f:
+        f.write(certifi.contents())
 
 
 def remove_script() -> None:
-    for name in (SCRIPT, CONFIG):
+    for name in (SCRIPT, CONFIG, CA, *LEFT):
+        path = os.path.join(game_user_dir(), name)
         try:
-            os.remove(os.path.join(game_user_dir(), name))
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
         except OSError:
             pass
 
 
-def set_link(game_dir: str, on: bool) -> bool:
+def set_link(game_dir: str, on: bool, **new) -> bool:
     """넣거나 뺀다. 권한이 필요하면 관리자 확인 창이 한 번 뜬다. 됐으면 True."""
     if on:
-        write_script()                   # 줄보다 먼저: 줄만 있고 파일이 없으면 게임이 켜질 때 오류가 난다
+        write_script(**new)              # 줄보다 먼저: 줄만 있고 파일이 없으면 게임이 켜질 때 오류가 난다
     if is_linked(game_dir) != on:
         try:
             write_override(game_dir, on)

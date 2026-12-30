@@ -1,0 +1,35 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://game.gd" id="1"]
+[ext_resource type="Script" path="res://accuracy_manager.gd" id="2"]
+[ext_resource type="Script" path="res://beat_receptor.gd" id="3"]
+
+[sub_resource type="Animation" id="a"]
+resource_name = "Intro"
+length = 0.5
+
+[sub_resource type="AnimationLibrary" id="b"]
+_data = {
+&"Intro": SubResource("a")
+}
+
+[node name="Game" type="Control"]
+script = ExtResource("1")
+
+[node name="accuracy_manager" type="Node" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2")
+
+[node name="beat_receptor" type="Node" parent="."]
+unique_name_in_owner = true
+script = ExtResource("3")
+
+[node name="animator" type="AnimationPlayer" parent="."]
+unique_name_in_owner = true
+libraries = {
+&"": SubResource("b")
+}
+autoplay = "Intro"
+
+[node name="PauseScreen" type="Control" parent="."]
+visible = false

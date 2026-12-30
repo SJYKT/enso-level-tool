@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://level_selector.gd" id="1"]
+[ext_resource type="Script" path="res://level_list.gd" id="2"]
+
+[node name="LevelSelector" type="Control"]
+script = ExtResource("1")
+
+[node name="Level List" type="Control" parent="."]
+unique_name_in_owner = true
+script = ExtResource("2")

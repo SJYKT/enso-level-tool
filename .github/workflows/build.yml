@@ -25,7 +25,7 @@ jobs:
             echo "apt-get attempt $i failed or hung, retrying"; sleep 10
           done
           exit 1
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest certifi
       - run: python -m pytest -q tests
 
   build:
@@ -96,24 +96,31 @@ jobs:
           name: ENSO Level Tool v${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
           files: ENSO-Level-Tool-win64.zip
-          overwrite_files: true
+          overwrite_files: false
 
-  multi-server:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: enso_multi/server
+  # AGENTS.md 에 적힌 그 명령으로 다 해 본다: 서버, 설치 프로그램, 연결 스크립트를 넣은 가짜 게임 두 개.
+  # live: 저장소의 서버와 올라가 있는 서버의 버전이 같으면, 진짜 인터넷으로 한 번 더.
+  multi-game:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/run_multi.py setup
+      - run: python tests/run_multi.py
+      - run: python tests/run_multi.py live
 
   multi:
-    needs: [test, multi-server]
+    needs: [test, multi-game]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -121,18 +128,50 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller
+      - run: pip install pyinstaller certifi
       - name: Build
         run: >
           pyinstaller --noconfirm --windowed --onefile --name "ENSO Multi"
           --add-data "enso_multi/bridge;enso_multi/bridge"
+          --exclude-module ssl --exclude-module _ssl --exclude-module _hashlib --exclude-module _socket
+          --exclude-module _bz2 --exclude-module _lzma --exclude-module _decimal --exclude-module unicodedata
           run_enso_multi.py
-      - name: Smoke test
+      - name: Smoke test (10 MB = Discord limit)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist/ENSO Multi.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit 1 }
+          $mb = (Get-Item "dist/ENSO Multi.exe").Length / 1MB
+          "{0:N2} MB" -f $mb
+          if ($mb -ge 10) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: ENSO-Multi-win64
           path: dist/ENSO Multi.exe
+      - name: Files for the download page
+        id: ver
+        shell: bash
+        run: |
+          v=$(python -c "from enso_multi import __version__; print(__version__)")
+          printf '%s\n' "$v" > version.txt
+          cp "dist/ENSO Multi.exe" ENSO-Multi.exe
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      # 페이지는 하나뿐이고 늘 가장 새 파일이 있다. 게임은 version.txt 를 보고 새 버전을 알린다 (enso_multi.gd 의 NEWS_URL, GET_URL)
+      - name: Download page (main only, tag multi)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: multi
+          name: ENSO 같이 하기 / ENSO Multiplayer ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            ### ⬇ [ENSO-Multi.exe](https://github.com/SJYKT/enso-level-tool/releases/download/multi/ENSO-Multi.exe)
+
+            친구와 방 번호로 모여 같은 곡을 동시에 치는 ENSO 추가 기능이에요. 게임을 끄고, 받은 파일을 켜서 '설치'를 누르세요. 이미 쓰고 있으면 켜기만 해도 새 버전으로 바뀌어요.
+
+            Play the same song together with friends in ENSO. Close the game, open the file and press 'Install'. If you already have it, just opening the file updates it.
+          files: |
+            ENSO-Multi.exe
+            version.txt
+          overwrite_files: true
+          make_latest: "false"
