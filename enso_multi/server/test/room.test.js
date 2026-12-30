@@ -1,7 +1,7 @@
 // 진짜 workerd 로 서버를 켜서 두세 사람이 하는 흐름을 확인한다: npm test
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,19 +10,24 @@ import WebSocket from "ws";
 const PORT = 8799, FAST = 8798;                               // FAST 는 기다리는 시간만 줄인 같은 서버
 const tmp = mkdtempSync(join(tmpdir(), "enso-"));
 const procs = {};
+const WIN = process.platform === "win32";
 
 async function serve(port, cwd) {
-  procs[port] = spawn("npx", ["wrangler", "dev", "--port", String(port), "--ip", "127.0.0.1", "--inspector-port", String(port + 100),
-    "--config", join(cwd, "wrangler.jsonc"), "--persist-to", join(tmp, "db" + port)], { stdio: "ignore", detached: true });
+  procs[port] = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", String(port), "--ip", "127.0.0.1", "--inspector-port", String(port + 100),
+    "--config", join(cwd, "wrangler.jsonc"), "--persist-to", join(tmp, "db" + port)], { stdio: "ignore", detached: !WIN });
   for (let i = 0; i < 160; i++) {
     try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return; } catch {}
     await sleep(250);
   }
   throw new Error("server did not start");
 }
+function kill({ pid }) {                                      // 서버가 켠 프로그램까지 한꺼번에
+  if (WIN) spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
+  else try { process.kill(-pid, "SIGKILL"); } catch {}
+}
 async function stop(port) {
   const gone = new Promise((r) => procs[port].on("exit", r));
-  try { process.kill(-procs[port].pid, "SIGKILL"); } catch {}
+  kill(procs[port]);
   await gone;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -36,7 +41,7 @@ before(async () => {
   writeFileSync(join(tmp, "fast/wrangler.jsonc"), readFileSync("wrangler.jsonc"));
   await Promise.all([serve(PORT, process.cwd()), serve(FAST, join(tmp, "fast"))]);
 });
-after(() => { for (const p of Object.values(procs)) try { process.kill(-p.pid, "SIGKILL"); } catch {} });
+after(() => Object.values(procs).forEach(kill));
 
 const CHART = { hash: "a".repeat(64), size: 10, title: "곡", artist: "가수", diff: "hard", mapper: "나", stars: 5.5, notes: 100 };
 
