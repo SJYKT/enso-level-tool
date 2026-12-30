@@ -611,6 +611,10 @@ func protect_friend() -> void:
 	await until("영상 설치 완료",func(): return m._path != "" and m._dl.is_empty())
 	check("채보와 음원이 겹치지 않아도 기존 영상 보존",sha(path) == original and m._path.contains("(multi)"))
 	check("새 폴더에 영상도 함께 설치",FileAccess.file_exists(m._path.get_base_dir()+"/video.mp4"))
+	var downloaded: int = m._bytes_received
+	m._get_level()
+	await until("별도 폴더에서 같은 레벨 다시 확인", func(): return m._dl.is_empty())
+	check("이미 받은 사본을 재사용", m._bytes_received == downloaded and sha(path) == original)
 	var changed: String = m._path.get_base_dir()+"/video.mp4"
 	var sha_before:=sha(changed)
 	var tmp:=FileAccess.open("user://incoming.mp4",FileAccess.WRITE)

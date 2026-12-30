@@ -2009,6 +2009,14 @@ func _on_files(d: Dictionary) -> void:
 	var ok := false
 	if home != "":
 		name = home.get_file()
+	# 긴 목록에서 파일마다 똑같은 20곳을 확인하면 채팅까지 기다리게 된다.
+	var folders := []
+	if home != "":
+		folders.append(home)
+	for j in 20:
+		var folder := _folder(name, j)
+		if folder != home and DirAccess.dir_exists_absolute(folder):
+			folders.append(folder)
 	for i in list.size():
 		var x = list[i]
 		if not (x is Array) or x.size() < 3 or not _safe(str(x[0])) or int(x[1]) <= 0:
@@ -2018,7 +2026,7 @@ func _on_files(d: Dictionary) -> void:
 		var f := {"i": i, "n": str(x[0]), "size": int(x[1]), "sha": str(x[2]), "late": i >= int(d.get("late", 999)), "got": 0, "asked": 0}
 		if f["late"] and f["size"] > MAX_VIDEO:
 			continue
-		f["src"] = _find_same(home, name, f)
+		f["src"] = _find_same(folders, f)
 		if not f["late"]:
 			big += f["size"]
 			ok = ok or f["sha"] == _dl["hash"] and f["n"].get_extension().to_lower() == "enso"
@@ -2132,13 +2140,11 @@ func _get_percent() -> float:
 
 
 # 이름과 길이가 같아도 다른 영상일 수 있다.
-func _find_same(home: String, name: String, f: Dictionary) -> String:
-	if home != "" and _is_same(home.path_join(f["n"]), f):
-		return home.path_join(f["n"])
-	for i in 20:
-		var dir := _folder(name, i)
-		if DirAccess.dir_exists_absolute(dir) and _is_same(dir.path_join(f["n"]), f):
-			return dir.path_join(f["n"])
+func _find_same(folders: Array, f: Dictionary) -> String:
+	for dir: String in folders:
+		var path := dir.path_join(f["n"])
+		if _is_same(path, f):
+			return path
 	return ""
 
 
