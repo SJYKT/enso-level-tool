@@ -1196,6 +1196,14 @@ def test_first_connection_with_enso_open_somewhere(app, home, monkeypatch):
         assert "읽지 못했어요" in w.state.text() and w.copy_btn.isVisible() and w.connect_btn.text() == "ENSO 다시 켜기"
         w.copy_btn.click()
         assert w.copy_btn.text() == "복사됨" and "enso.exe" in QApplication.clipboard().text()
+        # 다른 폴더의 ENSO 를 고르면 그것을 연결한다 (켜져 있는 것은 그대로)
+        other = home / "D" / "ENSO"
+        other.mkdir(parents=True)
+        (other / "enso.exe").write_bytes(b"")
+        monkeypatch.setattr(window.QFileDialog, "getExistingDirectory", lambda *a: str(home / "D"))
+        w.pick_and_connect()
+        assert link.is_linked(str(other)) and told == [("연결했어요. 이제 ENSO 를 켜면 돼요.", True)] and len(asked) == 1
+        told.clear()
         # ENSO 가 안 꺼지면 직접 하라고 한다
         monkeypatch.setattr(finder, "close", lambda g: False)
         w.connect_btn.click()

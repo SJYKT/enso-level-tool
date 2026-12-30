@@ -23,6 +23,10 @@ DATES = {"ko": "MM/dd HH:mm", "en": "MMM d HH:mm", "id": "d MMM HH:mm"}
 DOT = {"on": "#5ad19a", "rec": "#ff4d5e", "off": "#6b7288", "wait": "#f2c04c", "error": "#ff7a6b"}
 
 
+def _same(a: str, b: str) -> bool:
+    return bool(a and b) and os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
 class Dot(QWidget):
     def __init__(self):
         super().__init__()
@@ -260,7 +264,7 @@ class MainWindow(QWidget):
 
     def _use(self, folder: str) -> None:
         s = self.ctl.settings
-        if os.path.normcase(os.path.normpath(folder)) != os.path.normcase(os.path.normpath(s.game_dir or ".")):
+        if not _same(folder, s.game_dir):
             s.game_dir = os.path.normpath(folder)
             s.save()
 
@@ -288,12 +292,13 @@ class MainWindow(QWidget):
     def _do(self) -> None:
         {FIND: self.pick_and_connect, LINK: self.connect_game, RESTART: self.restart_game}.get(self._todo, lambda: None)()
 
-    def choose_game_dir(self) -> bool:
+    def choose_game_dir(self) -> str:
+        """고른 곳이나 그 근처에서 찾은 ENSO 폴더. 안 골랐거나 없으면 빈 글자."""
         d = QFileDialog.getExistingDirectory(self, tr("ENSO 가 깔린 폴더 (enso.exe 가 있는 곳)"),
                                              self.ctl.settings.game_dir
                                              or os.environ.get("SystemDrive", "") + os.sep)
         if not d:
-            return False
+            return ""
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             found = finder.look_around(os.path.normpath(d))
@@ -301,28 +306,28 @@ class MainWindow(QWidget):
             QApplication.restoreOverrideCursor()
         if not found:
             tell(self, tr("그 폴더에서 ENSO 를 못 찾았어요. ENSO 를 켜 두면 알아서 찾아요."), False)
-            return False
-        self._use(found)
-        self.refresh_status()
-        return True
+        return found
 
     def pick_and_connect(self) -> None:
-        if self.choose_game_dir():
-            self.connect_game()
+        folder = self.choose_game_dir()
+        if folder:
+            self.connect_game(folder)
 
-    def connect_game(self) -> None:
+    def connect_game(self, folder: str = "") -> None:
         s = self.ctl.settings
-        if not s.game_dir and not self.choose_game_dir():
+        folder = folder or s.game_dir or self.choose_game_dir()
+        if not folder:
             return
+        self._use(folder)
         why = link.connect(s)
-        self.ctl.log(f"연결하기: {s.game_dir} → {why or '됨'}")
+        self.ctl.log(f"연결하기: {folder} → {why or '됨'}")
         if not why:
             s.linked = True
             s.save()
         self.refresh_status()
         if why:
             tell(self, f"{tr('연결하지 못했어요.')} {tr(why)}", False)
-        elif self.game is None:
+        elif self.game is None or not _same(self.game.folder, folder):
             tell(self, tr("연결했어요. 이제 ENSO 를 켜면 돼요."))
         elif ask(self, tr("연결했어요. ENSO 를 껐다 켜야 해요. 지금 다시 켤까요?"), tr("다시 켜기"), tr("나중에")):
             self.restart_game()
@@ -508,8 +513,7 @@ class SettingsDialog(QDialog):
         self._show_link()
 
     def _pick_game(self) -> None:
-        if self.win.choose_game_dir() and not link.is_linked(self.s.game_dir):
-            self.win.connect_game()
+        self.win.pick_and_connect()
         self._show_link()
 
     def _pick_out(self) -> None:
