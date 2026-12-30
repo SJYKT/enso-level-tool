@@ -20,8 +20,16 @@ script = ExtResource("1")
 unique_name_in_owner = true
 script = ExtResource("2")
 
-[node name="beat_receptor" type="Node" parent="."]
+[node name="note_column" type="Control" parent="."]
+
+[node name="beat_column" type="TextureRect" parent="note_column"]
+
+[node name="shape_column" type="ColorRect" parent="note_column"]
+
+[node name="beat_receptor" type="Control" parent="."]
 unique_name_in_owner = true
+offset_left = 128.0
+offset_right = 254.0
 script = ExtResource("3")
 
 [node name="animator" type="AnimationPlayer" parent="."]

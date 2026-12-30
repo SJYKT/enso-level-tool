@@ -10,7 +10,7 @@
 | `enso_tool/` | ENSO 레벨 도구: osu! 맵과 ENSO 레벨(.ensz)을 오가며 채보를 만드는 윈도우 프로그램 | `README.md` |
 | `enso_reels/` | ENSO 릴스: 플레이를 자동으로 녹화해서 세로 영상을 만든다. `main` 에는 없고 PR 1 의 브랜치에 있다 | PR 1 |
 
-ENSO 는 다른 팀이 만든 리듬게임(Godot, 윈도우)이다. 우리는 게임 파일을 고치지 않고 옆에 붙는 것만 만든다.
+ENSO 는 다른 팀이 만든 리듬게임(Godot, 윈도우와 리눅스)이다. 우리는 게임 파일을 고치지 않고 옆에 붙는 것만 만든다.
 
 ## 시작하기 전에
 
@@ -60,7 +60,7 @@ python -m pytest -q tests              # 레벨 도구까지. 먼저 pip install
 
 - 일마다 새 브랜치를 만든다: 코덱스는 `codex/주제`, 클로드는 `claude/주제`. 가장 새 코드가 있는 브랜치에서 시작하고 PR 도 그 브랜치로 보낸다. 그 브랜치가 `main` 에 합쳐진 뒤에는 `main` 으로 보낸다.
 - 커밋 제목은 한국어 한 줄로, 무엇이 달라지는지 쓴다 (`멀티 0.5.1: …`).
-- 설치 파일은 그 PR 의 Actions 실행 페이지 맨 아래 Artifacts 에 있는 `ENSO-Multi-win64` 이다. 주인에게는 이 링크를 준다.
+- 같이 하기 설치 파일은 매번 윈도우와 리눅스용을 함께 만든다. 주인에게 두 파일과 PR의 Actions 실행 페이지 링크를 준다. 맨 아래 Artifacts의 `ENSO-Multi-win64`와 `ENSO-Multi-linux`다. 리눅스 설치 파일은 `python -m enso_multi.build_linux`로 만든다.
 
 ## 끝낼 때 (같이 하기)
 

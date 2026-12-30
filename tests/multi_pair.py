@@ -10,6 +10,8 @@ import os
 import random
 import re
 import shutil
+import struct
+import zlib
 import sys
 import tempfile
 import time
@@ -18,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "room", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "room", "queue", "history", "latency", "crash", "hole", "give", "bot", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
@@ -87,6 +89,16 @@ async def news(r, w):
     w.close()
 
 
+def cover_png(rnd):
+    # 실제로 읽을 수 있는 약 200 KB 표지를 만든다.
+    def chunk(key, data):
+        return struct.pack(">I", len(data)) + key + data + struct.pack(">I", zlib.crc32(key + data))
+
+    raw = b"".join(b"\0" + rnd.randbytes(256 * 3) for _ in range(260))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 260, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 0)) + chunk(b"IEND", b""))
+
+
 def make_level(folder, seed, notes=40, song=3_000_000, video=6_000_000):
     rnd = random.Random(seed)
     os.makedirs(folder + "/media", exist_ok=True)
@@ -94,7 +106,9 @@ def make_level(folder, seed, notes=40, song=3_000_000, video=6_000_000):
     for name, music in (("hard", "media/song.ogg"), ("easy", "media\\song.ogg"), ("fast", "fast.ogg")):
         with open(f"{folder}/{name}.enso", "w", encoding="utf-8", newline="\n") as f:
             f.write(CHART.format(name=f"곡 {seed} {name}", song=music, notes=beats))
-    for name, size in (("bg.png", 200_000), ("media/song.ogg", song), ("video.mp4", video), ("fast.ogg", 1000)):
+    with open(f"{folder}/bg.png", "wb") as f:
+        f.write(cover_png(rnd))
+    for name, size in (("media/song.ogg", song), ("video.mp4", video), ("fast.ogg", 1000)):
         with open(f"{folder}/{name}", "wb") as f:
             f.write(rnd.randbytes(size))
 
@@ -129,6 +143,8 @@ class Pair:
             small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)
+            elif self.what == "queue":
+                make_level(user + "/levels/Two", 2, **small)
             elif self.what in ("keep", "crash", "hole", "alone"):
                 make_level(user + "/levels/One", 1, notes=39 if self.what == "keep" else 40, **small)
         while True:

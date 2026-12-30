@@ -267,8 +267,22 @@ func slow_friend() -> void:
 	check("끊긴 적은 한 번뿐", FileAccess.get_file_as_string(m.LOG_PATH).count("silent") == 0)
 
 
+func cover(path: String, color: Color) -> ImageTexture:
+	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	if path != "":
+		check("시험 표지 저장", image.save_png(path) == OK)
+	return ImageTexture.create_from_image(image)
+
+
 # 방 만들기부터 두 번째 곡까지 실제 화면의 버튼으로 진행한다.
 func room_host() -> void:
+	cover("user://levels/One/bg.png", Color.BLUE)
+	# 곡 목록의 미리보기가 새 곡보다 늦게 바뀌는 경우.
+	var old := TextureRect.new()
+	old.size = Vector2(330, 330)
+	old.texture = cover("", Color.RED)
+	get_tree().current_scene.add_child(old)
 	m._open_btn.pressed.emit()
 	await until("전용 화면", func(): return m._menu.visible and not get_tree().current_scene.can_process())
 	m._ui["room_name"].text = "주말 합주"
@@ -279,6 +293,7 @@ func room_host() -> void:
 	await until("첫 곡 선택", func(): return m._ui["first"].text.contains("hard"))
 	m._ui["make"].pressed.emit()
 	await until("혼자 입장, 첫 곡", func(): return m._lobby.visible and not m._ui["queue_add"].disabled)
+	check("목록이 이전 표지여도 현재 곡은 파란색", m._ui["cover"].texture != null and m._ui["cover"].texture.get_image().get_pixel(0, 0) == Color.BLUE)
 	m._ui["queue_add"].pressed.emit()
 	await until("다음 곡 고르기", func(): return m._picker.visible)
 	get_tree().current_scene.get_node("%Level List").selected = "user://levels/One/easy.enso"
@@ -341,6 +356,12 @@ func room_friend() -> void:
 	await key(KEY_ESCAPE)
 	await get_tree().process_frame
 	check("Esc로 입력 끝", not m._chat.has_focus() and m._lobby.visible)
+	m._chat.text = "작성 중"
+	m._ui["language"].pressed.emit()
+	await until("대기실에서 영어로", func(): return m._ui["ready"].text == "Ready" and m._lobby.visible)
+	check("언어를 바꿔도 채팅과 대기열 유지", m._messages.get_parsed_text().contains("반가워요") and m._chat.text == "작성 중" and m._lineup.size() == 1)
+	m._ui["language"].pressed.emit()
+	await until("한국어 복귀", func(): return m._ui["ready"].text == "준비")
 	await until("준비 버튼", func(): return m._path.ends_with("hard.enso") and not m._ui["ready"].disabled)
 	m._ui["ready"].pressed.emit()
 	await result()
@@ -350,6 +371,159 @@ func room_friend() -> void:
 	await result()
 	m._leave()
 	check("나가면 대화 지움", m._messages.get_parsed_text() == "")
+
+
+# 친구 PC에만 있는 곡을 신청하고, 한 판 뒤에는 신청자가 다른 곡으로 넘어간다.
+func lineup() -> Array:
+	return m._lineup.map(func(c): return c["id"])
+
+
+func queue_button(index: int, title: String) -> Button:
+	for b in m._ui["songs"].get_child(index).find_children("*", "Button", true, false):
+		if b.text == title:
+			return b
+	return null
+
+
+func queue_select(path: String) -> void:
+	await until("대기열 곡 선택", func(): return m._picker.visible)
+	get_tree().current_scene.get_node("%Level List").selected = path
+	await get_tree().process_frame
+	m._ui["confirm"].pressed.emit()
+
+
+func queue_host() -> void:
+	for owner in [1, 1, 1, 2, 2, 3, 4, 4]:
+		m._lineup.append({"owner": owner, "id": m._lineup.size() + 1})
+	m._rotation = true
+	m._sort_lineup()
+	check("네 명의 교대 순서", lineup() == [1, 4, 6, 7, 2, 5, 8, 3])
+	m._lineup = []
+	m._turns = []
+	m._rotation = false
+	cover("user://levels/One/bg.png", Color.BLUE)
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("친구 준비", func(): return m._all_ready())
+	for name in ["easy", "fast"]:
+		m._request_song("add", 0, m._chart_info("user://levels/One/" + name + ".enso"))
+	await until("신청 잠금 시험", func(): return m._messages.get_parsed_text().contains("locked"))
+	check("허용 전에는 추가 불가", lineup() == [1, 2])
+	m._ui["shared"].pressed.emit()
+	await until("친구가 자기 곡 수정·삭제 후 재신청", func(): return lineup() == [1, 2, 3, 5])
+	check("대리 삭제·수정 거부", m._lineup[0]["owner"] == 1 and m._lineup[0]["diff"] == "easy")
+	check("친구가 교체한 곡", m._lineup[2]["owner"] == 2 and m._lineup[2]["diff"] == "easy")
+	m._ui["rotation"].pressed.emit()
+	check("교대하면서 개인별 순서 유지", lineup() == [1, 3, 2, 5])
+	m._ui["rotation"].pressed.emit()
+	check("추가 순서 복원", lineup() == [1, 2, 3, 5])
+	m._ui["rotation"].pressed.emit()
+	m._ui["shared"].pressed.emit()
+	check("친구 곡은 재생·삭제만", queue_button(1, "수정") == null and queue_button(1, "×") != null)
+	await until("친구도 교대 순서 확인", func(): return m._messages.get_parsed_text().contains("ordered"))
+	queue_button(1, "▶").pressed.emit()
+	await until("방장이 친구의 곡을 자동으로 받음", func(): return m._path.ends_with("Two/easy.enso") and m._all_ready(), 45)
+	check("현재 곡과 새 표지 일치", m._ui["song"].text == "곡 2 easy" and m._ui["cover"].texture.get_image().get_pixel(0, 0) == Color.GREEN)
+	check("선택한 곡만 대기열에서 빠짐", lineup() == [1, 5, 2])
+	m._ui["mode_button"].pressed.emit()
+	m._ui["visions"].get_child(1).pressed.emit()
+	m._ui["rate_toggle"].pressed.emit()
+	check("기본 빠른 배속", m._draft_speed == 1.5)
+	m._ui["minus"].pressed.emit()
+	m._ui["rate_toggle"].pressed.emit()
+	check("배속 끔", m._draft_speed == 1.0)
+	m._ui["rate_toggle"].pressed.emit()
+	check("이전 배속 기억", is_equal_approx(m._draft_speed, 1.45))
+	m._ui["normal"].pressed.emit()
+	check("기본으로 복원", m._draft_vision == 0 and m._draft_speed == 1.0)
+	m._ui["visions"].get_child(2).pressed.emit()
+	m._ui["plus"].pressed.emit()
+	m._ui["apply"].pressed.emit()
+	check("모드 변경 즉시 시작 잠금", m._ui["start"].disabled and not m._all_ready())
+	await until("새 모드 확인과 재준비", func(): return m._all_ready() and not m._ui["start"].disabled)
+	m._ui["start"].pressed.emit()
+	await mode_round()
+	await until("다음 곡 전환과 자동 복귀", func(): return m._lobby.visible and m._path.ends_with("One/easy.enso") and m._run == 0, 20)
+	check("재생한 신청자는 끝으로", lineup() == [5, 2])
+	check("표지 복귀", m._ui["cover"].texture.get_image().get_pixel(0, 0) == Color.BLUE)
+	await until("친구도 복귀", func(): return m._messages.get_parsed_text().contains("returned"))
+	give(1).pressed.emit()
+	await until("방장을 넘겨도 대기열과 시야 유지", func(): return not m._is_host() and lineup() == [5, 2] and m._vision == 2)
+	await until("새 방장 수정 동기화", func(): return lineup() == [2] and m._shared)
+	await until("타이밍 숨김 동기화", func(): return m._vision == 4 and m._speed == 1.0)
+	m._toggle_ready()
+	await timing_round()
+	await sleep(0.5)
+
+
+func queue_friend() -> void:
+	cover("user://levels/Two/bg.png", Color.GREEN)
+	await join()
+	await ready_up()
+	await until("방장 곡 두 개", func(): return lineup() == [1, 2])
+	var c: Dictionary = m._chart_info("user://levels/Two/hard.enso")
+	m._request_song("add", 0, c)
+	m._tell({"chat": "locked"})
+	await until("참가자 추가 허용", func(): return m._shared and m._ui["queue_add"].is_visible_in_tree())
+	check("남의 곡 관리 불가", queue_button(0, "수정") == null and queue_button(0, "×") == null)
+	m._request_song("remove", 1)
+	m._request_song("edit", 1, c)
+	m._ui["queue_add"].pressed.emit()
+	await queue_select("user://levels/Two/hard.enso")
+	await until("신청자 표시", func(): return lineup() == [1, 2, 3] and queue_button(2, "수정") != null)
+	queue_button(2, "수정").pressed.emit()
+	await queue_select("user://levels/Two/easy.enso")
+	await until("자기 곡 교체", func(): return m._lineup[2]["diff"] == "easy")
+	m._request_song("add", 0, c)
+	await until("자기 곡 삭제 가능", func(): return lineup() == [1, 2, 3, 4])
+	queue_button(3, "×").pressed.emit()
+	await until("자기 곡 삭제", func(): return lineup() == [1, 2, 3])
+	m._request_song("add", 0, c)
+	await until("추가를 꺼도 자기 곡 관리 가능", func(): return not m._shared and lineup() == [1, 3, 2, 5] and queue_button(1, "수정") != null)
+	m._tell({"chat": "ordered"})
+	await until("내 신청 곡이 현재 곡", func(): return m._path.ends_with("Two/easy.enso"))
+	m._toggle_ready()
+	await until("모드·배속 변경과 준비 해제", func(): return m._vision == 2 and is_equal_approx(m._speed, 1.05) and not m._ready_on)
+	m._toggle_ready()
+	await mode_round()
+	await until("자동으로 대기실 복귀", func(): return m._lobby.visible and m._path.ends_with("One/easy.enso") and m._run == 0, 20)
+	m._tell({"chat": "returned"})
+	await until("방장 넘겨받음", func(): return m._is_host() and m._same_mode())
+	check("넘겨받아도 순서·모드 유지", lineup() == [5, 2] and m._rotation and m._vision == 2)
+	m._ui["shared"].pressed.emit()
+	queue_button(0, "×").pressed.emit()
+	m._ui["mode_button"].pressed.emit()
+	m._ui["normal"].pressed.emit()
+	m._ui["visions"].get_child(4).pressed.emit()
+	m._ui["apply"].pressed.emit()
+	await until("타이밍 숨김 준비", func(): return m._all_ready() and not m._ui["start"].disabled)
+	m._ui["start"].pressed.emit()
+	await timing_round()
+	await sleep(1.5)
+
+
+func timing_round() -> void:
+	await until("Timing Blind 시작", func(): return m._where == m.GAME_SCENE and not m._hold)
+	var lane := get_tree().current_scene.get_node("note_column")
+	check("타이밍 노트만 숨김", lane.get_node("beat_column").modulate.a == 0.0)
+	check("도형과 판정 원 유지", m._mask == null and lane.get_node("shape_column").modulate.a == 1.0 and m._receptor.modulate.a == 1.0)
+	await result()
+	check("타이밍 숨김 전적", m._record["vision"] == 4)
+
+
+func mode_round() -> void:
+	await until("시야 모드로 플레이", func(): return m._where == m.GAME_SCENE and not m._hold)
+	var lane := get_tree().current_scene.get_node("note_column")
+	check("노트와 그림만 가림", m._mask != null and m._mask.get_shader_parameter("sight") == 2 and lane.get_child(0).material == m._mask and lane.get_child(1).material == m._mask and m._receptor.material == null)
+	check("바늘눈은 판정 원보다 멀리까지 보임", is_equal_approx(m._mask.get_shader_parameter("reach"), 0.42) and m._window_size(1.0) == 0.4 and m._window_size(2.0) == 0.65)
+	var late := ColorRect.new()
+	lane.add_child(late)
+	check("뒤에 나온 도형도 가림", late.material == m._mask and m._gate.x < m._gate.y)
+	check("실제 배속", Mods.speed_enabled and is_equal_approx(Mods.song_speed, 1.05))
+	await result()
+	check("종료하면 복원", m._mask == null and not Mods.speed_enabled and Mods.song_speed == 1.0)
+	check("전적에 플레이한 곡과 모드 저장", m._record["chart"]["title"] == "곡 2 easy" and m._record["vision"] == 2)
+	check("자동 복귀 안내", m._return_at > 0)
 
 
 # ------------------------------------------------------------ 네 명이 같은 곡 여섯 판. 다시 켜서 두 방을 구분한다.
