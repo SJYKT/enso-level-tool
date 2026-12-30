@@ -135,6 +135,17 @@ jobs:
             Write-Host "::error title=selftest::$t"
             exit 1
           }
+      - name: First connection (frozen exe finds a running ENSO, links it, restarts it; ENSO = stand-in made with the same engine)
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          pip install pywinauto psutil
+          $v = "4.8-stable"
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/$v/Godot_v${v}_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath godot
+          python tests/win_connect.py "dist/ENSO Reels/ENSO Reels.exe" "godot/Godot_v${v}_win64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: ENSO-Reels-win64

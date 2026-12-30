@@ -222,7 +222,7 @@ def busy_port():
         press("게임에 연결하기")
         t = message()
         check("켜면 된다고 함", "이제 ENSO 를 켜면 돼요" in t, t)
-        press("OK")
+        press("확인")
         play(game)
         took = until(lambda: JOINED in log(), 40)
         conf = os.path.join(USER, "enso_reels.json")
