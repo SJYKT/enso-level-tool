@@ -46,13 +46,16 @@ def main(argv: list[str] | None = None) -> int:
     def show(text: str = "") -> None:
         d = state["dir"]
         on = link.is_linked(d)
-        title.config(text="설치되어 있어요" if on else "아직 설치 안 됨")
+        old = on and not link.is_current()
+        title.config(text="옛 버전이 설치되어 있어요" if old else "설치되어 있어요" if on else "아직 설치 안 됨")
         if not d:
             text = text or "ENSO 폴더를 못 찾았어요. '폴더 고르기'로 enso.exe 가 있는 폴더를 골라 주세요."
+        elif old:
+            text = text or "게임을 끄고 '업데이트'를 눌러 주세요."
         elif on:
             text = text or "게임을 켜고 레벨 선택 화면 아래쪽의 '같이 하기'를 누르세요."
         msg.config(text=text or d)
-        put.config(text="다시 설치" if on else "설치", state="normal" if d else "disabled")
+        put.config(text="업데이트" if old else "다시 설치" if on else "설치", state="normal" if d else "disabled")
         cut.config(state="normal" if on else "disabled")
 
     def run(on: bool) -> None:
@@ -76,6 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     cut = tk.Button(row, font=font, width=10, text="지우기", command=lambda: run(False))
     for b in (put, cut, tk.Button(row, font=font, width=12, text="폴더 고르기", command=pick)):
         b.pack(side="left", padx=(0, 8))
+    if link.is_linked(state["dir"]) and not link.is_current() and not game_running():       # 새 버전을 열면 바로 바꾼다
+        try:
+            link.write_script()
+        except OSError:
+            pass
     show()
     if "--selftest" in argv:               # 빌드 검사: 창이 만들어지고, 게임에 넣을 것이 다 들어 있는지
         import tempfile

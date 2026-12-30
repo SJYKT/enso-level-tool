@@ -28,7 +28,13 @@ def test_install_and_remove(tmp_path, monkeypatch):
     assert link.set_link(str(game), True) and link.is_linked(str(game))
     with open(cfg, encoding="utf-8") as f:
         assert json.load(f) == {"name": "상준", "server": link.SERVER}
-    assert os.path.isfile(os.path.join(link.game_user_dir(), link.SCRIPT))
+    script = os.path.join(link.game_user_dir(), link.SCRIPT)
+    assert link.is_current()
+    with open(script, "a", encoding="utf-8") as f:              # 옛 버전이 들어 있으면 알아챈다
+        f.write("# old\n")
+    assert not link.is_current()
+    link.write_script()
+    assert link.is_current()
     with open(os.path.join(link.game_user_dir(), link.CA), encoding="utf-8") as f:
         assert f.read().count("BEGIN CERTIFICATE") > 50
     os.makedirs(os.path.join(link.game_user_dir(), "enso_multi_tmp", "x"))

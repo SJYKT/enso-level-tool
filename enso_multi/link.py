@@ -90,6 +90,11 @@ def is_linked(game_dir: str) -> bool:
     return any(x.strip() == LINE for x in _read(os.path.join(game_dir, OVERRIDE)).splitlines()) if game_dir else False
 
 
+def is_current() -> bool:
+    """게임에 들어 있는 것이 이 프로그램과 같은 버전인지."""
+    return _read(os.path.join(game_user_dir(), SCRIPT)) == _read(script_source())
+
+
 def write_override(game_dir: str, on: bool) -> None:
     """게임 폴더의 override.cfg 를 고친다 (권한이 없으면 PermissionError)."""
     path = os.path.join(game_dir, OVERRIDE)
