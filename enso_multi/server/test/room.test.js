@@ -171,12 +171,17 @@ describe("방", { concurrency: true }, () => {                    // 방이 서�
     a.ws.close();                                               // 로딩 중에 방장이 게임을 끔 → 남은 사람만 바로 시작
     assert.equal((await b.get("left")).id, ia);
     await b.get("go");
-    const late = new P({ name: "늦음", room: code });
-    assert.equal((await late.get("bye")).why, "playing");
+    const late = new P({ name: "늦음", room: code });            // 치는 중에 들어오면 대기실에서 기다린다
+    assert.equal((await late.get("room")).phase, "playing");
     b.say({ t: "done", run, s: 5, c: 1, a: 50 });
-    assert.equal((await b.get("over")).rank.length, 1);
-    assert.equal((await b.get("room")).host, ib);
-    bye(b);
+    assert.deepEqual((await b.get("over")).rank.map((r) => r.id), [ib]);
+    const r = await late.get((m) => m.t === "room" && m.phase === "lobby");
+    assert.equal(r.host, ib);
+    late.say({ t: "ready", on: true, have: true, hash: CHART.hash });
+    await b.get(seat(1, (p) => p.ready));
+    b.say({ t: "start" });                                       // 다음 판은 같이
+    await Promise.all([b.get("load"), late.get("load")]);
+    bye(b, late);
   });
 
   test("도중에 나간 사람은 점수가 높아도 아래로", async () => {

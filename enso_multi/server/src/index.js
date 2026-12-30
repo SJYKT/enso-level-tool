@@ -89,7 +89,6 @@ export class Room extends DurableObject {
     const back = !!p;
     if (!p) {
       if (this.r.players.length >= MAX_PLAYERS) return refuse("full");
-      if (this.r.phase !== "lobby") return refuse("playing");
       if (this.r.players.length && game !== this.r.game) return refuse("game:" + this.r.game);
       if (!this.r.players.length) this.r.game = game;
       p = { id: this.r.next++, key: crypto.randomUUID(), name: "", ready: false, have: false, state: "lobby", s: 0, c: 0, a: 100, off: 0 };
@@ -273,7 +272,7 @@ export class Room extends DurableObject {
   // 남은 사람이 다 끝났으면 순위를 알리고 대기실로
   async maybeOver(force = false) {
     if (this.r.phase !== "playing") return;
-    const all = this.r.players, left = all.filter(inPlay);
+    const all = this.r.players, left = all.filter(inPlay);    // 치는 중에 들어온 사람(lobby)은 대기실에서 기다린다
     if (left.length && !force) {
       if (!this.r.endBy && (all.some((p) => p.state === "done") || left.every((p) => p.off))) {
         this.r.endBy = Date.now() + FINISH_WAIT;
@@ -281,7 +280,7 @@ export class Room extends DurableObject {
       }
       return this.wake();
     }
-    const rank = all.map((p) => ({ id: p.id, name: p.name, s: p.s, c: p.c, a: p.a, state: inPlay(p) ? (p.off ? "left" : "late") : p.state }));
+    const rank = all.filter((p) => p.state !== "lobby").map((p) => ({ id: p.id, name: p.name, s: p.s, c: p.c, a: p.a, state: inPlay(p) ? (p.off ? "left" : "late") : p.state }));
     this.sort(rank);
     this.r.phase = "lobby";
     this.r.last = { run: this.r.run, rank };
@@ -299,7 +298,7 @@ export class Room extends DurableObject {
   async webSocketClose(ws, code) {
     const p = this.who(ws);
     this.cut(ws, 1000, "bye");
-    if (p) await (code === 1006 ? this.away(p) : this.gone(p));     // 1006 = 인사 없이 끊김
+    if (p) await ([1000, 1001, 1005].includes(code) ? this.gone(p) : this.away(p));     // 인사하고 닫았으면 나간 것
   }
   async webSocketError(ws) {
     const p = this.who(ws);

@@ -1,0 +1,305 @@
+extends Node
+# 두 게임(host, friend)이 실제로 쓰는 순서대로 해 본다. 버튼 대신 연결 스크립트의 함수를 부르고, 인터넷은 multi_pair.py 가 끊고 느리게 한다.
+# 실행: godot --headless --path tests/fake_multi -- host play
+
+var m: Node
+var args := []
+
+
+func _ready() -> void:
+	args = OS.get_cmdline_user_args()
+	m = get_node("/root/EnsoMulti")
+	m._name_edit.text = "방장" if args[0] == "host" else "친구"
+	await until("목록 화면", func(): return m._where == m.LIST_SCENE)
+	await call("%s_%s" % [args[1], args[0]])
+	print("DONE")
+	m._leave()
+	await sleep(0.3)
+	get_tree().quit()
+
+
+func sleep(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func until(what: String, f: Callable, seconds := 25.0) -> void:
+	var end := Time.get_ticks_msec() + int(seconds * 1000)
+	while not f.call():
+		if Time.get_ticks_msec() > end:
+			fail("기다리다 끝남: " + what)
+			return
+		await get_tree().process_frame
+	print("  ok ", what)
+
+
+func check(what: String, ok: bool) -> void:
+	if ok:
+		print("  ok ", what)
+	else:
+		fail(what)
+
+
+func fail(what: String) -> void:
+	print("FAIL ", what, " | ", m._menu_msg.text, " | ", m._ui["note"].text, " | dl ", m._dl, " | room ", m._room)
+	OS.kill(OS.get_process_id())
+
+
+func net(cmd: String) -> void:             # 인터넷을 끊거나 느리게. 진짜 서버로 시험할 때는 연결만 버린다
+	print("NET ", cmd)
+	if args.has("direct") and cmd.begins_with("cut"):
+		m._ws = null
+		m._online = false
+		m._off_at = Time.get_ticks_msec()
+
+
+func pick(path: String) -> void:
+	get_tree().current_scene.get_node("%Level List").selected = path
+	m._pick()
+
+
+func make_room() -> void:
+	m._connect_room("")
+	await until("방 만들기", func(): return m._online and m.code != "", 60)
+	print("CODE ", m.code)
+	await until("친구가 들어옴", func(): return m._players().size() == 2, 90)
+
+
+func join() -> void:
+	while not FileAccess.file_exists("user://code.txt"):
+		await sleep(0.1)
+	m._code_edit.text = "방 " + FileAccess.get_file_as_string("user://code.txt")
+	m._join()
+	await until("방에 들어감", func(): return m._online, 60)
+
+
+func start() -> void:
+	await until("모두 준비", func(): return m._all_ready(), 60)
+	await sleep(0.3)
+	m._send({"t": "start"})
+
+
+func ready_up() -> void:
+	await until("레벨 있음", func(): return m._path != "", 60)
+	m._toggle_ready()
+
+
+func result() -> void:
+	await until("클리어 화면", func(): return m._where == m.WIN_SCENE, 40)
+	await until("순위", func(): return not m._rank.is_empty(), 45)
+	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"]]))
+
+
+func lobby() -> void:
+	m._go_list()
+	await until("대기실로", func(): return m._where == m.LIST_SCENE and m._run == 0)
+
+
+func sha(path: String) -> String:
+	return FileAccess.get_sha256(path) if FileAccess.file_exists(path) else ""
+
+
+func folders() -> Array:
+	return Array(DirAccess.get_directories_at("user://levels"))
+
+
+# ------------------------------------------------------------ 없는 레벨 받기 → 한 판(도중에 끊김) → 채보를 고쳐서 한 판 더
+func play_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await until("친구 점수가 온다", func(): return m._scores[2]["c"] > 0)
+	await until("친구가 끊긴 것이 보인다", func(): return m._scores[2]["off"])
+	await until("친구가 돌아온 것이 보인다", func(): return not m._scores[2]["off"])
+	await result()
+	await lobby()
+	var f := FileAccess.open("user://levels/One/hard.enso", FileAccess.READ_WRITE)
+	f.seek_end()
+	f.store_string("@ 99000 0.5 0.5\n")
+	f.close()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await result()
+	await sleep(1.0)
+
+
+func play_friend() -> void:
+	await join()
+	await ready_up()
+	check("새 폴더에 넣음", m._path == "user://levels/One/hard.enso" and folders() == ["One"])
+	for f in ["hard.enso", "easy.enso", "bg.png", "media/song.ogg"]:
+		check("같은 파일 " + f, FileAccess.file_exists("user://levels/One/" + f))
+	check("다른 노래를 쓰는 난이도는 안 온다", not FileAccess.file_exists("user://levels/One/fast.enso"))
+	check("목록을 새로 읽음", get_tree().current_scene.get_node("%Level List").selected == m._path)
+	check("미리 보기", get_tree().current_scene.shown == m._path)
+	await until("영상도 뒤따라 옴", func(): return FileAccess.file_exists("user://levels/One/video.mp4") and m._dl.is_empty(), 60)
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await until("방장 점수가 온다", func(): return m._scores[1]["c"] > 0)
+	await sleep(0.5)
+	net("cut 1.5")
+	await until("끊김", func(): return not m._online)
+	await until("다시 들어감", func(): return m._online)
+	await result()
+	await lobby()
+	await until("고친 채보가 옴", func(): return m._path != "" and FileAccess.get_file_as_string(m._path).contains("@ 99000"), 40)
+	check("같은 폴더에서 바뀜", m._path == "user://levels/One/hard.enso" and folders() == ["One"])
+	check("받을 것은 채보 하나뿐", true)
+	m._toggle_ready()
+	await result()
+	await sleep(1.0)
+
+
+# ------------------------------------------------------------ 친구가 같은 이름의 다른 레벨을 갖고 있으면 안 건드린다
+func keep_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	m._go_list()                                              # 도중에 그만두기
+	await until("친구가 끝날 때까지", func(): return m._room.get("phase") == "lobby" and m._players()[1]["state"] == "lobby", 40)
+	await sleep(0.5)
+
+
+func keep_friend() -> void:
+	var before := [sha("user://levels/One/hard.enso"), sha("user://levels/One/media/song.ogg")]
+	await join()
+	await ready_up()
+	check("옆에 새 폴더", m._path == "user://levels/One (같이 하기)/hard.enso")
+	check("내 파일은 그대로", before == [sha("user://levels/One/hard.enso"), sha("user://levels/One/media/song.ogg")])
+	check("갖고 있던 노래를 쓴다", sha("user://levels/One (같이 하기)/media/song.ogg") == before[1])
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await until("방장이 그만둠", func(): return m._scores[1]["state"] == "quit")
+	await result()
+
+
+# ------------------------------------------------------------ 느린 인터넷, 받는 도중에 끊김
+func slow_host() -> void:
+	net("rate 400000")
+	net("delay 80")
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("받는 중 %가 보인다", func(): return int(m._player(2).get("get", 0)) > 5, 40)
+	await start()
+	await result()
+
+
+func slow_friend() -> void:
+	net("rate 400000")
+	net("delay 80")
+	await join()
+	await until("받는 중", func(): return m._get_percent() > 30.0, 60)
+	net("cut 1")
+	await until("끊김", func(): return not m._online)
+	await until("다시 들어감", func(): return m._online)
+	check("받던 데부터", m._get_percent() > 25.0)
+	await ready_up()
+	await result()
+	check("끊긴 적은 한 번뿐", FileAccess.get_file_as_string(m.LOG_PATH).count("silent") == 0)
+
+
+# ------------------------------------------------------------ 경기 중에 친구 게임이 꺼졌다가 다시 켜짐
+func crash_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await until("친구가 끊긴 것이 보인다", func(): return m._run != 0 and m._scores[2]["off"], 40)
+	await until("친구가 돌아와서 그만둔 것으로", func(): return m._scores[2]["state"] == "quit", 40)
+	await result()
+	await lobby()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await result()
+	await sleep(1.0)
+
+
+func crash_friend() -> void:
+	if FileAccess.file_exists("user://crashed"):
+		check("하던 방 번호가 적혀 있다", m._code_edit.text == FileAccess.get_file_as_string("user://code.txt"))
+		m._join()
+		await until("다시 들어감", func(): return m._online)
+		check("같은 자리", m._me == 2)
+		await until("다음 판을 고름", func(): return m._room.get("phase") == "lobby" and m._path != "", 40)
+		await sleep(1.5)
+		m._toggle_ready()
+		await result()
+		return
+	await join()
+	await ready_up()
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await sleep(0.6)
+	FileAccess.open("user://crashed", FileAccess.WRITE).store_string("1")
+	print("RESTART")
+	OS.kill(OS.get_process_id())
+
+
+# ------------------------------------------------------------ 시작을 기다리는 중에 방장이 끊김, 경기 중에 줄은 살아 있는데 아무것도 안 옴
+func hole_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("모두 준비", func(): return m._all_ready(), 60)
+	m._send({"t": "start"})
+	await until("로딩 끝", func(): return m._sent_loaded)
+	net("cut 1")
+	await until("끊김", func(): return not m._online)
+	await until("다시 들어가서 시작", func(): return m._online and not m._hold)
+	await sleep(0.5)
+	net("hole 14")
+	await until("끊긴 것을 알아챔", func(): return not m._online, 20)
+	await until("다시 들어감", func(): return m._online, 20)
+	await result()
+	await sleep(1.0)
+
+
+func hole_friend() -> void:
+	await join()
+	await ready_up()
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await result()
+	await sleep(1.0)
+
+
+# ------------------------------------------------------------ 시작을 기다리다 오래 끊기면 혼자 시작하고, 나중에 결과가 합쳐진다
+func alone_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await start()
+	await result()
+	await until("늦은 결과가 들어옴", func(): return m._rank.all(func(r): return r["state"] == "done"), 60)
+	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"]]))
+	await sleep(1.0)
+
+
+func alone_friend() -> void:
+	await join()
+	await ready_up()
+	await until("로딩 중", func(): return m._run != 0)
+	net("cut 17")
+	await until("끊김", func(): return not m._online)
+	await until("혼자 시작", func(): return m._sent_loaded and not m._hold, 15)
+	check("시작 신호 없이", m._go_srv == 0.0)
+	await result()
+	await sleep(1.0)
+
+
+# ------------------------------------------------------------ 못 들어가는 경우
+func refuse_host() -> void:
+	m._code_edit.text = "999999"
+	m._join()
+	await until("없는 방", func(): return m._menu_msg.text.begins_with("그런 방이 없어요"))
+	net("cut 60")
+	m._connect_room("")
+	await until("다시 해 보는 중", func(): return m._menu_msg.text.contains("다시 해 보는 중"))
+	await until("서버에 연결할 수 없어요", func(): return m._menu_msg.text.begins_with("서버에 연결할 수 없어요") and not m._want, 60)
+	print("CODE 0")
+
+
+func refuse_friend() -> void:
+	cfg_server("ws://127.0.0.1:9")
+	m._connect_room("")
+	await sleep(0.5)
+	m._leave()                                                # 연결 중에 그만두기
+	check("그만둠", not m._want and m._ws == null)
+
+
+func cfg_server(url: String) -> void:
+	m.cfg["server"] = url
