@@ -436,6 +436,7 @@ func queue_host() -> void:
 	check("이전 배속 기억", is_equal_approx(m._draft_speed, 1.45))
 	m._ui["normal"].pressed.emit()
 	check("기본으로 복원", m._draft_vision == 0 and m._draft_speed == 1.0)
+	m._ui["policy"].pressed.emit()   # 이 두 판은 예전처럼 같은 모드로
 	m._ui["visions"].get_child(2).pressed.emit()
 	m._ui["plus"].pressed.emit()
 	m._ui["apply"].pressed.emit()
@@ -524,6 +525,135 @@ func mode_round() -> void:
 	check("종료하면 복원", m._mask == null and not Mods.speed_enabled and Mods.song_speed == 1.0)
 	check("전적에 플레이한 곡과 모드 저장", m._record["chart"]["title"] == "곡 2 easy" and m._record["vision"] == 2)
 	check("자동 복귀 안내", m._return_at > 0)
+
+
+func solo_host() -> void:
+	m.cfg["server"] = ""
+	m._open = true
+	await until("연습 메뉴", func(): return m._menu.visible)
+	check("혼자 연습 버튼", m._ui.has("solo"))
+	m._first = "user://levels/One/hard.enso"
+	m._ui["solo"].pressed.emit()
+	await until("서버 없이 시작 가능", func(): return m._lobby.visible and not m._ui["start"].disabled)
+	check("공개 번호와 접속 없음", m.code == "" and m._ws == null and not m._ui["copy"].visible and not m._chat.is_visible_in_tree())
+	m._ui["mode_button"].pressed.emit()
+	m._ui["visions"].get_child(4).pressed.emit()
+	m._ui["apply"].pressed.emit()
+	m._request_song("add", 0, m._chart_info("user://levels/One/easy.enso"))
+	m._ui["start"].pressed.emit()
+	await until("혼자 Timing Blind", func(): return m._where == m.GAME_SCENE and not m._hold)
+	check("타이밍만 숨김", get_tree().current_scene.get_node("note_column/beat_column").modulate.a == 0.0)
+	await until("혼자 결과", func(): return m._result.visible and m._rank.size() == 1)
+	check("시야 모드와 한 명의 결과", row(0).contains("Timing Blind") and m._record["detail"].size() == 1)
+	await lobby()
+	check("다음 곡으로", m._path.ends_with("easy.enso"))
+	for i in 4:
+		m._ui["cpu_add"].pressed.emit()
+	await until("빈자리에만 CPU 추가", func(): return m._ui["players"].get_child_count() == 4 and m._ui["cpu_add"].disabled)
+	check("컴퓨터는 방장 불가", not give(1).visible)
+	m._ui["players"].get_child(2).find_child("Remove", true, false).pressed.emit()
+	await until("가운데 CPU 삭제", func(): return m._participants().size() == 3 and m._participants()[2]["id"] == -3)
+	m._ui["start"].pressed.emit()
+	await until("두 번째 판", func(): return m._run == 2 and m._where == m.GAME_SCENE and not m._hold)
+	await until("컴퓨터와 연습 완료", func(): return m._result.visible and m._rank.size() == 3 and m._ui["again"].is_visible_in_tree())
+	var totals: Dictionary = m._totals.duplicate(true)
+	m._ui["again"].pressed.emit()
+	await until("같은 모드와 컴퓨터로 다시 연습", func(): return m._run == 3 and m._where == m.GAME_SCENE and not m._hold)
+	check("시야와 CPU 복원", m._vision == 4 and m._record["cpu"] == {"-1":2, "-3":2})
+	m._go_list()
+	await until("도중 포기", func(): return m._lobby.visible and m._session["games"].size() == 3)
+	check("전원 포기 시 CPU 승리 없음", m._totals == totals)
+	m._leave()
+	check("연습 설정 초기화", not m._solo and m._participants().is_empty())
+
+
+func solo_friend() -> void:
+	m._connect_room("")
+	await until("한 명의 온라인 방", func(): return m._is_host())
+	pick("user://levels/One/hard.enso")
+	await until("혼자 레벨 선택", func(): return m._path != "")
+	check("친구가 없어도 시작 가능", m._all_ready())
+	m._start_ready()
+	await result()
+	check("혼자서도 순위가 옴", m._rank.size() == 1 and m._record["rank"].size() == 1)
+
+
+func personal_host() -> void:
+	m._connect_room("")
+	await until("혼자 방에 입장", func(): return m._is_host())
+	for i in 3:
+		m._ui["cpu_add"].pressed.emit()
+	print("CODE ", m.code)
+	await until("사람이 들어오면 마지막 CPU 교체", func(): return m._players().size() == 2 and m._cpus == [2,2,0])
+	m._change_cpu(-2, true)
+	m._change_cpu(-1, true)
+	pick("user://levels/One/hard.enso")
+	await until("곡 선택 완료", func(): return m._path != "")
+	check("각자 선택과 컴퓨터 지원", m._ui.has("cpu_add") and m._ui.has("policy"))
+	m._open_modes()
+	m._select_vision(2)
+	m._preview_speed(1.25)
+	m._apply_modes()
+	await until("배속 확정", func(): return m._can_pick())
+	for i in 2:
+		m._ui["cpu_add"].pressed.emit()
+	await until("참가자 네 명", func(): return m._ui["players"].get_child_count() == 4)
+	for i in 2:
+		m._ui["players"].get_child(3).find_child("Difficulty", true, false).pressed.emit()
+	await until("각자 선택 확인", func(): return m._all_ready() and m._vision_for(2) == 4)
+	check("내 설정과 빈자리 제한", m._vision == 2 and m._ui["cpu_add"].disabled)
+	var confirmed: String = m._confirmed[2]
+	m._confirmed[2] = "0"
+	check("옛 버전의 공통 모드 확인으로 시작 불가", not m._all_ready())
+	m._confirmed[2] = confirmed
+	m._on_message({"t": "files", "from": 99, "my_vision": 1})
+	m._on_message({"t": "files", "from": 2, "my_vision": 0})
+	check("준비 후 변경 거부", m._vision_for(2) == 4 and m._vision == 2)
+	m._start_ready()
+	await personal_result()
+	give(1).pressed.emit()
+	await until("모드 유지", func(): return not m._is_host() and m._cpus == [2,4,0] and m._vision == 2)
+	await until("새 방장의 변경", func(): return m._cpus == [2,0,0])
+	await sleep(0.5)
+
+
+func personal_friend() -> void:
+	await join()
+	await until("내 모드 버튼", func(): return m._path != "" and m._ui["mode_button"].is_visible_in_tree() and m._speed == 1.25 and m._cpus == [2,4,0])
+	check("친구는 기본 시야", m._vision == 0 and m._vision_for(1) == 2 and not m._ui["cpu_add"].is_visible_in_tree())
+	m._ui["mode_button"].pressed.emit()
+	check("배속과 공통 설정은 방장만", not m._ui["plus"].is_visible_in_tree() and not m._ui["policy"].is_visible_in_tree())
+	m._ui["visions"].get_child(4).pressed.emit()
+	m._ui["apply"].pressed.emit()
+	await until("방장에게서 내 설정 확인", func(): return m._vision == 4 and m._speed == 1.25)
+	m._toggle_ready()
+	await personal_result()
+	await until("권한 이전", func(): return m._is_host() and m._same_mode())
+	check("방장 변경 후 모드와 CPU 유지", m._vision == 4 and m._vision_for(1) == 2 and m._cpus == [2,4,0])
+	m._ui["players"].get_child(3).find_child("Remove", true, false).pressed.emit()
+	await sleep(1.0)
+
+
+func personal_result() -> void:
+	await until("개인 모드로 연주", func(): return m._where == m.GAME_SCENE and not m._hold)
+	var beats := get_tree().current_scene.get_node("note_column/beat_column")
+	check("각자 다른 시야", (m._mask != null and beats.modulate.a == 1.0) if m._me == 1 else (m._mask == null and beats.modulate.a == 0.0))
+	check("배속 공통, 사람은 자동 플레이 끔", Mods.song_speed == 1.25 and not Mods.autoplay)
+	await until("CPU 실시간 콤보", func(): return m._scores[-2]["c"] > 1 and m._scores[-2]["c"] < 40)
+	await until("네 명의 상세 결과", func(): return m._result.visible and m._rank.size() == 4 and m._record["detail"].size() == 4)
+	check("퍼펙트 CPU의 점수·콤보·SS·FC", m._rank[0]["id"] == -2 and m._rank[0]["s"] == 1250000 and m._rank[0]["c"] == 40 and m._totals[-2] == [1,0,0,0,1,0,1])
+	check("보통과 퍼펙트는 다른 판정", m._record["detail"]["-2"]["n"] == [40,0,0,0] and m._record["detail"]["-1"]["n"][0] < 40)
+	var saved: Dictionary = m._read_session(m.cfg["session"])["games"][0]
+	m._show_round(saved, 0)
+	for i in 4:
+		var id := int(m._rank[i]["id"])
+		var mode: String = {1:"바늘눈", 2:"Timing Blind", -1:"보통", -2:"퍼펙트"}[id]
+		var archived := m._ui["results"].get_child(i) as Control
+		check("참가자별 모드와 난이도 " + mode, row(i).contains(mode) and archived.find_child("Mode", true, false).text.contains(mode))
+		if id < 0:
+			check("CPU에 가짜 DP 없음", archived.find_child("Cells", true, false).get_child(1).get_child(1).text == "-")
+	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), m._record["detail"][str(int(r["id"]))]["n"]]))
+	await lobby()
 
 
 # ------------------------------------------------------------ 네 명이 같은 곡 여섯 판. 다시 켜서 두 방을 구분한다.
