@@ -388,21 +388,21 @@ func _sample(force: bool) -> void:
 	_send({"e": "hit", "pos": _pos(), "c": c, "combo": combo, "max": best, "acc": acc, "dp": _dp, "bonus": bonus})
 
 
-# 안 친 노트는 0점으로 치는 DP. 게임 공식과 같은 식이라 마지막 노트까지 판정되면 클리어 화면 DP 와 같아진다.
+# 지금까지 나온 노트만으로 계산한 DP (맵이 여기서 끝났다면 받을 점수). 그래서 틀리면 떨어진다.
+# 게임 공식과 같은 식이라 마지막 노트까지 판정되면 클리어 화면 DP 와 같아진다.
 func _live_dp(avg: float, total: int, best: int, bonus: int) -> int:
-	if _notes <= 0 or total <= 0:
+	var n := _judged()
+	n = mini(total if n < 0 else n, _notes)
+	if n <= 0:
 		return 0
-	var judged := _judged()
-	if judged < 0:
-		judged = mini(total, _notes)
-	var extra := maxi(0, total - judged)       # 데드존·플리커·삐뚤한 도형처럼 노트가 아닌 감점
-	var acc := clampf(avg / 100.0 * total / float(_notes + extra), 0.0, 1.0)
-	var combo := clampf(float(best) / float(_notes), 0.0, 1.0)
+	var acc := clampf(avg / 100.0, 0.0, 1.0)
+	var combo := clampf(float(best) / float(n), 0.0, 1.0)
 	var score := roundi((int(1000000 * (acc * 0.3 + combo * 0.7)) + bonus) * _mult())
 	var ratio := clampf(score / 1000000.0, 0.0, 1.0)
-	return roundi(20.0 * _stars * sqrt(_notes / 300.0) * pow(acc, 2.0) * ratio * (0.8 + 0.2 * combo))
+	return roundi(20.0 * _stars * sqrt(n / 300.0) * pow(acc, 2.0) * ratio * (0.8 + 0.2 * combo))
 
 
+# 판정이 끝난 노트 수. 데드존·플리커·삐뚤한 도형처럼 노트가 아닌 감점은 안 센다. 모르면 -1.
 func _judged() -> int:
 	if not is_instance_valid(_receptor):
 		return -1

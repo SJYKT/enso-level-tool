@@ -144,20 +144,25 @@ def test_merge_cuts():
 
 
 # ------------------------------------------------------------ DP
-def test_live_dp_rises_to_final():
+def test_live_dp_falls_on_mistakes_and_ends_at_the_result():
     rng = np.random.default_rng(1)
     for _ in range(50):
         notes, stars = int(rng.integers(5, 900)), float(rng.uniform(1, 20))
         kinds = rng.choice(4, size=notes, p=[0.8, 0.1, 0.05, 0.05])
-        counts, combo, best = [0] * 5, 0, 0
+        counts, combo, best, before = [0] * 5, 0, 0, 0
         for i, k in enumerate(kinds):
             counts[k] += 1
             combo = 0 if k == 3 else combo + 1
             best = max(best, combo)
-            now = dp.live_dp(counts, i + 1, best, notes, stars)
-            assert now <= dp.dp(100.0, notes, notes, stars)
+            now = dp.live_dp(counts, i + 1, best, stars)
+            assert k != 3 or now <= before                      # 놓치면 절대 안 오른다
+            before = now
         assert now == dp.dp(dp.accuracy(counts), best, notes, stars)
-    assert dp.live_dp([0] * 5, 0, 0, 100, 5.0) == 0
+    assert dp.live_dp([0] * 5, 0, 0, 5.0) == 0
+    assert dp.live_dp([0, 0, 0, 1, 0], 0, 0, 5.0) == 0          # 첫 노트 전에 데드존에 닿음
+    ok = dp.live_dp([200, 0, 0, 0, 0], 200, 200, 10.0)
+    assert dp.live_dp([200, 0, 0, 1, 0], 201, 200, 10.0) < ok
+    assert dp.live_dp([200, 0, 0, 0, 3], 200, 200, 10.0) < ok   # 삐뚤한 도형
 
 
 # ------------------------------------------------------------ 게임 연결
@@ -221,6 +226,10 @@ def test_bridge_never_touches_a_missing_scene(home):
     assert (names.count("start"), names.count("clear"), names.count("leave"), names.count("make")) == (8, 3, 3, 1)
     assert all(d["back"] == {"kind": "movie", "amount": pytest.approx(0.2 * 0.386, abs=1e-3), "sway": False}
                for d in got if d["e"] == "song")
+    lives = [[(d["c"], d["dp"]) for d in got if d["e"] == "hit" and d["run"] == n + 1] for n in range(8)]
+    judged = [[0, 0, 0, 0, 0], [1, 0, 0, 0, 0], [2, 0, 0, 0, 0], [2, 0, 0, 1, 0], [2, 0, 0, 1, 1], [2, 1, 0, 1, 1]]
+    want = [(c, dp.live_dp(c, sum(c[:4]), min(2, c[0]), 50.0)) for c in judged]     # 노트 4개, 삐뚤한 도형 1개
+    assert lives == [want] * 8 and want[2][1] > want[3][1] > want[4][1], (lives[0], want)
 
 
 # ------------------------------------------------------------ 배치

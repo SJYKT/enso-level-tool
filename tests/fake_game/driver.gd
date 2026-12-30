@@ -61,9 +61,9 @@ func _play() -> void:
 func _start() -> void:
 	await _frames(3)
 	BgMusic.play()
-	for i in 3:
+	for kind in [0, 0, 3, 4, 1]:
 		await _frames(2)
-		get_tree().current_scene.get_node("%accuracy_manager").hit()
+		get_tree().current_scene.get_node("%accuracy_manager").judge(kind)
 	await _frames(2)
 
 

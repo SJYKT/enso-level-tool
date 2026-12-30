@@ -14,8 +14,8 @@ class Chart:
 	var chart_path := "user://levels/test/__hard.enso"
 	var metadata := {"color_scheme": "#ff8844"}
 
-	func note_count() -> int: return 3
-	func get_od() -> float: return 5.0
+	func note_count() -> int: return 4
+	func get_od() -> float: return 50.0
 	func get_song_title() -> String: return "시험 곡"
 	func get_song_source() -> String: return "가수"
 	func get_mapper() -> String: return "나"

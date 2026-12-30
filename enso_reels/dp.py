@@ -35,10 +35,6 @@ def dp(acc: float, max_combo: int, notes: int, stars: float, bonus: int = 0, mul
     return _round(20.0 * stars * math.sqrt(n / 300.0) * _clamp(acc / 100.0) ** 2 * ratio * (0.8 + 0.2 * combo))
 
 
-def live_dp(counts, judged: int, max_combo: int, notes: int, stars: float, bonus: int = 0, mult: float = 1.0) -> int:
-    """아직 안 친 노트를 0점으로 친 DP. 끝까지 치면 dp() 와 같다."""
-    total = sum(counts)
-    if notes <= 0 or total <= 0:
-        return 0
-    extra = max(0, total - judged)
-    return dp(accuracy(counts) * total / (notes + extra), max_combo, notes, stars, bonus, mult)
+def live_dp(counts, judged: int, max_combo: int, stars: float, bonus: int = 0, mult: float = 1.0) -> int:
+    """지금까지 판정된 노트만으로 계산한 DP. 틀리면 떨어지고, 끝까지 치면 dp() 와 같다."""
+    return dp(accuracy(counts), max_combo, judged, stars, bonus, mult) if judged > 0 else 0
