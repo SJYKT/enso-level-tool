@@ -166,12 +166,13 @@ def press(name, seconds=15):
 
 
 def message(seconds=15):
-    """알림 창의 글."""
+    """알림 창의 글. (알림 창은 메인 창 안쪽의 창으로 잡힌다)"""
     end = time.time() + seconds
     while time.time() < end:
         for w in windows():
-            if HOME not in (t := texts(w)) and t:
-                return " ".join(t)
+            for d in w.descendants(control_type="Window") if HOME in texts(w) else [w]:
+                if t := texts(d):
+                    return " ".join(t)
         time.sleep(0.3)
     return ""
 
