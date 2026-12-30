@@ -4,7 +4,7 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.2.0"
+const VERSION := "0.3.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
@@ -32,7 +32,8 @@ const WINDOW := 4194304            # 한꺼번에 부탁해 두는 최대 크기
 const MAX_LEVEL := 209715200       # 영상을 뺀 레벨 크기
 const MAX_VIDEO := 524288000
 
-var cfg := {"server": "", "name": ""}    # + room, key, at: 들어가 있던 방 / ca: 되던 인증서 / got: 받아서 넣은 파일
+var cfg := {"server": "", "name": ""}    # + lang / room, key, at: 들어가 있던 방 / ca: 되던 인증서 / got: 받아서 넣은 파일
+var _lang := "ko"
 var code := ""                     # 들어가 있는 방 번호
 
 # ---- 연결
@@ -129,6 +130,9 @@ func _load_cfg() -> void:
 		if d is Dictionary:
 			for k in d:
 				cfg[k] = d[k]
+	_lang = str(cfg.get("lang", ""))
+	if not _lang in ["ko", "en"]:          # 설치 창에서 안 골랐으면 PC 의 언어로
+		_lang = "ko" if OS.get_locale_language() == "ko" else "en"
 
 
 func _save_cfg() -> void:
@@ -175,11 +179,11 @@ func _connect_room(room: String) -> void:
 	if _want:
 		return
 	if str(cfg.get("server", "")) == "":
-		_say("서버 주소가 없어요. ENSO 같이 하기 프로그램을 다시 켜 주세요.")
+		_say(_t("서버 주소가 없어요. ENSO 같이 하기 프로그램을 다시 켜 주세요."))
 		return
 	cfg["name"] = _name_edit.text.strip_edges()
 	if cfg["name"] == "":
-		_say("이름을 먼저 적어 주세요.")
+		_say(_t("이름을 먼저 적어 주세요."))
 		return
 	_save_cfg()
 	_ask_room = room
@@ -189,7 +193,7 @@ func _connect_room(room: String) -> void:
 	_online = false
 	_tries = 0
 	_why = ""
-	_say("연결하는 중…")
+	_say(_t("연결하는 중…"))
 	_dial()
 
 
@@ -298,16 +302,16 @@ func _drop(what: String) -> void:
 		return
 	_next_try = now + int(BACK_MS[mini(_tries, BACK_MS.size() - 1)])
 	if not _joined:
-		_say("연결하는 중… (다시 해 보는 중 %d/%d)" % [_tries + 1, CONNECT_TRIES])
+		_say(_t("연결하는 중… (다시 해 보는 중 %d/%d)") % [_tries + 1, CONNECT_TRIES])
 
 
 # 방으로 못 돌아간다. 치는 중이면 그 판은 혼자 끝까지 칠 수 있게 그대로 둔다.
 func _lost() -> void:
-	var s := "서버에 연결할 수 없어요. 인터넷이나 백신 설정을 확인해 주세요."
+	var s := _t("서버에 연결할 수 없어요. 인터넷이나 백신 설정을 확인해 주세요.")
 	if _why != "":
 		s = _reason(_why)
 	elif _joined:
-		s = "연결이 끊겼어요. 인터넷을 확인하고 같은 번호로 다시 들어가 주세요."
+		s = _t("연결이 끊겼어요. 인터넷을 확인하고 같은 번호로 다시 들어가 주세요.")
 	_log("lost: " + _why)
 	if _run != 0:
 		for id in _scores:
@@ -420,12 +424,12 @@ func _resend() -> void:
 
 func _reason(why: String) -> String:
 	if why.begins_with("game:"):
-		return "방의 게임 버전은 %s 이에요. 같은 버전이어야 해요." % why.substr(5)
+		return _t("방의 게임 버전은 %s 이에요. 같은 버전이어야 해요.") % why.substr(5)
 	if _joined:
-		return "방이 없어졌어요. 새 방을 만들어 주세요."
-	return {"no_room": "그런 방이 없어요. 번호를 확인해 주세요.", "full": "방이 꽉 찼어요. (4명까지)",
-		"busy": "방을 못 만들었어요. 다시 해 주세요.",
-		"version": "ENSO 같이 하기 프로그램을 새 버전으로 바꿔 주세요."}.get(why, "들어갈 수 없어요.")
+		return _t("방이 없어졌어요. 새 방을 만들어 주세요.")
+	return {"no_room": _t("그런 방이 없어요. 번호를 확인해 주세요."), "full": _t("방이 꽉 찼어요. (4명까지)"),
+		"busy": _t("방을 못 만들었어요. 다시 해 주세요."),
+		"version": _t("ENSO 같이 하기 프로그램을 새 버전으로 바꿔 주세요.")}.get(why, _t("들어갈 수 없어요."))
 
 
 # ============================================================ 방
@@ -868,7 +872,7 @@ func _is_same(path: String, f: Dictionary) -> bool:
 
 
 func _folder(name: String, i: int) -> String:
-	return LEVELS.path_join(name + ("" if i == 0 else (" (같이 하기)" if i == 1 else " (같이 하기 %d)" % i)))
+	return LEVELS.path_join(name + ("" if i == 0 else (" (multi)" if i == 1 else " (multi %d)" % i)))
 
 
 # 넣을 폴더. 원래 갖고 있던 파일은 절대 안 덮어쓴다: 내용이 다른 파일이 있으면 옆에 새 폴더를 만든다.
@@ -1224,7 +1228,7 @@ func _build_ui() -> void:
 	_layer.layer = 91
 	add_child(_layer)
 
-	_open_btn = _button("같이 하기", func(): _open = true)
+	_open_btn = _button(_t("같이 하기"), func(): _open = true)
 	_layer.add_child(_open_btn)
 	_build_menu()
 	_build_lobby()
@@ -1242,48 +1246,66 @@ func _build_ui() -> void:
 
 	_ask = _panel()
 	var v := _column(_ask, 18)
-	v.add_child(_label("이번 판을 그만할까요? (멈추지 않고 계속 흘러가요)", 28))
+	v.add_child(_label(_t("이번 판을 그만할까요? (멈추지 않고 계속 흘러가요)"), 28))
 	var h := _row(v)
-	h.add_child(_button("계속 치기", func(): _ask.visible = false, true))
-	h.add_child(_button("그만하기", _go_list))
+	h.add_child(_button(_t("계속 치기"), func(): _ask.visible = false, true))
+	h.add_child(_button(_t("그만하기"), _go_list))
 	_ask.visible = false
 
 	_result = _panel()
 	v = _column(_result, 14)
-	v.add_child(_label("순위", 40))
+	v.add_child(_label(_t("순위"), 40))
 	_ui["rank"] = _column(v, 8)
 	_ui["rank_msg"] = _label("", 24, 0.7)
 	v.add_child(_ui["rank_msg"])
-	v.add_child(_button("대기실로", _go_list, true))
+	v.add_child(_button(_t("대기실로"), _go_list, true))
+
+
+# 말을 바꾸면 화면을 새로 만든다 (방에 들어가기 전에만 바꿀 수 있다)
+func _set_lang(lang: String) -> void:
+	_lang = lang
+	cfg["lang"] = lang
+	cfg["name"] = _name_edit.text.strip_edges()
+	_save_cfg()
+	var typed := _code_edit.text
+	_layer.visible = false
+	_layer.queue_free()
+	_build_ui()
+	_code_edit.text = typed
+
+
+func _t(s: String) -> String:
+	return EN.get(s, s) if _lang == "en" else s
 
 
 func _build_menu() -> void:
 	_menu = _panel()
 	var v := _column(_menu, 16)
 	var h := _row(v)
-	var t := _label("같이 하기", 40)
+	var t := _label(_t("같이 하기"), 40)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(t)
-	h.add_child(_button("닫기", func(): _open = false))
+	h.add_child(_button("English" if _lang == "ko" else "한국어", func(): _set_lang("en" if _lang == "ko" else "ko")))
+	h.add_child(_button(_t("닫기"), func(): _open = false))
 	h = _row(v)
-	h.add_child(_label("이름", 28, 0.7))
-	_name_edit = _edit("친구에게 보일 이름", 16)
+	h.add_child(_label(_t("이름"), 28, 0.7))
+	_name_edit = _edit(_t("친구에게 보일 이름"), 16)
 	_name_edit.name = "Name"
 	_name_edit.text = str(cfg.get("name", ""))
 	h.add_child(_name_edit)
 	h = _row(v)
-	h.add_child(_label("방 번호", 28, 0.7))
-	_code_edit = _edit("친구가 알려 준 6자리", 40)      # '방 123456' 처럼 통째로 붙여 넣어도 된다
+	h.add_child(_label(_t("방 번호"), 28, 0.7))
+	_code_edit = _edit(_t("친구가 알려 준 6자리"), 40)      # '방 123456' 처럼 통째로 붙여 넣어도 된다
 	_code_edit.name = "Code"
 	if Time.get_unix_time_from_system() - float(cfg.get("at", 0.0)) < 1800.0:
 		_code_edit.text = str(cfg.get("room", ""))      # 게임이 꺼졌다 켜졌으면 하던 방 번호
-	_code_edit.text_submitted.connect(func(_t): _join())
+	_code_edit.text_submitted.connect(func(_s): _join())
 	_code_edit.focus_exited.connect(func():            # 게임의 화면 키보드가 Enter 를 먼저 가로채고 칸에서 나가게 해서, 위의 신호가 안 온다
 		if Input.is_key_pressed(KEY_ENTER):
 			_join())
 	h.add_child(_code_edit)
-	h.add_child(_button("들어가기", _join))
-	_ui["make"] = _button("새 방 만들기", func(): _leave() if _want else _connect_room(""), true)
+	h.add_child(_button(_t("들어가기"), _join))
+	_ui["make"] = _button(_t("새 방 만들기"), func(): _leave() if _want else _connect_room(""), true)
 	v.add_child(_ui["make"])
 	_menu_msg = _label("", 26)
 	_menu_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1296,7 +1318,7 @@ func _join() -> void:
 		if ch >= "0" and ch <= "9":
 			c += ch
 	if c.length() != 6:
-		_say("방 번호는 숫자 6자리예요.")
+		_say(_t("방 번호는 숫자 6자리예요."))
 		return
 	_connect_room(c)
 
@@ -1308,9 +1330,9 @@ func _build_lobby() -> void:
 	_ui["code"] = _label("", 38)
 	_ui["code"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(_ui["code"])
-	_ui["copy"] = _button("번호 복사", func(): DisplayServer.clipboard_set(code))
+	_ui["copy"] = _button(_t("번호 복사"), func(): DisplayServer.clipboard_set(code))
 	h.add_child(_ui["copy"])
-	h.add_child(_button("나가기", _leave))
+	h.add_child(_button(_t("나가기"), _leave))
 	_ui["players"] = _column(v, 4)
 	_ui["players"].size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_ui["song"] = _label("", 26)
@@ -1322,7 +1344,7 @@ func _build_lobby() -> void:
 	v.add_child(_ui["note"])
 	h = _row(v)
 	_ui["host_row"] = h
-	_ui["pick"] = _button("선택한 곡으로", _pick)
+	_ui["pick"] = _button(_t("선택한 곡으로"), _pick)
 	h.add_child(_ui["pick"])
 	h.add_child(_button("-", _set_speed.bind(-1)))
 	_ui["speed"] = _label("", 28)
@@ -1330,10 +1352,10 @@ func _build_lobby() -> void:
 	_ui["speed"].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.add_child(_ui["speed"])
 	h.add_child(_button("+", _set_speed.bind(1)))
-	_ui["start"] = _button("시작", func(): _send({"t": "start"}), true)
+	_ui["start"] = _button(_t("시작"), func(): _send({"t": "start"}), true)
 	_ui["start"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(_ui["start"])
-	_ui["ready"] = _button("준비", _toggle_ready, true)
+	_ui["ready"] = _button(_t("준비"), _toggle_ready, true)
 	v.add_child(_ui["ready"])
 
 
@@ -1350,7 +1372,7 @@ func _update_ui() -> void:
 	_open_btn.visible = in_list and not _joined and not _open
 	_menu.visible = in_list and not _joined and _open
 	_lobby.visible = in_list and _joined
-	_ui["make"].text = "그만두기" if _want else "새 방 만들기"
+	_ui["make"].text = _t("그만두기") if _want else _t("새 방 만들기")
 	_open_btn.position = Vector2(640, 968)
 	# 왼쪽의 모디파이어·그리기 칸을 덮는다. 방에 있는 동안 혼자 시작해 버리지 않고, 곡 목록은 그대로 쓸 수 있다.
 	for p in [_menu, _lobby]:
@@ -1364,7 +1386,7 @@ func _update_ui() -> void:
 	if playing:
 		_update_board()
 		if _hold:
-			_wait_label.text = "곧 시작해요!" if _go_srv > 0.0 else ("다른 사람을 기다리는 중…" if _online else "다시 연결하는 중…")
+			_wait_label.text = _t("곧 시작해요!") if _go_srv > 0.0 else (_t("다른 사람을 기다리는 중…") if _online else _t("다시 연결하는 중…"))
 			_wait_label.size = Vector2(_view.x, 60)
 			_wait_label.position = Vector2(0, _view.y * 0.62)
 		if _ask.visible:
@@ -1396,7 +1418,7 @@ func _update_lobby() -> void:
 	var idle := str(_room.get("phase", "lobby")) == "lobby"
 	var c = _room.get("chart")
 	var picked := c is Dictionary
-	_ui["code"].text = "방 " + code + ("" if _online else "  (연결 끊김)")
+	_ui["code"].text = _t("방 ") + code + ("" if _online else _t("  (연결 끊김)"))
 	var list := _players()
 	var box: VBoxContainer = _ui["players"]
 	_fit_rows(box, list.size())
@@ -1406,43 +1428,43 @@ func _update_lobby() -> void:
 		var p: Dictionary = list[i]
 		var id := int(p.get("id", 0))
 		var boss := id == int(_room.get("host", 0))
-		var state := "방장" if boss else ("준비 완료" if bool(p.get("ready")) else "준비 중")
+		var state := _t("방장") if boss else (_t("준비 완료") if bool(p.get("ready")) else _t("준비 중"))
 		if bool(p.get("off")) and id != _me:
-			state = "연결 끊김"
+			state = _t("연결 끊김")
 			off = str(p.get("name", ""))
 		elif str(p.get("state", "lobby")) != "lobby":
-			state = {"quit": "그만뒀어요", "done": "끝"}.get(str(p.get("state")), "치는 중")
+			state = {"quit": _t("그만뒀어요"), "done": _t("끝")}.get(str(p.get("state")), _t("치는 중"))
 		elif not boss and picked and not (_path != "" if id == _me else bool(p.get("have"))):
 			var n = _get_percent() if id == _me and int(_dl.get("from", 0)) != 0 else p.get("get")
-			state = "레벨 없음" if n == null else "레벨 받는 중 %d%%" % int(n)
+			state = _t("레벨 없음") if n == null else _t("레벨 받는 중 %d%%") % int(n)
 			getting = str(p.get("name", "")) if n != null else getting
-		_row_text(box.get_child(i), _color(id), str(p.get("name", "")) + (" (나)" if id == _me else ""), state)
+		_row_text(box.get_child(i), _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), state)
 	if picked:
 		_ui["song"].text = "%s - %s [%s]  ★%.2f" % [c.get("title", ""), c.get("artist", ""), c.get("diff", ""), float(c.get("stars", 0.0))]
 	else:
-		_ui["song"].text = "아직 고른 곡이 없어요"
+		_ui["song"].text = _t("아직 고른 곡이 없어요")
 	var note := ""
 	if not _online:
-		note = "인터넷이 끊겨서 다시 연결하는 중이에요…"
+		note = _t("인터넷이 끊겨서 다시 연결하는 중이에요…")
 	elif not idle:
-		note = "다른 사람이 아직 치고 있어요."
+		note = _t("다른 사람이 아직 치고 있어요.")
 	elif host:
 		if not picked:
-			note = "오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요."
+			note = _t("오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요.")
 		elif list.size() < 2:
-			note = "친구에게 방 번호를 알려 주세요."
+			note = _t("친구에게 방 번호를 알려 주세요.")
 		elif off != "":
-			note = "%s 님이 다시 들어오기를 기다리는 중…" % off
+			note = _t("%s 님이 다시 들어오기를 기다리는 중…") % off
 		elif getting != "":
-			note = "%s 님에게 레벨을 보내는 중이에요." % getting
+			note = _t("%s 님에게 레벨을 보내는 중이에요.") % getting
 		elif not _all_ready():
-			note = "모두 준비하면 시작할 수 있어요."
+			note = _t("모두 준비하면 시작할 수 있어요.")
 	elif not picked:
-		note = "방장이 곡을 고르고 있어요."
+		note = _t("방장이 곡을 고르고 있어요.")
 	elif _path == "":
 		note = _get_text()
 	else:
-		note = "배속 %.2fx" % _speed + ("   ·   영상 받는 중 %d%%" % int(_get_percent()) if int(_dl.get("from", 0)) != 0 else "")
+		note = _t("배속 %.2fx") % _speed + (_t("   ·   영상 받는 중 %d%%") % int(_get_percent()) if int(_dl.get("from", 0)) != 0 else "")
 	_ui["note"].text = note
 	_ui["host_row"].visible = host
 	_ui["ready"].visible = not host
@@ -1451,8 +1473,8 @@ func _update_lobby() -> void:
 	_ui["start"].disabled = not (idle and _online and _all_ready())
 	var busy := _path == "" and int(_dl.get("from", 0)) != 0
 	_ui["ready"].disabled = not idle or not picked or busy or not _online
-	_ui["ready"].text = "레벨 받는 중 %d%%" % int(_get_percent()) if busy else \
-		("다시 찾기" if picked and _path == "" else ("준비 취소" if _ready_on else "준비"))
+	_ui["ready"].text = _t("레벨 받는 중 %d%%") % int(_get_percent()) if busy else \
+		(_t("다시 찾기") if picked and _path == "" else (_t("준비 취소") if _ready_on else _t("준비")))
 
 
 func _get_text() -> String:
@@ -1460,10 +1482,10 @@ func _get_text() -> String:
 		var size := 0
 		for f in _dl["need"]:
 			size += 0 if f["late"] else int(f["size"])
-		return "이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MB)" % (size / 1048576.0)
+		return _t("이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MB)") % (size / 1048576.0)
 	if _dl.has("bad") or int(_dl.get("tries", 0)) > 3:
-		return "레벨을 못 받고 있어요. 방장에게 ensz 파일을 받아서 가져온 뒤 '다시 찾기'를 눌러도 돼요."
-	return "이 레벨이 내 PC에 없어서 부탁하는 중이에요…"
+		return _t("레벨을 못 받고 있어요. 방장에게 ensz 파일을 받아서 가져온 뒤 '다시 찾기'를 눌러도 돼요.")
+	return _t("이 레벨이 내 PC에 없어서 부탁하는 중이에요…")
 
 
 func _order() -> Array:
@@ -1488,11 +1510,11 @@ func _update_board() -> void:
 		var x: Dictionary = _scores[ids[i]]
 		var info := "%dx   %.2f%%" % [x["c"], x["a"]]
 		if x["state"] == "quit":
-			info = "그만뒀어요"
+			info = _t("그만뒀어요")
 		elif x["state"] == "left":
-			info = "나갔어요"
+			info = _t("나갔어요")
 		elif not _online if ids[i] == _row_me else x["off"]:
-			info = "연결 끊김"
+			info = _t("연결 끊김")
 		var row := _board.get_child(i) as Control
 		_row_text(row, _color(ids[i]), "%d  %s" % [i + 1, x["name"]], _comma(x["s"]), info)
 		row.modulate.a = 0.45 if _out(x) else 1.0
@@ -1516,15 +1538,15 @@ func _update_result() -> void:
 		var st := str(r.get("state", "done"))
 		var right := _comma(int(r.get("s", 0)))
 		if st == "quit":
-			right = "그만뒀어요"
+			right = _t("그만뒀어요")
 		elif st == "left":
-			right = "끊겼어요  " + right
+			right = _t("끊겼어요  ") + right
 		elif st == "playing" or st == "late":
-			right = "치는 중  " + right
+			right = _t("치는 중  ") + right
 		else:
 			right += "   %.2f%%" % float(r.get("a", 0.0))
 		_row_text(box.get_child(i), _color(id), "%d  %s" % [i + 1, str(r.get("name", ""))], right)
-	_ui["rank_msg"].text = "" if not waiting else ("다른 사람이 끝나기를 기다리는 중…" if _online else "다시 연결하는 중…")
+	_ui["rank_msg"].text = "" if not waiting else (_t("다른 사람이 끝나기를 기다리는 중…") if _online else _t("다시 연결하는 중…"))
 	_ui["rank_msg"].visible = waiting
 
 
@@ -1662,3 +1684,76 @@ func _button(s: String, action: Callable, strong := false) -> Button:
 		b.add_theme_color_override(c, Color("#0b0d16") if strong else Color(1, 1, 1, 0.92))
 	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.35))
 	return b
+
+
+# ============================================================ 영어 (코드 안의 한국어가 열쇠. 화면에 새 글을 넣으면 여기에도 넣는다)
+const EN := {
+	"같이 하기": "Multiplayer",
+	"닫기": "Close",
+	"이름": "Name",
+	"친구에게 보일 이름": "Shown to your friends",
+	"방 번호": "Room code",
+	"친구가 알려 준 6자리": "6 digits from your friend",
+	"들어가기": "Join",
+	"새 방 만들기": "Create a room",
+	"그만두기": "Cancel",
+	"방 번호는 숫자 6자리예요.": "A room code has 6 digits.",
+	"서버 주소가 없어요. ENSO 같이 하기 프로그램을 다시 켜 주세요.": "No server address. Please open the ENSO Multi program again.",
+	"이름을 먼저 적어 주세요.": "Enter your name first.",
+	"연결하는 중…": "Connecting…",
+	"연결하는 중… (다시 해 보는 중 %d/%d)": "Connecting… (try %d of %d)",
+	"서버에 연결할 수 없어요. 인터넷이나 백신 설정을 확인해 주세요.": "Can't reach the server. Check your internet or antivirus settings.",
+	"연결이 끊겼어요. 인터넷을 확인하고 같은 번호로 다시 들어가 주세요.": "The connection was lost. Check your internet, then join again with the same code.",
+	"방의 게임 버전은 %s 이에요. 같은 버전이어야 해요.": "This room uses ENSO %s. Everyone needs the same version.",
+	"방이 없어졌어요. 새 방을 만들어 주세요.": "The room is gone. Please create a new one.",
+	"그런 방이 없어요. 번호를 확인해 주세요.": "There is no such room. Check the code.",
+	"방이 꽉 찼어요. (4명까지)": "The room is full. (up to 4 players)",
+	"방을 못 만들었어요. 다시 해 주세요.": "Couldn't create a room. Please try again.",
+	"ENSO 같이 하기 프로그램을 새 버전으로 바꿔 주세요.": "Please update the ENSO Multi program.",
+	"들어갈 수 없어요.": "Can't join this room.",
+	"방 ": "Room ",
+	"  (연결 끊김)": "  (disconnected)",
+	"번호 복사": "Copy code",
+	"나가기": "Leave",
+	" (나)": " (you)",
+	"방장": "Host",
+	"준비 완료": "Ready",
+	"준비 중": "Not ready",
+	"연결 끊김": "Disconnected",
+	"그만뒀어요": "Quit",
+	"끝": "Finished",
+	"치는 중": "Playing",
+	"레벨 없음": "Needs the level",
+	"레벨 받는 중 %d%%": "Getting level %d%%",
+	"아직 고른 곡이 없어요": "No song picked yet",
+	"인터넷이 끊겨서 다시 연결하는 중이에요…": "Connection lost. Reconnecting…",
+	"다른 사람이 아직 치고 있어요.": "Someone is still playing.",
+	"오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요.": "Pick a song and difficulty from the list on the right, then press 'Use this song'.",
+	"친구에게 방 번호를 알려 주세요.": "Send the room code to your friends.",
+	"%s 님이 다시 들어오기를 기다리는 중…": "Waiting for %s to come back…",
+	"%s 님에게 레벨을 보내는 중이에요.": "Sending the level to %s…",
+	"모두 준비하면 시작할 수 있어요.": "You can start when everyone is ready.",
+	"방장이 곡을 고르고 있어요.": "The host is picking a song.",
+	"배속 %.2fx": "Speed %.2fx",
+	"   ·   영상 받는 중 %d%%": "   ·   Getting video %d%%",
+	"이 레벨이 내 PC에 없어서 받고 있어요. (%.1f MB)": "You don't have this level, so it is being sent to you. (%.1f MB)",
+	"레벨을 못 받고 있어요. 방장에게 ensz 파일을 받아서 가져온 뒤 '다시 찾기'를 눌러도 돼요.": "The level isn't coming through. You can also import the host's .ensz file and press 'Search again'.",
+	"이 레벨이 내 PC에 없어서 부탁하는 중이에요…": "You don't have this level. Asking for it…",
+	"선택한 곡으로": "Use this song",
+	"시작": "Start",
+	"준비": "Ready",
+	"준비 취소": "Cancel ready",
+	"다시 찾기": "Search again",
+	"곧 시작해요!": "Get ready!",
+	"다른 사람을 기다리는 중…": "Waiting for the others…",
+	"다시 연결하는 중…": "Reconnecting…",
+	"이번 판을 그만할까요? (멈추지 않고 계속 흘러가요)": "Quit this match? (The song keeps playing.)",
+	"계속 치기": "Keep playing",
+	"그만하기": "Quit",
+	"나갔어요": "Left",
+	"순위": "Results",
+	"끊겼어요  ": "Disconnected  ",
+	"치는 중  ": "Playing  ",
+	"다른 사람이 끝나기를 기다리는 중…": "Waiting for the others to finish…",
+	"대기실로": "Back to the room",
+}

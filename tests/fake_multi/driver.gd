@@ -74,11 +74,22 @@ func key(code: int, letter := 0) -> void:         # 진짜 키보드처럼
 		await get_tree().process_frame
 
 
+func button(s: String) -> Button:
+	for b in m._layer.find_children("*", "Button", true, false):
+		if b.text == s:
+			return b
+	return null
+
+
 func join() -> void:
 	while not FileAccess.file_exists("user://code.txt"):
 		await sleep(0.1)
 	m._open_btn.pressed.emit()
 	await until("입력 칸이 보임", func(): return m._code_edit.is_visible_in_tree(), 5)
+	if args[1] == "play":                         # 친구는 영어로
+		button("English").pressed.emit()
+		await until("말이 바뀜", func(): return m._open_btn.text == "Multiplayer" and m._code_edit.is_visible_in_tree(), 5)
+		check("이름은 그대로", m._name_edit.text == "친구" and button("English") == null and button("한국어") != null)
 	m._code_edit.text = ""
 	m._code_edit.edit()
 	for ch in "방 " + FileAccess.get_file_as_string("user://code.txt"):
@@ -180,9 +191,9 @@ func keep_friend() -> void:
 	var before := [sha("user://levels/One/hard.enso"), sha("user://levels/One/media/song.ogg")]
 	await join()
 	await ready_up()
-	check("옆에 새 폴더", m._path == "user://levels/One (같이 하기)/hard.enso")
+	check("옆에 새 폴더", m._path == "user://levels/One (multi)/hard.enso")
 	check("내 파일은 그대로", before == [sha("user://levels/One/hard.enso"), sha("user://levels/One/media/song.ogg")])
-	check("갖고 있던 노래를 쓴다", sha("user://levels/One (같이 하기)/media/song.ogg") == before[1])
+	check("갖고 있던 노래를 쓴다", sha("user://levels/One (multi)/media/song.ogg") == before[1])
 	await until("시작", func(): return m._run != 0 and not m._hold)
 	await until("방장이 그만둠", func(): return m._scores[1]["state"] == "quit")
 	await result()

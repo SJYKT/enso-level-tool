@@ -111,7 +111,7 @@ class Pair:
                 for cmd in self.a.net:
                     net.do(*cmd.split())
             with open(user + "/enso_multi.json", "w", encoding="utf-8") as f:
-                json.dump({"server": server, "name": who}, f)
+                json.dump({"server": server, "name": who, "lang": "ko"}, f)
             small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)

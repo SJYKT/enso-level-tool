@@ -109,7 +109,21 @@ def write_override(game_dir: str, on: bool) -> None:
 
 
 # ------------------------------------------------------------ 게임에 넣는 코드
-def write_script(server: str = SERVER) -> None:
+def config() -> dict:
+    try:
+        cfg = json.loads(_read(os.path.join(game_user_dir(), CONFIG)))
+    except ValueError:
+        cfg = {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def set_config(**new) -> None:
+    text = json.dumps({**config(), **new}, ensure_ascii=False, indent=1) + "\n"
+    with open(os.path.join(game_user_dir(), CONFIG), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def write_script(**new) -> None:
     """사용자 폴더에 스크립트와 설정을 둔다. 전에 적은 이름은 남긴다."""
     folder = game_user_dir()
     os.makedirs(folder, exist_ok=True)
@@ -118,15 +132,7 @@ def write_script(server: str = SERVER) -> None:
     with open(os.path.join(folder, SCRIPT), "w", encoding="utf-8", newline="\n") as f:
         f.write(code)
     write_ca(folder)
-    path = os.path.join(folder, CONFIG)
-    try:
-        cfg = json.loads(_read(path))
-    except ValueError:
-        cfg = {}
-    cfg = cfg if isinstance(cfg, dict) else {}
-    cfg["server"] = server
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
+    set_config(server=SERVER, **new)
 
 
 def write_ca(folder: str) -> None:
@@ -145,10 +151,10 @@ def remove_script() -> None:
             pass
 
 
-def set_link(game_dir: str, on: bool) -> bool:
+def set_link(game_dir: str, on: bool, **new) -> bool:
     """넣거나 뺀다. 권한이 필요하면 관리자 확인 창이 한 번 뜬다. 됐으면 True."""
     if on:
-        write_script()                   # 줄보다 먼저: 줄만 있고 파일이 없으면 게임이 켜질 때 오류가 난다
+        write_script(**new)              # 줄보다 먼저: 줄만 있고 파일이 없으면 게임이 켜질 때 오류가 난다
     if is_linked(game_dir) != on:
         try:
             write_override(game_dir, on)
