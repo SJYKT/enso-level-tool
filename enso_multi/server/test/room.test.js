@@ -175,14 +175,64 @@ describe("방", { concurrency: true }, () => {                    // 방이 서�
     const late = new P({ name: "늦음", room: code });            // 치는 중에 들어오면 대기실에서 기다린다
     assert.equal((await late.get("room")).phase, "playing");
     b.say({ t: "done", run, s: 5, c: 1, a: 50 });
-    assert.deepEqual((await b.get("over")).rank.map((r) => r.id), [ib]);
+    assert.deepEqual((await b.get("over")).rank.map((r) => [r.id, r.name, r.state, !!r.gone]), [[ib, "비", "done", false], [ia, "에이", "left", true]]);
     const r = await late.get((m) => m.t === "room" && m.phase === "lobby");
     assert.equal(r.host, ib);
     late.say({ t: "ready", on: true, have: true, hash: CHART.hash });
     await b.get(seat(1, (p) => p.ready));
     b.say({ t: "start" });                                       // 다음 판은 같이
-    await Promise.all([b.get("load"), late.get("load")]);
-    bye(b, late);
+    const next = (await Promise.all([b.get("load"), late.get("load")]))[0].run;
+    for (const p of [b, late]) p.say({ t: "loaded", run: next });
+    await Promise.all([b.get("go"), late.get("go")]);
+    b.say({ t: "done", run: next, s: 5, c: 1, a: 50 });
+    await late.get((m) => m.t === "score" && m.state === "done");
+    b.ws.close();                                                // 끝낸 뒤에 먼저 나가면 그 점수로 남고, 지난 판에 나간 사람은 없다
+    await late.get("left");
+    late.say({ t: "done", run: next, s: 4, c: 1, a: 50 });
+    assert.deepEqual((await late.get("over")).rank.map((r) => [r.id, r.s, r.state]), [[ib, 5, "done"], [late.id, 4, "done"]]);
+    bye(late);
+  });
+
+  test("방장 넘기기: 받은 사람이 곡을 고르고 시작한다", async () => {
+    const x = await pair();
+    const { a, b, code, ia, ib } = x;
+    const host = (id) => (m) => m.t === "room" && m.host === id;
+    a.say({ t: "pick", chart: CHART, speed: 1 });
+    b.say({ t: "host", to: ib });                               // 방장만 넘길 수 있고, 없는 사람에게는 안 넘어간다
+    a.say({ t: "host", to: 99 });
+    await assert.rejects(a.get((m) => m.t === "room" && m.host !== ia, 400));
+    const c = new P({ name: "씨", room: code });
+    const ic = (await c.get("hi")).id;
+    a.say({ t: "host", to: ib });
+    const r = await c.get(host(ib));
+    assert.deepEqual([r.players.map((p) => p.id), r.chart.hash], [[ib, ia, ic], CHART.hash]);
+    a.say({ t: "pick", chart: CHART, speed: 2 });
+    const hash = "c".repeat(64);
+    b.say({ t: "pick", chart: { ...CHART, hash }, speed: 1.5 });
+    assert.equal((await c.get((m) => m.t === "room" && m.speed !== 1)).chart.hash, hash);
+    for (const p of [a, c]) p.say({ t: "ready", on: true, have: true, hash });
+    await b.get((m) => m.t === "room" && m.players.slice(1).every((p) => p.ready));
+    b.say({ t: "start" });
+    await Promise.all([a, b, c].map((p) => p.get("load")));
+    b.say({ t: "host", to: ia });                               // 치는 중에는 안 넘어간다
+    await assert.rejects(c.get(host(ia), 400));
+    c.ws.terminate();
+    bye(a, b);
+  });
+
+  test("끊긴 사람에게는 방장을 못 넘긴다", async () => {
+    const { a, b, ia, ib } = await pair();
+    b.ws.terminate();
+    await a.get(seat(1, (p) => p.off));
+    a.say({ t: "host", to: ib });
+    await assert.rejects(a.get((m) => m.t === "room" && m.host === ib, 400));
+    const b2 = b.again();
+    await a.get(seat(1, (p) => !p.off));
+    a.say({ t: "host", to: ib });
+    await b2.get((m) => m.t === "room" && m.host === ib);
+    a.ws.close();                                               // 넘기고 나간 뒤에도 방은 그대로
+    assert.equal((await b2.get(inRoom(1))).host, ib);
+    bye(b2);
   });
 
   test("도중에 나간 사람은 점수가 높아도 아래로", async () => {

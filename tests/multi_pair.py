@@ -15,9 +15,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from enso_multi import link  # noqa: E402
+from enso_multi import __version__, link  # noqa: E402
 
-ALL = ["play", "keep", "slow", "crash", "hole", "alone", "refuse"]
+ALL = ["play", "keep", "slow", "crash", "hole", "give", "alone", "refuse"]
 CHART = "[metadata]\nname = {name}\nsong = {song}\nbg = bg.png\nvideo_bg = video.mp4\n\n[notes]\n[[L_1]]\n{notes}"
 
 
@@ -74,6 +74,18 @@ class Net:
             setattr(self, cmd, n)
 
 
+async def news(r, w):
+    """새 버전 번호를 주는 곳. GitHub 처럼 다른 주소로 한 번 넘긴다: /go/1.2.3 → /1.2.3"""
+    path = (await r.readuntil(b"\r\n\r\n")).split()[1].decode()
+    v = path.rsplit("/", 1)[1]
+    if path.startswith("/go/"):
+        w.write(f"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{w.get_extra_info('sockname')[1]}/{v}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+    else:
+        w.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(v) + 1}\r\nConnection: close\r\n\r\n{v}\n".encode())
+    await w.drain()
+    w.close()
+
+
 def make_level(folder, seed, notes=40, song=3_000_000, video=6_000_000):
     rnd = random.Random(seed)
     os.makedirs(folder + "/media", exist_ok=True)
@@ -111,7 +123,8 @@ class Pair:
                 for cmd in self.a.net:
                     net.do(*cmd.split())
             with open(user + "/enso_multi.json", "w", encoding="utf-8") as f:
-                json.dump({"server": server, "name": who, "lang": "ko"}, f)
+                json.dump({"server": server, "name": who, "lang": "ko",
+                           "news": f"http://127.0.0.1:{self.a.news}/go/{'99.10.0' if who == 'host' else __version__}"}, f)
             small = dict(song=1_500_000, video=8_000_000) if self.what == "slow" else dict(video=self.a.video)
             if who == "host":
                 make_level(user + "/levels/One", 1, **small)
@@ -176,7 +189,7 @@ class Pair:
         gaps = [round(abs(x - y) * 1000) for x, y in zip(self.starts.get("host", []), self.starts.get("friend", []))]
         if self.what in ("play", "slow") and (not gaps or max(gaps) > self.a.gap):
             self.bad.append(f"시작 차이가 큼: {gaps} ms")
-        print(f"{'FAIL' if self.bad else 'ok  '} {self.what}: {time.time() - self.t0:.1f}초, 시작 차이 {gaps} ms, 순위 {self.ranks.get('host')}", flush=True)
+        print(f"{'FAIL' if self.bad else 'ok  '} {self.what}: {time.time() - self.t0:.1f}초, 시작 차이 {gaps} ms, 순위 {next(iter(self.ranks.values()), None)}", flush=True)
         if self.bad or self.a.verbose:
             print("\n".join(["   " + x for x in self.log + ["!! " + b for b in self.bad]]), flush=True)
             for who in ("host", "friend"):
@@ -200,6 +213,8 @@ async def main():
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("what", nargs="*", default=ALL)
     a = p.parse_args()
+    srv = await asyncio.start_server(news, "127.0.0.1", 0)
+    a.news = srv.sockets[0].getsockname()[1]
     ok = await asyncio.gather(*(Pair(a, w).run() for w in a.what))
     sys.exit(not all(ok))
 

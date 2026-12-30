@@ -87,9 +87,11 @@ func join() -> void:
 	m._open_btn.pressed.emit()
 	await until("입력 칸이 보임", func(): return m._code_edit.is_visible_in_tree(), 5)
 	if args[1] == "play":                         # 친구는 영어로
+		await until("새 버전 확인", func(): return FileAccess.get_file_as_string(m.LOG_PATH).contains("news: "), 10)
 		button("English").pressed.emit()
 		await until("말이 바뀜", func(): return m._open_btn.text == "Multiplayer" and m._code_edit.is_visible_in_tree(), 5)
 		check("이름은 그대로", m._name_edit.text == "친구" and button("English") == null and button("한국어") != null)
+		check("같은 버전이면 알림이 없다", FileAccess.get_file_as_string(m.LOG_PATH).contains("news: 0 200 " + m.VERSION) and not m._ui["new"].is_visible_in_tree())
 	m._code_edit.text = ""
 	m._code_edit.edit()
 	for ch in "방 " + FileAccess.get_file_as_string("user://code.txt"):
@@ -136,6 +138,10 @@ func details() -> void:
 	print("RANK ", m._rank.map(func(r): return [int(r["id"]), int(r["s"]), r["state"], m._scores[int(r["id"])].get("n"), m._scores[int(r["id"])].get("dp")]))
 
 
+func row(i: int) -> String:                # 결과창의 i 번째 사람 줄에 보이는 글
+	return " ".join(m._ui["rank"].get_child(i).find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text))
+
+
 func lobby() -> void:
 	m._go_list()
 	await until("대기실로", func(): return m._where == m.LIST_SCENE and m._run == 0)
@@ -151,6 +157,9 @@ func folders() -> Array:
 
 # ------------------------------------------------------------ 없는 레벨 받기 → 한 판(도중에 끊김) → 채보를 고쳐서 한 판 더
 func play_host() -> void:
+	m._open_btn.pressed.emit()
+	await until("새 버전 알림", func(): return m._ui["new"].is_visible_in_tree(), 10)
+	check("새 버전 번호", m._ui["new"].text == "새 버전이 나왔어요: 99.10.0")
 	await make_room()
 	pick("user://levels/One/hard.enso")
 	await start()
@@ -308,11 +317,51 @@ func hole_friend() -> void:
 	await sleep(1.0)
 
 
+# ------------------------------------------------------------ 받자마자 준비, 방장 넘기기, 도중에 게임을 끈 사람도 순위에
+func give_host() -> void:
+	await make_room()
+	pick("user://levels/One/hard.enso")
+	await until("친구 준비", func(): return m._all_ready(), 60)
+	await sleep(0.5)
+	check("준비가 안 풀린다", m._all_ready())
+	var give := func(i): return m._ui["players"].get_child(i).find_child("Give", true, false)
+	check("넘기는 버튼은 친구 줄에만", give.call(1).is_visible_in_tree() and not give.call(0).is_visible_in_tree())
+	give.call(1).pressed.emit()
+	await until("친구가 방장", func(): return m._players()[0]["id"] == 2 and not m._is_host())
+	await get_tree().process_frame
+	check("이제 준비 버튼", m._ui["ready"].visible and not m._ui["host_row"].visible and not give.call(0).visible and not give.call(1).visible)
+	await until("친구가 고른 곡", func(): return m._path == "user://levels/One/easy.enso", 40)
+	m._toggle_ready()
+	await until("시작", func(): return m._run != 0 and not m._hold)
+	await until("조금 침", func(): return m._scores[1]["c"] > 3)
+	print("DONE")
+	get_tree().quit()
+	await sleep(9)
+
+
+func give_friend() -> void:
+	await join()
+	await until("레벨 있음", func(): return m._path != "", 60)
+	var late: Dictionary = m._room.duplicate(true)            # 서버가 내 레벨을 모를 때 보낸 소식이 준비를 누른 뒤에 도착
+	late["players"][1].merge({"have": false, "ready": false}, true)
+	m._toggle_ready()
+	m._on_room(late)
+	await until("방장이 됨", func(): return m._is_host(), 30)
+	pick("user://levels/One/easy.enso")
+	await start()
+	await until("방장이던 사람이 나감", func(): return m._run != 0 and m._scores[1]["state"] == "gone", 40)
+	await result()
+	check("나간 사람도 순위에", row(0).begins_with("1  친구") and row(1) == "2  방장 나갔어요")
+
+
 # ------------------------------------------------------------ 시작을 기다리다 오래 끊기면 혼자 시작하고, 나중에 결과가 합쳐진다
 func alone_host() -> void:
 	await make_room()
 	pick("user://levels/One/hard.enso")
 	await start()
+	await until("기다리는 동안의 순위", func(): return m._result.visible and m._rank.is_empty(), 40)
+	await get_tree().process_frame
+	check("끊긴 친구는 끝낸 나보다 아래", row(0).begins_with("1  방장") and row(1).begins_with("2  친구") and row(1).contains("끊겼어요"))
 	await result()
 	await until("늦은 결과가 들어옴", func(): return m._rank.all(func(r): return r["state"] == "done"), 60)
 	await details()
@@ -370,6 +419,16 @@ func ca_host() -> void:
 			check("같이 넣은 목록으로 한 번에", m._online and m._ca_mine)
 		m._leave()
 		await sleep(0.5)
+		m.cfg["news"] = "https://github.com/godotengine/godot/releases/download/4.8-stable/SHA512-SUMS.txt"     # GitHub 의 파일은 다른 주소로 넘어간다
+		if mode == "mine":
+			m._open_menu()
+		else:
+			m._ask_news(mode == "bad")                          # 엉뚱한 목록이면 PC 의 목록으로 한 번 더
+		var r: Array = await m._news.request_completed
+		if mode == "bad":
+			check("엉뚱한 목록으로는 안 된다 %d" % r[0], r[0] == HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR)
+			r = await m._news.request_completed
+		check("GitHub 에서 받기 %s: %d %d, %d바이트" % [mode, r[0], r[1], r[3].size()], r[0] == HTTPRequest.RESULT_SUCCESS and r[1] == 200 and r[3].size() > 100)
 	print("CODE 0")
 
 

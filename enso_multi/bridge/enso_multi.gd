@@ -4,12 +4,14 @@ extends Node
 # 판정은 게임이 하던 그대로다. 게임 쪽 이름이 바뀌어도 게임이 멈추지 않게 get()/has_method() 로 확인하고 쓴다.
 # 배포판 게임은 빈 객체를 건드리면 오류 없이 꺼지므로, 장면이 바뀌는 프레임을 특히 조심한다.
 
-const VERSION := "0.4.0"
+const VERSION := "0.5.0"
 const PROTOCOL := 1
 const CFG_PATH := "user://enso_multi.json"
 const CA_PATH := "user://enso_multi_ca.pem"
 const LOG_PATH := "user://enso_multi.log"
 const TMP_DIR := "user://enso_multi_tmp"
+const NEWS_URL := "https://github.com/SJYKT/enso-level-tool/releases/download/multi/version.txt"    # 나와 있는 가장 새 버전
+const GET_URL := "https://github.com/SJYKT/enso-level-tool/releases/tag/multi"                      # 받는 페이지
 const LEVELS := "user://levels"
 const GAME_SCENE := "res://scenes/gameplay/game.tscn"
 const WIN_SCENE := "res://scenes/gameplay/win_screen.tscn"
@@ -67,7 +69,8 @@ var _offset := 0.0
 var _room := {}
 var _path := ""                    # 지금 곡이 내 PC 에 있는 곳
 var _path_hash := ""
-var _ready_on := false
+var _ready_on := false             # 서버가 아는 내 준비
+var _ready_said := false           # 내가 마지막으로 말한 준비
 var _speed := 1.0                  # 방장이 고르는 중인 배속
 
 # ---- 레벨 주고받기
@@ -85,7 +88,7 @@ var _go_srv := 0.0                 # 시작할 서버 시각
 var _frames := 0
 var _sent_loaded := false
 var _last_done := {}               # 마지막으로 보낸 결과 (끊겨서 못 갔으면 다시 보낸다)
-var _scores := {}                  # id → {name, s, c, a, state, off}, 끝난 사람은 + n: 판정 수, dp
+var _scores := {}                  # id → {name, s, c, a, state, off}, 끝난 사람은 + n: 판정 수, dp. state: playing, done, quit(그만둠), gone(방에서 나감)
 var _last_score := ""
 var _next_score := 0
 var _rank := []
@@ -115,6 +118,8 @@ var _code_edit: LineEdit
 var _menu_msg: Label
 var _ui := {}
 var _font: SystemFont
+var _news: HTTPRequest = null
+var _new := ""                     # 새로 나온 버전
 
 
 func _ready() -> void:
@@ -223,11 +228,15 @@ func _tls() -> TLSOptions:
 	_ca_mine = str(cfg.get("ca", "mine")) == "mine"
 	if _tries % (4 if _joined else 2) == 0:
 		_ca_mine = not _ca_mine
-	if _ca_mine and _ca == null and FileAccess.file_exists(CA_PATH):
+	return _tls_with(_ca_mine)
+
+
+func _tls_with(mine: bool) -> TLSOptions:
+	if mine and _ca == null and FileAccess.file_exists(CA_PATH):
 		_ca = X509Certificate.new()
 		if _ca.load(CA_PATH) != OK:
 			_ca = null
-	return TLSOptions.client(_ca) if _ca_mine and _ca != null else TLSOptions.client()
+	return TLSOptions.client(_ca) if mine and _ca != null else TLSOptions.client()
 
 
 func _net() -> void:
@@ -318,7 +327,7 @@ func _lost() -> void:
 	if _run != 0:
 		for id in _scores:
 			if id != _row_me and _scores[id]["state"] == "playing":
-				_scores[id]["state"] = "left"
+				_scores[id]["state"] = "gone"
 	_out_of_room()
 	_open = true
 	_say(s)
@@ -402,7 +411,7 @@ func _on_message(d: Dictionary) -> void:
 		"left":
 			var id := int(d.get("id", 0))
 			if _scores.has(id) and _scores[id]["state"] == "playing":
-				_scores[id]["state"] = "left"
+				_scores[id]["state"] = "gone"
 			_queue = _queue.filter(func(q): return q[0] != id)
 		"over":
 			if d.get("rank") is Array and int(d.get("run", 0)) == _run:
@@ -446,12 +455,16 @@ func _reason(why: String) -> String:
 func _on_room(d: Dictionary) -> void:
 	var count := _players().size()
 	var all_ready := _all_ready()
+	var was_host := _is_host()
 	var from_off := bool(_player(int(_dl.get("from", 0))).get("off", false))
 	_room = d
 	var chart = d.get("chart")
 	var hash := str(chart.get("hash", "")) if chart is Dictionary else ""
 	var mine := _player(_me)
+	var have := bool(mine.get("have", false))
 	_ready_on = bool(mine.get("ready", false))
+	if have:
+		_ready_said = _ready_on
 	for p in _players():
 		if _scores.has(int(p["id"])):
 			_scores[int(p["id"])]["off"] = bool(p.get("off", false))
@@ -464,11 +477,11 @@ func _on_room(d: Dictionary) -> void:
 		_find_level()
 		if not _is_host():
 			_call_me()
-	elif hash != "" and _path != "" and not _is_host() and not bool(mine.get("have", false)):
-		_send_ready(false)             # 끊긴 사이에 레벨을 다 받았다
+	elif hash != "" and _path != "" and not have:
+		_send_ready(_ready_said)       # 끊긴 사이에 레벨을 다 받았거나, 이 소식이 내 말보다 먼저 떠났다
 	if from_off and not bool(_player(int(_dl.get("from", 0))).get("off", false)):
 		_get_again()                   # 보내던 사람이 돌아왔다
-	if _is_host() and (_players().size() > count or _all_ready() and not all_ready):
+	if _is_host() and (not was_host or _players().size() > count or _all_ready() and not all_ready):
 		_call_me()
 
 
@@ -495,6 +508,7 @@ func _call_me() -> void:
 
 
 func _send_ready(on: bool) -> void:
+	_ready_said = on
 	_send({"t": "ready", "on": on, "have": _path != "", "hash": _path_hash})
 
 
@@ -516,13 +530,13 @@ func _find_level() -> void:
 				break
 		if _path != "":
 			break
-	if _is_host():
-		return
 	_send_ready(false)
 	if _path != "":
 		_show_level()
 	if _path == "" or not _media(_path)["all"]:    # 영상만 빠져 있으면 할 수는 있고, 영상은 뒤에서 받는다
 		_get_level()
+	else:
+		_get_stop()
 
 
 func _charts_in(root: String) -> PackedStringArray:
@@ -565,6 +579,7 @@ func _pick() -> void:
 		return
 	var size := int(f.get_length())
 	f.close()
+	_get_stop()
 	_path = path
 	_path_hash = FileAccess.get_sha256(path)
 	_send({"t": "pick", "speed": _speed, "chart": {"hash": _path_hash, "size": size,
@@ -1266,7 +1281,7 @@ func _build_ui() -> void:
 	_layer.layer = 91
 	add_child(_layer)
 
-	_open_btn = _button(_t("같이 하기"), func(): _open = true)
+	_open_btn = _button(_t("같이 하기"), _open_menu)
 	_layer.add_child(_open_btn)
 	_build_menu()
 	_build_lobby()
@@ -1316,6 +1331,32 @@ func _t(s: String) -> String:
 	return EN.get(s, s) if _lang == "en" else s
 
 
+func _open_menu() -> void:
+	_open = true
+	if _news == null:                  # 게임을 켜고 처음 열 때 한 번만 본다
+		_news = HTTPRequest.new()
+		_news.timeout = 15.0
+		add_child(_news)
+		_news.request_completed.connect(_on_news)
+		_ask_news(true)
+
+
+func _ask_news(mine: bool) -> void:
+	_news.set_meta("mine", mine)
+	_news.set_tls_options(_tls_with(mine))
+	_news.request(str(cfg.get("news", NEWS_URL)))
+
+
+func _on_news(result: int, status: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result == HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR and _news.get_meta("mine"):
+		_ask_news.call_deferred(false)     # PC 의 인증서 목록으로 한 번 더
+		return
+	var v := body.get_string_from_utf8().strip_edges() if status == 200 and body.size() < 20 else ""
+	if v.count(".") == 2 and v.replace(".", "").is_valid_int() and v.naturalnocasecmp_to(VERSION) > 0:
+		_new = v
+	_log("news: %d %d %s" % [result, status, v])
+
+
 func _build_menu() -> void:
 	_menu = _panel()
 	var v := _column(_menu, 16)
@@ -1347,7 +1388,14 @@ func _build_menu() -> void:
 	v.add_child(_ui["make"])
 	_menu_msg = _label("", 26)
 	_menu_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_menu_msg.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_menu_msg)
+	h = _row(v)
+	h.visible = false
+	_ui["new"] = _label("", 26)
+	_ui["new"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(_ui["new"])
+	h.add_child(_button(_t("받기"), func(): OS.shell_open(GET_URL)))
 
 
 func _join() -> void:
@@ -1411,6 +1459,8 @@ func _update_ui() -> void:
 	_menu.visible = in_list and not _joined and _open
 	_lobby.visible = in_list and _joined
 	_ui["make"].text = _t("그만두기") if _want else _t("새 방 만들기")
+	_ui["new"].text = _t("새 버전이 나왔어요: %s") % _new
+	_ui["new"].get_parent().visible = _new != ""
 	_open_btn.position = Vector2(640, 968)
 	# 왼쪽의 모디파이어·그리기 칸을 덮는다. 방에 있는 동안 혼자 시작해 버리지 않고, 곡 목록은 그대로 쓸 수 있다.
 	for p in [_menu, _lobby]:
@@ -1460,7 +1510,7 @@ func _update_lobby() -> void:
 	_ui["code"].text = _t("방 ") + code + ("" if _online else _t("  (연결 끊김)"))
 	var list := _players()
 	var box: VBoxContainer = _ui["players"]
-	_fit_rows(box, list.size(), _player_row.bind(false))
+	_fit_rows(box, list.size(), _lobby_row)
 	var off := ""
 	var getting := ""
 	for i in list.size():
@@ -1477,7 +1527,10 @@ func _update_lobby() -> void:
 			var n = _get_percent() if id == _me and int(_dl.get("from", 0)) != 0 else p.get("get")
 			state = _t("레벨 없음") if n == null else _t("레벨 받는 중 %d%%") % int(n)
 			getting = str(p.get("name", "")) if n != null else getting
-		_row_text(box.get_child(i), _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), state)
+		var row := box.get_child(i) as Control
+		_row_text(row, _color(id), str(p.get("name", "")) + (_t(" (나)") if id == _me else ""), state)
+		row.set_meta("id", id)
+		(row.find_child("Give", true, false) as Button).visible = host and idle and _online and not boss and not bool(p.get("off"))
 	if picked:
 		_ui["song"].text = "%s - %s [%s]  ★%.2f" % [c.get("title", ""), c.get("artist", ""), c.get("diff", ""), float(c.get("stars", 0.0))]
 	else:
@@ -1490,6 +1543,8 @@ func _update_lobby() -> void:
 	elif host:
 		if not picked:
 			note = _t("오른쪽 목록에서 곡과 난이도를 고르고 '선택한 곡으로'를 누르세요.")
+		elif _path == "":              # 레벨을 받는 중에 방장을 넘겨받았다
+			note = _get_text()
 		elif list.size() < 2:
 			note = _t("친구에게 방 번호를 알려 주세요.")
 		elif off != "":
@@ -1532,14 +1587,19 @@ func _order() -> Array:
 	ids.sort_custom(func(a, b):
 		var x: Dictionary = _scores[a]
 		var y: Dictionary = _scores[b]
-		if _out(x) != _out(y):
-			return _out(y)
+		if _group(x) != _group(y):
+			return _group(x) < _group(y)
 		return x["s"] > y["s"] if x["s"] != y["s"] else a < b)
 	return ids
 
 
+# 위에서부터: 치거나 끝낸 사람, 끊긴 사람, 그만두거나 나간 사람
+func _group(x: Dictionary) -> int:
+	return 2 if _out(x) else int(x["off"] and x["state"] == "playing")
+
+
 func _out(x: Dictionary) -> bool:
-	return x["state"] == "quit" or x["state"] == "left"
+	return x["state"] == "quit" or x["state"] == "gone"
 
 
 func _update_board() -> void:
@@ -1550,7 +1610,7 @@ func _update_board() -> void:
 		var info := "%dx   %.2f%%" % [x["c"], x["a"]]
 		if x["state"] == "quit":
 			info = _t("그만뒀어요")
-		elif x["state"] == "left":
+		elif x["state"] == "gone":
 			info = _t("나갔어요")
 		elif not _online if ids[i] == _row_me else x["off"]:
 			info = _t("연결 끊김")
@@ -1564,22 +1624,23 @@ func _update_board() -> void:
 func _update_result() -> void:
 	var rows := _rank
 	var waiting := rows.is_empty() and _joined
-	if rows.is_empty():
-		for id in _order():
-			var x: Dictionary = _scores[id].duplicate()
-			x["id"] = id
-			rows = rows + [x]
+	if rows.is_empty():                # 끝낸 사람부터
+		var ids := _order()
+		var done := func(id): return _scores[id]["state"] == "done"
+		rows = (ids.filter(done) + ids.filter(func(id): return not done.call(id))).map(func(id): return _scores[id].merged({"id": id}))
 	var box: VBoxContainer = _ui["rank"]
 	_fit_rows(box, rows.size(), _result_row)
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var id := int(r.get("id", 0))
-		var st := str(r.get("state", "done"))
+		var st := "gone" if r.get("gone", false) else str(r.get("state", "done"))
 		var acc := float(r.get("a", 0.0))
 		var right := _comma(int(r.get("s", 0)))
 		if st == "quit":
 			right = _t("그만뒀어요")
-		elif st == "left":
+		elif st == "gone":
+			right = _t("나갔어요")
+		elif st == "left" or r.get("off", false) and st == "playing":
 			right = _t("끊겼어요  ") + right
 		elif st == "playing" or st == "late":
 			right = _t("치는 중  ") + right
@@ -1588,7 +1649,7 @@ func _update_result() -> void:
 		(row.find_child("Grade", true, false) as TextureRect).texture = _grade(acc) if st == "done" else null
 		var more: Dictionary = _scores.get(id, {})      # 아직 치고 있거나 옛 버전이면 없다
 		var cells := row.find_child("Cells", true, false)
-		cells.visible = st != "quit"
+		cells.visible = st != "quit" and st != "gone"
 		var values: Array = ["%.2f%%" % acc, str(more.get("dp", "-")), "%dx" % int(r.get("c", 0))] + more.get("n", ["-", "-", "-", "-"])
 		for k in values.size():
 			(cells.get_child(k).get_child(1) as Label).text = str(values[k])
@@ -1652,6 +1713,23 @@ func _player_row(dark: bool) -> PanelContainer:
 	h.add_child(a)
 	h.add_child(_label("", 24 if dark else 26))
 	v.add_child(_label("", 18, 0.7))
+	return p
+
+
+# 대기실의 한 사람. 방장에게는 넘기는 버튼이 보인다
+func _lobby_row() -> PanelContainer:
+	var p := _player_row(false)
+	var b := _button(_t("방장 넘기기"), func(): _send({"t": "host", "to": p.get_meta("id", 0)}))
+	b.name = "Give"
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.add_theme_font_size_override("font_size", 20)
+	for st in ["normal", "hover", "pressed"]:
+		var box := b.get_theme_stylebox(st) as StyleBoxFlat
+		box.content_margin_left = 12
+		box.content_margin_right = 12
+		box.content_margin_top = 2
+		box.content_margin_bottom = 2
+	p.get_child(0).get_child(0).add_child(b)
 	return p
 
 
@@ -1785,6 +1863,8 @@ const EN := {
 	"들어가기": "Join",
 	"새 방 만들기": "Create a room",
 	"그만두기": "Cancel",
+	"새 버전이 나왔어요: %s": "A new version is out: %s",
+	"받기": "Get it",
 	"방 번호는 숫자 6자리예요.": "A room code has 6 digits.",
 	"서버 주소가 없어요. ENSO 같이 하기 프로그램을 다시 켜 주세요.": "No server address. Please open the ENSO Multi program again.",
 	"이름을 먼저 적어 주세요.": "Enter your name first.",
@@ -1805,6 +1885,7 @@ const EN := {
 	"나가기": "Leave",
 	" (나)": " (you)",
 	"방장": "Host",
+	"방장 넘기기": "Make host",
 	"준비 완료": "Ready",
 	"준비 중": "Not ready",
 	"연결 끊김": "Disconnected",

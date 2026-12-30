@@ -3,7 +3,7 @@
 // 잠깐 끊긴 사람의 자리는 남겨 두고, 같은 열쇠(key)로 다시 들어오면 하던 자리로 돌려보낸다.
 import { DurableObject } from "cloudflare:workers";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const PROTOCOL = 1;
 const MAX_PLAYERS = 4;
 const MAX_MESSAGE = 4096;
@@ -46,6 +46,7 @@ function refuse(why) {
 const text = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, n);
 const num = (v, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : lo);
 const inPlay = (p) => p.state === "playing" || p.state === "loading";
+const row = (p) => ({ id: p.id, name: p.name, s: p.s, c: p.c, a: p.a });
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -195,9 +196,18 @@ export class Room extends DurableObject {
         this.send({ t: "get", id: p.id, p: p.get }, p.id);
         break;
 
+      case "host": {                              // 방장 넘기기
+        const to = this.player(m.to);
+        if (!isHost || !lobby || !to || to.off) break;
+        this.r.players = [to, ...this.r.players.filter((x) => x !== to)];
+        await this.save();
+        this.tellRoom();
+        break;
+      }
+
       case "start":
         if (!isHost || !lobby || !this.r.chart || !this.r.players.every((x) => x === p || (x.ready && !x.off))) break;
-        Object.assign(this.r, { phase: "loading", run: this.r.run + 1, goBy: Date.now() + LOAD_WAIT, goAt: 0, endBy: 0, last: null });
+        Object.assign(this.r, { phase: "loading", run: this.r.run + 1, goBy: Date.now() + LOAD_WAIT, goAt: 0, endBy: 0, last: null, gone: [] });
         for (const x of this.r.players) Object.assign(x, { state: "loading", ready: false, s: 0, c: 0, a: 100 });
         for (const w of this.socks()) w.serializeAttachment({ id: w.deserializeAttachment().id, s: 0, c: 0, a: 100 });
         await this.save();
@@ -280,7 +290,8 @@ export class Room extends DurableObject {
       }
       return this.wake();
     }
-    const rank = all.filter((p) => p.state !== "lobby").map((p) => ({ id: p.id, name: p.name, s: p.s, c: p.c, a: p.a, state: inPlay(p) ? (p.off ? "left" : "late") : p.state }));
+    const rank = all.filter((p) => p.state !== "lobby").map((p) => ({ ...row(p), state: inPlay(p) ? (p.off ? "left" : "late") : p.state }));
+    rank.push(...(this.r.gone || []));
     this.sort(rank);
     this.r.phase = "lobby";
     this.r.last = { run: this.r.run, rank };
@@ -317,11 +328,12 @@ export class Room extends DurableObject {
     await this.wake();
   }
 
-  // 나감
+  // 나감. 하던 판의 순위에는 남긴다 (gone 을 모르는 옛 게임에서는 끊긴 사람으로 보인다)
   async gone(p) {
     this.seen.delete(p.id);
     this.r.players = this.r.players.filter((x) => x !== p);
     if (!this.r.players.length) return this.end();
+    if (this.r.phase !== "lobby" && p.state !== "lobby") (this.r.gone ||= []).push({ ...row(p), ...(inPlay(p) ? { state: "left", gone: true } : { state: p.state }) });
     await this.save();
     this.send({ t: "left", id: p.id, name: p.name });
     this.tellRoom();
