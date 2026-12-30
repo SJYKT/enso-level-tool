@@ -26,8 +26,9 @@ python tests/run_multi.py give slow    # 고른 상황만, 기록까지 보여 �
 python -m pytest -q tests              # 레벨 도구까지. 먼저 pip install -r requirements.txt pytest certifi
 ```
 
-- Python 3.10 이상과 Node 22.19 이상이 필요하다. 윈도우에 없으면 `winget install` 로 `Python.Python.3.13`, `OpenJS.NodeJS.LTS`, `Git.Git` 을 깐다.
-- Godot 과 npm 패키지는 `run_multi.py` 가 처음에 알아서 받는다. `python tests/run_multi.py setup` 은 받기만 하고, 그다음부터는 인터넷 없이 된다. 코덱스 웹에서는 이 명령을 환경의 setup script 에 적는다.
+- Python 3.10 이상과 Node 22.19 이상이 필요하다. 윈도우에 없으면 `winget install` 로 `Python.Python.3.13`, `OpenJS.NodeJS.LTS`, `Git.Git` 을 깐다. PR 을 만들려면 `GitHub.cli` 도 깔고, 주인에게 `gh auth login` 을 한 번 해 달라고 한다.
+- Godot 과 npm 패키지는 `run_multi.py` 가 처음에 알아서 받는다. `python tests/run_multi.py setup` 은 받기만 하고, 그다음부터는 인터넷 없이 된다.
+- 코덱스 웹은 일하는 동안 인터넷이 없으니 위의 `setup` 을 환경의 setup script 에 적어 둔다. 그 스크립트는 고른 브랜치가 아니라 `main` 에서 돌 수 있다. 가장 새 코드가 아직 `main` 에 없으면 앞에 `git fetch https://github.com/SJYKT/enso-level-tool 브랜치 && git checkout FETCH_HEAD &&` 를 붙인다.
 - 시험은 이 PC 의 127.0.0.1 에 서버를 켠다. 샌드박스가 막으면 샌드박스 밖에서 실행할 권한을 받아서 돌린다. 시험을 못 돌렸으면 못 돌렸다고 말한다.
 - CI(`.github/workflows/build.yml`)가 PR 마다 같은 명령을 리눅스와 윈도우에서 돌리고 설치 파일을 만든다.
 

@@ -116,6 +116,7 @@ gdre_tools --headless --recover="C:\Program Files (x86)\ENSO\enso.exe" --output=
 - 배포판 게임은 null 이나 이미 없어진 객체를 건드리면 오류도 없이 꺼진다. 장면이 바뀌는 프레임에는 `current_scene` 이 null 이다. 게임 쪽 것은 `get_node_or_null`, `is_instance_valid`, `get`, `has_method` 로 확인하고 쓴다.
 - `_get`, `_set` 처럼 Godot 이 부르는 함수의 이름을 변수 이름으로 쓰지 않는다.
 - 닫기와 함께 온 마지막 메시지는 Godot 이 버릴 때가 있다. 그래서 거절 이유를 닫는 이유에도 적는다.
+- 방에 들어간 바로 그 순간(`hi`)에는 사람 목록이 비어 있다. `room` 은 그다음에 온다 (윈도우에서는 다음 프레임에 올 때가 많다).
 - `room` 은 내가 방금 보낸 말보다 먼저 떠난 소식일 수 있다. 준비가 저절로 풀리던 버그가 이것이었다 (`_ready_said`).
 - 입력 칸에서 Enter 는 게임의 화면 키보드가 먼저 가져가서 `text_submitted` 가 안 온다.
 - 설치 파일은 디스코드로 보낼 수 있게 10MB 보다 작아야 한다 (CI 가 잰다). 그래서 `ssl`, `socket`, `hashlib` 의 일부 등을 뺐다. `app.py` 와 `link.py` 에서 인터넷이나 새 모듈을 쓰면 exe 에서만 안 될 수 있다.

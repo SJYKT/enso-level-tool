@@ -380,6 +380,7 @@ func bot_friend() -> void:
 	if args.size() > 2:
 		ProjectSettings.set_setting("application/config/version", args[2])     # 게임 버전이 방과 같아야 들어간다
 	await join()
+	await until("방 소식", func(): return m._players().size() > 1)
 	while m._players().size() > 1:
 		if m._where == m.LIST_SCENE and m._path != "" and not m._is_host() and not m._ready_on:
 			m._toggle_ready()
