@@ -1,7 +1,7 @@
 name: First run check (temporary)
 on:
   pull_request:
-    paths: [".github/workflows/first-run.yml", "tests/win_first_run.py"]
+    paths: [".github/workflows/first-run.yml", "tests/win_connect.py"]
 permissions:
   contents: read
   actions: read
@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
       PYTHONUTF8: "1"
     steps:
@@ -21,8 +21,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pywinauto psutil
-      - name: The ZIP that was handed over (v0.4.0) and Godot
+      - run: pip install -r requirements-reels.txt pyinstaller pywinauto psutil
+      - name: Download ffmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/get_ffmpeg.ps1
+      - name: Build
+        run: >
+          pyinstaller --noconfirm --windowed --name "ENSO Reels" --icon enso_reels/icon.ico
+          --add-binary "ffmpeg/ffmpeg.exe;."
+          --add-data "ffmpeg/FFMPEG_LICENSE.txt;."
+          --add-data "THIRD_PARTY.md;."
+          --add-data "enso_reels/fonts;enso_reels/fonts"
+          --add-data "enso_reels/bridge;enso_reels/bridge"
+          run_enso_reels.py
+      - name: The version people have now (v0.4.0) and Godot
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -31,9 +45,8 @@ jobs:
           $h = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; "User-Agent" = "enso-level-tool-ci" }
           Invoke-WebRequest -Headers $h "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18198896435/zip" -OutFile reels.zip
           Expand-Archive reels.zip -DestinationPath C:\dl
-          Get-ChildItem C:\dl -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+          foreach ($d in "C:\dl", "dist") { Get-ChildItem $d -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" } }
           $v = "4.8-stable"
           Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/$v/Godot_v${v}_win64.exe.zip" -OutFile godot.zip
           Expand-Archive godot.zip -DestinationPath C:\godot
-          Get-ChildItem C:\godot
-      - run: python tests/win_first_run.py C:\dl C:\godot\Godot_v4.8-stable_win64.exe
+      - run: python tests/win_connect.py "dist/ENSO Reels/ENSO Reels.exe" C:\godot\Godot_v4.8-stable_win64.exe "C:\dl\ENSO Reels\ENSO Reels.exe"

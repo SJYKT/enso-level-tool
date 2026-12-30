@@ -13,6 +13,7 @@ from . import finder, paths
 from .finder import EXE
 from .lang import tr
 from .server import PORT
+from .settings import Settings
 
 OVERRIDE = "override.cfg"
 SCRIPT = "enso_reels_bridge.gd"
@@ -108,15 +109,15 @@ def texts() -> dict:
     return {"make": tr("방금 플레이 릴스로 제작"), "work": tr("릴스 만드는 중…"), "off": tr("릴스 프로그램이 꺼져 있어요")}
 
 
-def write_script(start_with_game: bool = True, show_dp: bool = True, port: int = PORT) -> None:
+def write_script(s: Settings) -> None:
     """사용자 폴더의 .gd 와 설정을 이 프로그램 것과 똑같이 맞춘다. 게임을 한 번도 안 켜서 폴더가 없으면 만든다 (게임이 그대로 쓴다)."""
     folder = paths.game_user_dir()
     os.makedirs(folder, exist_ok=True)
     with open(paths.data_file("bridge", SCRIPT), encoding="utf-8") as f:
         code = f.read()
     _write_if_new(os.path.join(folder, SCRIPT), code)
-    cfg = {"port": port, "exe": _own_command().replace("\\", "/"), "autostart": bool(start_with_game),
-           "dp": bool(show_dp), "texts": texts()}
+    cfg = {"port": s.port or PORT, "exe": _own_command().replace("\\", "/"), "autostart": bool(s.start_with_game),
+           "dp": bool(s.show_dp), "texts": texts()}
     _write_if_new(os.path.join(folder, CONFIG), json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
 
 
@@ -155,21 +156,22 @@ def set_link(game_dir: str, on: bool) -> str:
     return ""
 
 
-def connect(game_dir: str, start_with_game: bool = True, show_dp: bool = True) -> str:
+def connect(s: Settings) -> str:
     """처음 연결. 스크립트를 먼저 두고 override.cfg 에 줄을 넣는다. 됐으면 빈 글자, 안 됐으면 이유."""
     try:
-        write_script(start_with_game, show_dp)
+        write_script(s)
     except OSError:
         return BLOCKED
-    return set_link(game_dir, True)
+    why = set_link(s.game_dir, True)
+    return why or ("" if ready_since(s.game_dir) else BLOCKED)      # 넣자마자 백신이 지웠을 수 있다
 
 
-def refresh(game_dir: str, start_with_game: bool, show_dp: bool) -> bool:
+def refresh(s: Settings) -> bool:
     """연결돼 있으면 게임에 넣는 코드와 설정을 이 프로그램에 맞춘다. 연결돼 있는지를 돌려준다."""
-    if not is_linked(game_dir):
+    if not is_linked(s.game_dir):
         return False
     try:
-        write_script(start_with_game, show_dp)
+        write_script(s)
     except OSError:
         pass                    # 못 바꾸면 전에 넣은 것으로 돈다
     return True

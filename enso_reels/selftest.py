@@ -85,6 +85,34 @@ def check_link(out) -> None:
         assert os.listdir(game) == [link.EXE], os.listdir(game)
 
 
+def check_finder(out) -> None:
+    """켜져 있는 ENSO 와, 통로를 연 프로그램을 찾는지 (이름만 enso.exe 인 ping 으로)."""
+    import shutil
+    import subprocess
+
+    from . import finder, link
+    from .server import BridgeServer
+    if sys.platform != "win32":
+        return
+    s = BridgeServer(0)
+    assert s.listen() and finder.listener(s.port) == os.getpid() and finder.owner(s.port) is None
+    s.close()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        game = os.path.join(d, "게임 폴더")
+        os.makedirs(game)
+        exe = shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "ping.exe"), os.path.join(game, link.EXE))
+        assert finder.look_around(d) == game
+        p = subprocess.Popen([exe, "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            r = finder.running()
+            assert r is not None and r.pid == p.pid and os.path.samefile(r.folder, game), r
+            assert abs(r.started - time.time()) < 10, (r, time.time())
+            assert finder.has_child(finder.Running(os.getpid(), "", 0.0), link.EXE)
+            assert finder.ended(r, 5, kill=True) and finder.running() is None
+        finally:
+            p.kill()
+
+
 def _orange_movie(play) -> None:
     """까만 배경에서 친 판에 주황색 맵 영상을 넣는다."""
     lavfi(os.path.join(play.dir, "movie.ogv"), play.duration, "color=0xff8040:s=640x360:r=30", "-c:v", "libtheora", "-q:v", "9")
@@ -153,7 +181,7 @@ def check_windows(out) -> None:
         win.close()
 
 
-CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("릴스 만들기", check_reel), ("창", check_windows)]
+CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("ENSO 찾기", check_finder), ("릴스 만들기", check_reel), ("창", check_windows)]
 
 
 def main(argv: list[str]) -> int:

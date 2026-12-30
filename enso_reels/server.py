@@ -16,10 +16,12 @@ class BridgeServer(QObject):
     message = Signal(dict)
     online = Signal(bool)
     show_requested = Signal()       # 프로그램을 또 켰을 때
+    quit_requested = Signal()       # 다른 폴더의 것(새 버전 등)을 켰을 때
 
     def __init__(self, port: int = PORT, parent=None):
         super().__init__(parent)
         self.port = port
+        self._alone = time.monotonic()      # 게임과 떨어져 있기 시작한 때
         self.clock = ClockMap()
         self.hello: dict = {}
         self.config: dict = {}
@@ -28,12 +30,21 @@ class BridgeServer(QObject):
         self._srv = QTcpServer(self)
         self._srv.newConnection.connect(self._accept)
 
-    def listen(self) -> bool:
-        return self._srv.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), self.port)
+    def listen(self, port: int | None = None) -> bool:
+        """port 0 = 비어 있는 아무 통로."""
+        if not self._srv.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), self.port if port is None else port):
+            return False
+        self.port, self._alone = self._srv.serverPort(), time.monotonic()
+        return True
 
     @property
     def connected(self) -> bool:
         return self._game is not None
+
+    @property
+    def waited(self) -> float:
+        """게임을 기다린 시간 (초)."""
+        return 0.0 if self.connected else time.monotonic() - self._alone
 
     def close(self) -> None:
         self._srv.close()
@@ -76,8 +87,8 @@ class BridgeServer(QObject):
 
     def _handle(self, s: QTcpSocket, d: dict, now: float) -> None:
         e = d.get("e")
-        if e == "show":
-            self.show_requested.emit()
+        if e in ("show", "quit"):
+            (self.show_requested if e == "show" else self.quit_requested).emit()
             return
         if e == "hello":
             if self._game is not None and self._game is not s:
@@ -101,17 +112,17 @@ class BridgeServer(QObject):
         s.setParent(None)           # 지워지기 전에 서버가 먼저 없어지면 없어진 부모를 건드려서 꺼진다
         s.deleteLater()
         if s is self._game:
-            self._game = None
+            self._game, self._alone = None, time.monotonic()
             self.online.emit(False)
 
 
-def ask_running_to_show(port: int = PORT) -> bool:
-    """이미 켜져 있는 프로그램에게 창을 띄우라고 한다."""
+def tell_running(what: str, port: int = PORT) -> bool:
+    """이미 켜져 있는 프로그램에게 창을 띄우거나("show") 끝내라고("quit", 0.4.1 부터) 한다."""
     s = QTcpSocket()
     s.connectToHost("127.0.0.1", port)
     if not s.waitForConnected(500):
         return False
-    s.write(b'{"e":"show"}\n')
+    s.write(json.dumps({"e": what}).encode() + b"\n")
     s.waitForBytesWritten(500)
     s.disconnectFromHost()
     return True

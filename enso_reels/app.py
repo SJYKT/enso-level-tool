@@ -13,9 +13,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from . import APP_NAME, APP_TITLE, lang, link
+    from . import APP_NAME, APP_TITLE, lang, link, single
     from .controller import Controller
-    from .server import BridgeServer, ask_running_to_show
+    from .server import BridgeServer
     from .settings import Settings
     from .store import Store
     from .ui import app_icon, apply_style
@@ -33,10 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName(lang.tr(APP_TITLE))
     app.setQuitOnLastWindowClosed(False)
     server = BridgeServer()
-    if not server.listen():             # 이미 켜져 있으면 그 창을 띄우고 끝
-        if "--tray" in argv or ask_running_to_show(server.port):
-            return 0
-        error_box(lang.tr("다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요."))
+    claimed = single.claim(server, settings, "--tray" in argv)
+    if claimed == single.SHOWN:
+        return 0
+    if claimed != single.GO:
+        error_box(lang.tr("다른 ENSO Reels 가 켜져 있어요. 작업 표시줄 아이콘 오른쪽 클릭 > 종료를 누르고 다시 켜 주세요."
+                          if claimed == single.STUCK else "ENSO 와 연결할 통로를 못 열었어요. PC 를 다시 시작하고 켜 주세요."))
         return 1
     apply_style(app)
     app.setWindowIcon(app_icon())
@@ -44,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     if found != settings.game_dir:
         settings.game_dir = found
         settings.save()
-    if link.refresh(found, settings.start_with_game, settings.show_dp) and not settings.linked:
+    if link.refresh(settings) and not settings.linked:
         settings.linked = True          # 0.4.0 까지는 안 적어 두었다
         settings.save()
     store = Store()

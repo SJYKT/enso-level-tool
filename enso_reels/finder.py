@@ -1,4 +1,4 @@
-"""ENSO 가 어디에 있는지 찾기: 지금 켜져 있는 것, 설치 기록, 자주 쓰는 폴더.
+"""켜져 있는 프로그램과 ENSO 가 있는 곳 찾기: 지금 켜져 있는 것, 설치 기록, 자주 쓰는 폴더.
 
 켜져 있는 ENSO 를 가장 믿는다. ENSO 는 한 PC 에서 하나만 켜지려고 127.0.0.1:47813 을 열어 두니까, 그 통로를 연 프로그램이 ENSO 다
 (실행 파일 이름이나 폴더가 달라도 된다)."""
@@ -19,7 +19,7 @@ SKIP = {"windows", "$recycle.bin", "system volume information", "programdata", "
 
 @dataclass(frozen=True)
 class Running:
-    """켜져 있는 ENSO."""
+    """켜져 있는 프로그램."""
     pid: int
     exe: str                # 전체 경로
     started: float          # 켠 시각 (time.time)
@@ -107,7 +107,8 @@ if sys.platform == "win32":
     _k.CreateToolhelp32Snapshot.restype = w.HANDLE
     _k.CreateToolhelp32Snapshot.argtypes = (w.DWORD, w.DWORD)
     _k.WaitForSingleObject.argtypes = (w.HANDLE, w.DWORD)
-    _LIMITED, _SYNC = 0x1000, 0x100000
+    _k.TerminateProcess.argtypes = (w.HANDLE, w.UINT)
+    _LIMITED, _SYNC, _TERMINATE = 0x1000, 0x100000, 1
 
     class _Entry(ctypes.Structure):
         _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ProcessID", w.DWORD),
@@ -135,16 +136,15 @@ if sys.platform == "win32":
                 return 0
         return 0
 
-    def _named() -> list[int]:
-        """이름이 ENSO 인 프로그램들."""
+    def _processes() -> list[tuple[int, int, str]]:
+        """켜져 있는 모든 프로그램의 (번호, 켠 프로그램의 번호, 파일 이름)."""
         snap = _k.CreateToolhelp32Snapshot(2, 0)
         if snap in (None, w.HANDLE(-1).value):
             return []
         out, e = [], _Entry(dwSize=ctypes.sizeof(_Entry))
         ok = _k.Process32FirstW(snap, ctypes.byref(e))
         while ok:
-            if is_game_name(e.szExeFile):
-                out.append(e.th32ProcessID)
+            out.append((e.th32ProcessID, e.th32ParentProcessID, e.szExeFile))
             ok = _k.Process32NextW(snap, ctypes.byref(e))
         _k.CloseHandle(snap)
         return out
@@ -165,11 +165,22 @@ if sys.platform == "win32":
             _k.CloseHandle(h)
 
     def running() -> Running | None:
-        for pid in (listener(ENSO_PORT), *_named()):
+        """켜져 있는 ENSO."""
+        for pid in (listener(ENSO_PORT), *(p for p, _up, name in _processes() if is_game_name(name))):
             r = _about(pid) if pid and pid != os.getpid() else None
             if r is not None and r.exe.lower().endswith(".exe"):
                 return r
         return None
+
+    def owner(port: int) -> Running | None:
+        """이 통로를 연 다른 프로그램. 권한이 없어서 자세히 못 보면 파일 이름만 안다."""
+        pid = listener(port)
+        if not pid or pid == os.getpid():
+            return None
+        return _about(pid) or next((Running(pid, name, 0.0) for p, _up, name in _processes() if p == pid), None)
+
+    def has_child(r: Running, name: str) -> bool:
+        return any(up == r.pid and x.lower() == name for _p, up, x in _processes())
 
     def _value(root, key: str, name: str = "") -> str:
         for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
@@ -202,7 +213,7 @@ if sys.platform == "win32":
         return [d for d in names if _k.GetDriveTypeW(d) == 3]           # 고정 드라이브만 (USB, 네트워크는 느릴 수 있다)
 
     def close(r: Running, seconds: float = 8.0) -> bool:
-        """ENSO 창을 닫는다 (X 를 누른 것과 같음). 꺼졌으면 True."""
+        """창을 닫는다 (X 를 누른 것과 같음). 꺼졌으면 True."""
         u = ctypes.WinDLL("user32")
         kind = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 
@@ -212,27 +223,52 @@ if sys.platform == "win32":
             if pid.value == r.pid and u.IsWindowVisible(w.HWND(hwnd)):
                 u.PostMessageW(w.HWND(hwnd), 0x10, 0, 0)                # WM_CLOSE
             return True
-        h = _k.OpenProcess(_SYNC, False, r.pid)
+        u.EnumWindows(kind(each), 0)
+        return ended(r, seconds)
+
+    def ended(r: Running, seconds: float, kill: bool = False) -> bool:
+        """꺼질 때까지 기다린다. kill 이면 강제로 끈다."""
+        h = _k.OpenProcess(_SYNC | (_TERMINATE if kill else 0), False, r.pid)
         if not h:
-            return False
+            return all(p != r.pid for p, _up, _name in _processes())
         try:
-            u.EnumWindows(kind(each), 0)
+            if kill:
+                _k.TerminateProcess(h, 0)
             return _k.WaitForSingleObject(h, int(seconds * 1000)) == 0
         finally:
             _k.CloseHandle(h)
 
     def start(exe: str) -> None:
-        """탐색기에서 더블클릭한 것처럼 켠다 (이 프로그램의 권한이나 설정이 ENSO 로 넘어가지 않게)."""
+        """탐색기에서 더블클릭한 것처럼 켜고 켜질 때까지 기다린다 (이 프로그램의 권한이나 설정이 ENSO 로 넘어가지 않게).
+        탐색기가 안 켜 주는 PC 면 직접 켠다."""
         import subprocess
-        subprocess.Popen(["explorer.exe", exe], close_fds=True)
+        for go in (lambda: subprocess.Popen(["explorer.exe", exe]), lambda: os.startfile(exe, cwd=os.path.dirname(exe))):
+            try:
+                go()
+            except OSError:
+                continue
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                if running() is not None:
+                    return
+                time.sleep(0.2)
 else:                                       # 검사용
     def running() -> Running | None:
         return None
+
+    def owner(port: int) -> Running | None:
+        return None
+
+    def has_child(r: Running, name: str) -> bool:
+        return False
 
     def _drives() -> list[str]:
         return []
 
     def close(r: Running, seconds: float = 8.0) -> bool:
+        return False
+
+    def ended(r: Running, seconds: float, kill: bool = False) -> bool:
         return False
 
     def start(exe: str) -> None:

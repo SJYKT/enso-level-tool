@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QScrollArea, QWidget)
 
 from enso_reels import (align, audio, backdrop, colors, connection, dp, finder, lang, link, panel, paths,  # noqa: E402
-                        rear, report, server, ui, wasapi)
+                        rear, report, server, single, ui, wasapi)
 from enso_reels.backdrop import Backdrop  # noqa: E402
 from enso_reels import controller as ctl_mod  # noqa: E402
 from enso_reels.layout import BASIC, FILL, MOVIE, PHOTO, PLAY, H, W, Layout  # noqa: E402
@@ -187,15 +187,19 @@ def test_link_on_and_off(home):
     (game / link.EXE).write_bytes(b"")
     assert link.find_game_dir(str(game)) == str(game)
     assert link.ready_since(str(game)) == 0
-    assert link.connect(str(game), True, False) == "" and link.is_linked(str(game))     # ENSO 를 한 번도 안 켠 PC 여도
-    cfg = json.load(open(os.path.join(paths.game_user_dir(), link.CONFIG), encoding="utf-8"))
-    assert cfg["dp"] is False and cfg["port"] == server.PORT
+    s = Settings(game_dir=str(game), show_dp=False)
+    assert link.connect(s) == "" and link.is_linked(str(game))          # ENSO 를 한 번도 안 켠 PC 여도
+
+    def cfg():
+        return json.load(open(os.path.join(paths.game_user_dir(), link.CONFIG), encoding="utf-8"))
+    assert cfg()["dp"] is False and cfg()["port"] == server.PORT
     assert abs(link.ready_since(str(game)) - time.time()) < 60
     os.remove(os.path.join(paths.game_user_dir(), link.SCRIPT))
     assert link.ready_since(str(game)) == 0                  # 줄만 있고 스크립트가 없으면 연결된 것이 아니다
-    assert link.refresh(str(game), True, True) and link.ready_since(str(game))
+    s.port = 50123
+    assert link.refresh(s) and link.ready_since(str(game)) and cfg()["port"] == 50123
     assert link.set_link(str(game), False) == "" and not link.is_linked(str(game))
-    assert not link.refresh(str(game), True, True)
+    assert not link.refresh(s)
     assert os.listdir(game) == [link.EXE]                    # 게임 폴더에 아무것도 안 남는다
     assert not os.path.isfile(os.path.join(paths.game_user_dir(), link.SCRIPT))
     assert link.admin_main(["--link-on", str(home)]) == 2    # enso.exe 가 없는 폴더에는 안 쓴다
@@ -204,17 +208,24 @@ def test_link_on_and_off(home):
 def test_why_the_link_failed(home, monkeypatch):
     game = home / "game"
     game.mkdir()
+    s = Settings(game_dir=str(game))
+    write = link.write_script
+    monkeypatch.setattr(link, "write_script", lambda s: write(s) or os.remove(os.path.join(paths.game_user_dir(), link.SCRIPT)))
+    assert link.connect(s) == link.BLOCKED                   # 넣자마자 백신이 지움
 
     def no(*_a):
         raise PermissionError(13, "안 됨")
+    monkeypatch.setattr(link, "write_script", write)
+    assert link.connect(s) == ""
+    assert link.set_link(str(game), False) == ""
     monkeypatch.setattr(link, "write_override", no)
-    assert link.connect(str(game)) == link.BLOCKED
+    assert link.connect(s) == link.BLOCKED
     monkeypatch.setattr("sys.platform", "win32")
     for code, why in ((1223, link.REFUSED), (3, link.BLOCKED), (0, link.BLOCKED)):
         monkeypatch.setattr(link, "_run_as_admin", lambda *_a, code=code: code)
         assert link.set_link(str(game), True) == why
     monkeypatch.setattr(link, "write_script", no)
-    assert link.connect(str(game)) == link.BLOCKED
+    assert link.connect(s) == link.BLOCKED
 
 
 def test_finding_enso_from_a_nearby_folder(tmp_path):
@@ -246,14 +257,14 @@ def test_every_step_of_connecting_says_what_to_do(home):
     open(exe, "wb").close()
     now = time.time()
 
-    def look(folder, started=None, at=0.0):
+    def look(folder, started=None, at=0.0, waited=1000.0):
         g = None if started is None else finder.Running(7, exe, now + started)
-        s = connection.look(str(folder), g, now + at)
+        s = connection.look(str(folder), g, waited, now + at)
         return s.do, s.stuck, s.text
     assert look("")[:2] == ("find", False)
     assert look(game)[:2] == ("link", False)
     assert look("", -100)[:2] == ("link", False)             # 어디 있는지 몰라도 켜져 있으면 된다
-    assert link.connect(str(game)) == ""
+    assert link.connect(Settings(game_dir=str(game))) == ""
     assert look(game) == ("", False, "ENSO 를 켜면 자동으로 연결돼요")
     assert look(home, -100)[:2] == ("restart", False)        # 연결하기 전에 켠 것
     assert look(game, 5, 10) == ("", False, "ENSO 와 연결하는 중이에요")
@@ -264,10 +275,83 @@ def test_every_step_of_connecting_says_what_to_do(home):
         with open(state, "w") as f:
             f.write(f"{who} waiting\n")
         assert look(game, 5, 6) == ("", False, "ENSO 와 연결하는 중이에요")
+        assert look(game, 5, 500, waited=3)[2] == "ENSO 와 연결하는 중이에요"      # 이 프로그램을 방금 켬
         assert text in look(game, 5, 5 + connection.LOADING)[2]
-    text = report.report(str(game), finder.Running(8, exe, now), "막힘", ["기록 한 줄", os.path.expanduser("~") + "/x"])
-    assert "waiting" in text and link.KEY in text and "기록 한 줄" in text and "~/x" in text
+    text = report.report(str(game), finder.Running(8, exe, now), "막힘", ["기록 한 줄", os.path.expanduser("~") + "/x"], 47631)
+    assert "waiting" in text and link.KEY in text and "기록 한 줄" in text and "~/x" in text and "47631" in text
     assert os.path.expanduser("~") + "/" not in text
+
+
+def test_report_hides_the_user_name(home, monkeypatch):
+    monkeypatch.setattr(os.path, "expanduser", lambda p: r"C:\Users\홍길동" if p == "~" else p)
+    log = [r"C:\Users\홍길동\Videos 1", r"c:/users/홍길동/Videos 2", json.dumps({"x": r"C:\Users\홍길동\AppData"}, ensure_ascii=False)]
+    text = report.report("", None, "", log, 1)
+    assert "홍길동" not in text and r"~\Videos 1" in text and "~/Videos 2" in text
+
+
+def test_only_one_copy_runs_and_a_new_one_takes_over(app, home, monkeypatch):
+    """새 버전을 켜면 작업 표시줄에 숨어 있던 전 버전 대신 새 버전이 켜진다. 통로를 못 쓰는 PC 에서는 다른 통로를 연다."""
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    monkeypatch.setattr(single, "PORT", port)
+    monkeypatch.setattr("sys.executable", "/new/ENSO Reels.exe")
+    said, busy, killed = [], [], []
+    owners: dict = {}
+    tell = server.tell_running
+    monkeypatch.setattr(single, "tell_running", lambda what, p: said.append(what) or tell(what, p))
+    monkeypatch.setattr(finder, "owner", lambda p: owners.get(p))
+    monkeypatch.setattr(finder, "has_child", lambda r, name: name == "ffmpeg.exe" and bool(busy))
+
+    def claim(tray=False):
+        sv = server.BridgeServer(port)
+        s = Settings.load()
+        got = single.claim(sv, s, tray)
+        assert Settings.load().port == s.port and (got != single.GO or (s.port or port) == sv.port)
+        return got, sv
+
+    def ended(r, seconds, kill=False):
+        app.processEvents()
+        wait(app, lambda: not old._srv.isListening(), 0.3)
+        if kill:
+            killed.append(r.pid)
+            old.close()
+        return not old._srv.isListening()
+    monkeypatch.setattr(finder, "ended", ended)
+    got, old = claim()
+    assert got == single.GO and Settings.load().port == 0
+    # 같은 것을 또 켬
+    owners[port] = finder.Running(5, "/new/ENSO Reels.exe", 1.0)
+    shown = []
+    old.show_requested.connect(lambda: shown.append(1))
+    assert claim()[0] == single.SHOWN and wait(app, lambda: shown) and said == ["show"]
+    assert claim(tray=True)[0] == single.SHOWN and said == ["show"]
+    # 다른 폴더의 것: 하던 일이 있으면 그대로 두고, 없으면 끄고 대신한다. "quit" 을 못 알아듣는 전 버전은 강제로 끈다
+    owners[port] = finder.Running(5, "/old/ENSO Reels.exe", 1.0)
+    busy.append(1)
+    assert claim()[0] == single.STUCK and claim(tray=True)[0] == single.SHOWN and old._srv.isListening()
+    busy.clear()
+    got, new = claim()
+    assert got == single.GO and new.port == port and killed == [5] and said[-1] == "quit"
+    old = new
+    old.quit_requested.connect(old.close)
+    got, new = claim()
+    assert got == single.GO and new.port == port and killed == [5]
+    new.close()
+    # 다른 프로그램이 쓰는 통로
+    with socket.create_server(("127.0.0.1", port)):
+        owners[port] = finder.Running(6, "/other.exe", 1.0)
+        got, sv = claim()
+        assert got == single.GO and sv.port not in (0, port) and Settings.load().port == sv.port
+        owners[sv.port] = finder.Running(5, "/new/ENSO Reels.exe", 1.0)
+        assert claim(tray=True)[0] == single.SHOWN           # 다른 통로로 켜져 있어도 하나만
+        sv.close()
+        owners.clear()
+        got, sv = claim()
+        assert got == single.GO
+        sv.close()
+    got, sv = claim()
+    assert got == single.GO and sv.port == port and Settings.load().port == 0
+    sv.close()
 
 
 def test_bridge_matches_app():
@@ -308,6 +392,45 @@ def test_bridge_never_touches_a_missing_scene(home):
     judged = [[0, 0, 0, 0, 0], [1, 0, 0, 0, 0], [2, 0, 0, 0, 0], [2, 0, 0, 1, 0], [2, 0, 0, 1, 1], [2, 1, 0, 1, 1]]
     want = [(c, dp.live_dp(c, sum(c[:4]), min(2, c[0]), 50.0)) for c in judged]     # 노트 4개, 삐뚤한 도형 1개
     assert lives == [want] * 8 and want[2][1] > want[3][1] > want[4][1], (lives[0], want)
+
+
+@pytest.mark.skipif(not GODOT, reason="Godot 이 없음")
+def test_bridge_follows_the_app_to_another_port(home):
+    """켜져 있는 ENSO 도 프로그램이 새로 연 통로를 찾아가고, 어디까지 됐는지 적어 둔다."""
+    game = home / "game"
+    shutil.copytree(os.path.join(os.path.dirname(__file__), "fake_game"), game)
+    shutil.copy(paths.data_file("bridge", link.SCRIPT), game)
+    (game / "driver.gd").write_text("extends Node\n")
+    user = home / "home" / "godot" / "app_userdata" / "ENSO"
+    user.mkdir(parents=True)
+    note = user / link.STATE
+
+    def noted(want):
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            if note.is_file() and note.read_text() == want:
+                return True
+            time.sleep(0.02)
+        return False
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        srv.settimeout(10)
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            closed = gone.getsockname()[1]
+        (user / link.CONFIG).write_text(json.dumps({"port": closed, "exe": ""}))
+        p = subprocess.Popen([GODOT, "--headless", "--path", str(game)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            assert noted(f"{p.pid} waiting\n")
+            note.write_text("1 loaded\n")                    # ensz 를 더블클릭해서 잠깐 켜졌다 꺼진 ENSO
+            assert noted(f"{p.pid} waiting\n")
+            (user / link.CONFIG).write_text(json.dumps({"port": srv.getsockname()[1], "exe": ""}))
+            conn, _ = srv.accept()
+            conn.settimeout(10)
+            hello = json.loads(conn.recv(65536).splitlines()[0])
+            assert hello["e"] == "hello" and hello["pid"] == p.pid and noted(f"{p.pid} online\n")
+        finally:
+            p.kill()
+            out = p.communicate()[0].decode("utf-8", "replace")
+    assert "SCRIPT ERROR" not in out, out[-3000:]
 
 
 # ------------------------------------------------------------ 배치
@@ -1067,6 +1190,7 @@ def test_first_connection_with_enso_open_somewhere(app, home, monkeypatch):
         monkeypatch.setattr(sv, "_game", None)
         on[0] = finder.Running(12, exe, time.time() - 1)
         monkeypatch.setattr(connection, "LOADING", 0.0)
+        monkeypatch.setattr(connection, "TALKING", 0.0)
         monkeypatch.setattr(link, "ready_since", lambda _d: 1.0)
         w.refresh_status()
         assert "읽지 못했어요" in w.state.text() and w.copy_btn.isVisible() and w.connect_btn.text() == "ENSO 다시 켜기"
@@ -1334,7 +1458,7 @@ def test_texts_fit(rig, app, tmp_path, monkeypatch, styled, code):
         assert wait(app, lambda: x.width() < 1000 and not cut_off(x), 2), (type(x).__name__, x.size(), cut_off(x))
         x.hide()
     monkeypatch.setattr(c.server, "_game", None)             # 연결이 안 될 때: 긴 글 옆에 버튼 두 개
-    for begin, do, stuck in (("ENSO 를 켜 주세요", "find", False), ("보안 프로그램이", "restart", True),
+    for begin, do, stuck in (("ENSO 를 켜 주세요", "find", False), ("백신이나 VPN", "restart", True),
                              ("ENSO 가 연결 파일을", "restart", True)):
         st = connection.State("error", next(t for t in lang.TEXTS if t.startswith(begin)), do, stuck)
         monkeypatch.setattr(connection, "look", lambda *_a, st=st: st)

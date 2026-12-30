@@ -37,9 +37,12 @@ TEXTS = {
     "작업 표시줄에서 계속 켜져 있어요. 끄려면 아이콘 오른쪽 클릭 > 종료": (
         "Still running in the taskbar. To quit, right-click the icon > Quit",
         "Tetap berjalan di taskbar. Untuk keluar, klik kanan ikonnya > Keluar"),
-    "다른 프로그램이 연결 통로(47631)를 쓰고 있어서 켤 수 없어요.": (
-        "Couldn't start because another program is using port 47631.",
-        "Tidak bisa dibuka karena port 47631 sedang dipakai program lain."),
+    "다른 ENSO Reels 가 켜져 있어요. 작업 표시줄 아이콘 오른쪽 클릭 > 종료를 누르고 다시 켜 주세요.": (
+        "Another ENSO Reels is still running. Right-click its taskbar icon > Quit, then open this again.",
+        "ENSO Reels lain masih berjalan. Klik kanan ikonnya di taskbar > Keluar, lalu buka lagi."),
+    "ENSO 와 연결할 통로를 못 열었어요. PC 를 다시 시작하고 켜 주세요.": (
+        "Couldn't open a connection for ENSO. Restart your PC and try again.",
+        "Tidak bisa membuka koneksi untuk ENSO. Mulai ulang PC kamu, lalu coba lagi."),
 
     # 게임 연결
     "ENSO 와 아직 연결되지 않았어요. 한 번만 하면 돼요.": (
@@ -58,9 +61,9 @@ TEXTS = {
         "Close ENSO and open it again to connect.", "Tutup lalu buka lagi ENSO agar terhubung."),
     "ENSO 를 다시 켜는 중이에요": ("Restarting ENSO", "Memulai ulang ENSO"),
     "ENSO 와 연결하는 중이에요": ("Connecting to ENSO", "Menghubungkan ke ENSO"),
-    "보안 프로그램이 ENSO 와의 연결을 막고 있어요. 백신에서 ENSO Reels 를 허용해 주세요.": (
-        "Security software is blocking the connection to ENSO. Allow ENSO Reels in your antivirus.",
-        "Program keamanan memblokir koneksi ke ENSO. Izinkan ENSO Reels di antivirus kamu."),
+    "백신이나 VPN 이 연결을 막고 있어요. 백신에서 ENSO Reels 를 허용하고 VPN 은 꺼 주세요.": (
+        "An antivirus or VPN is blocking the connection. Allow ENSO Reels in the antivirus and turn off the VPN.",
+        "Antivirus atau VPN memblokir koneksi. Izinkan ENSO Reels di antivirus dan matikan VPN."),
     "ENSO 가 연결 파일을 읽지 못했어요. 기록을 복사해서 보내 주세요.": (
         "ENSO couldn't read the connection file. Copy the log and send it.",
         "ENSO tidak bisa membaca file koneksi. Salin log lalu kirimkan."),

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 
 from PySide6.QtCore import QDateTime, QLocale, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QPainter
@@ -205,6 +204,7 @@ class MainWindow(QWidget):
         ctl.make_changed.connect(lambda i: i in self.rows and self.rows[i].refresh())
         ctl.notify.connect(lambda a, b: self.tray.showMessage(tr(a), tr_error(b), app_icon()))
         ctl.server.show_requested.connect(self.show_front)
+        ctl.server.quit_requested.connect(self.quit)
         self._look = QTimer(self)           # 연결되기 전에는 ENSO 가 켜졌는지, 어디서 막혔는지 계속 본다
         self._look.setInterval(1500)
         self._look.timeout.connect(lambda: self.ctl.server.connected or self.refresh_status())
@@ -235,7 +235,7 @@ class MainWindow(QWidget):
             self.game = finder.running()
             if self.game is not None:
                 self._use(self.game.folder)
-            st = connection.look(self.ctl.settings.game_dir, self.game)
+            st = connection.look(self.ctl.settings.game_dir, self.game, self.ctl.server.waited)
             kind, text = st.kind, tr(st.text)
         self._todo = st.do
         self.connect_btn.setVisible(bool(st.do))
@@ -265,7 +265,8 @@ class MainWindow(QWidget):
             s.save()
 
     def copy_report(self) -> None:
-        text = report(self.ctl.settings.game_dir, finder.running(), self.state.text(), self.ctl.log_lines)
+        text = report(self.ctl.settings.game_dir, finder.running(), self.state.text(), self.ctl.log_lines,
+                      self.ctl.server.port)
         QGuiApplication.clipboard().setText(text)
         self.copy_btn.setText(tr("복사됨"))
 
@@ -311,7 +312,9 @@ class MainWindow(QWidget):
 
     def connect_game(self) -> None:
         s = self.ctl.settings
-        why = link.connect(s.game_dir, s.start_with_game, s.show_dp)
+        if not s.game_dir and not self.choose_game_dir():
+            return
+        why = link.connect(s)
         self.ctl.log(f"연결하기: {s.game_dir} → {why or '됨'}")
         if not why:
             s.linked = True
@@ -337,9 +340,6 @@ class MainWindow(QWidget):
             if not finder.close(game):
                 return False
             finder.start(game.exe)
-            end = time.monotonic() + 15
-            while finder.running() is None and time.monotonic() < end:
-                time.sleep(0.3)
             return True
 
         def done(ok, err) -> None:
@@ -549,7 +549,7 @@ class SettingsDialog(QDialog):
         if other:
             self.win.ctl.find_again()
         self.win.ctl.apply_config()
-        link.refresh(s.game_dir, s.start_with_game, s.show_dp)
+        link.refresh(s)
         super().accept()
         if s.lang != before:
             self.win.change_language()

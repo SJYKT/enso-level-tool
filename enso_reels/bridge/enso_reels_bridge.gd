@@ -25,7 +25,6 @@ var _online := false
 var _next_try := 0
 var _give_up := 0
 var _tries := 0
-var _noted := ""
 var _launched := false
 var _seen := false             # 이번에 게임을 켠 뒤로 연결된 적이 있음
 
@@ -103,6 +102,8 @@ func _link() -> void:
 	if _tcp == null:
 		if now < _next_try:
 			return
+		if _tries > 0 and not _playing:
+			_load_cfg()                # 프로그램이 다른 통로를 열었을 수도 있다
 		_give_up = now + int(WAITS_MS[_tries % WAITS_MS.size()])
 		_tries += 1
 		_tcp = StreamPeerTCP.new()
@@ -115,7 +116,8 @@ func _link() -> void:
 		return
 	if st != StreamPeerTCP.STATUS_CONNECTED:
 		_drop()
-		_note("waiting")
+		if not _playing:
+			_note("waiting")
 		_launch_app()
 		return
 	if not _online:
@@ -149,12 +151,12 @@ func _drop() -> void:
 
 
 func _note(state: String) -> void:
-	if state == _noted:
+	var line := "%d %s\n" % [OS.get_process_id(), state]
+	if FileAccess.get_file_as_string(STATE_PATH) == line:      # ensz 를 더블클릭하면 잠깐 켜졌다 꺼지는 ENSO 가 덮어쓰기도 한다
 		return
-	_noted = state
 	var f := FileAccess.open(STATE_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_line("%d %s" % [OS.get_process_id(), state])
+		f.store_string(line)
 		f.close()
 
 
