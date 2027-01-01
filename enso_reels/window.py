@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 from PySide6.QtCore import QDateTime, QLocale, Qt, QTimer
@@ -211,7 +212,7 @@ class MainWindow(QWidget):
         foot.addStretch(1)
         v.addLayout(foot)
 
-        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray, self._in_tray = QSystemTrayIcon(app_icon(), self), None
         menu = QMenu()
         say(menu.addAction("", self.show_front), "열기")
         menu.addSeparator()
@@ -254,7 +255,8 @@ class MainWindow(QWidget):
             kind, text = self.ctl.status() if on else ("wait", tr("ENSO 를 다시 켜는 중이에요"))
             st = connection.State(kind, text, stuck=on and bool(self.ctl.method_error))
         else:
-            self.game = finder.running()
+            if not self.ctl.recording:          # osu! 를 치는 동안은 ENSO 를 찾지 않는다 (PC 를 덜 쓰게)
+                self.game = finder.running()
             if self.game is not None:
                 self._use(self.game.folder)
             st = connection.look(self.ctl.settings.game_dir, self.game, self.ctl.server.waited)
@@ -266,8 +268,12 @@ class MainWindow(QWidget):
         self.enso.say(kind, text, st.stuck)
         osu = self.ctl.status(OSU)
         self.osu.say(*osu, osu[0] == "error")
-        self.tray.setIcon(app_icon("rec" in (kind, osu[0])))
-        self.tray.setToolTip(f"{tr(APP_TITLE)}\n{text if on or osu[0] == 'off' else osu[1]}")
+        rec = "rec" in (kind, osu[0])
+        tip = f"{tr(APP_TITLE)}\n" + re.sub(r" \d+:\d\d$", "", text if on or osu[0] == "off" else osu[1])
+        if (rec, tip) != self._in_tray:     # 작업 표시줄이 바쁘면 여기서 기다리게 되니까 바뀐 때만 (녹화한 시간은 안 보인다)
+            self._in_tray = rec, tip
+            self.tray.setIcon(app_icon(rec))
+            self.tray.setToolTip(tip)
         self._warn(st)
 
     def _warn(self, st: connection.State) -> None:

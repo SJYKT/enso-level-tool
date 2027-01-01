@@ -92,6 +92,10 @@ def shot(name, wide=480):
         say("화면 사진 실패", e)
         return
     im.save(os.path.join(OUT, name + ".jpg"), quality=90)
+    small(im, name, wide)
+
+
+def small(im, name, wide):
     b = io.BytesIO()
     im.resize((wide, round(im.height * wide / im.width)), Image.LANCZOS).save(b, "JPEG", quality=50)
     text = base64.b64encode(b.getvalue()).decode()
@@ -414,6 +418,16 @@ finally:
     for root, _d, files in os.walk(os.path.join(os.path.expanduser("~"), "Videos")):
         for i, n in enumerate(files):
             shutil.copy(os.path.join(root, n), os.path.join(OUT, f"reel{len(root)}_{i}{os.path.splitext(n)[1]}"))
+    try:
+        reel = max((os.path.join(r, n) for r, _d, f in os.walk(os.path.join(os.path.expanduser("~"), "Videos")) for n in f if n.endswith(".mp4")),
+                   key=os.path.getmtime)
+        for t in (4, 12, 20.5):
+            p = os.path.join(OUT, f"reel_{t}.jpg")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", reel, "-frames:v", "1", p])
+            small(Image.open(p), f"reel{int(t)}", 360)
+        print(subprocess.run(["ffmpeg", "-hide_banner", "-i", reel], capture_output=True, text=True, encoding="utf-8").stderr[-900:], flush=True)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
     for r in rows:
         if r["src"] == "stall":
             say("멈춤", round(r["t"] - T0, 1), r["d"])

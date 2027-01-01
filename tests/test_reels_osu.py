@@ -577,6 +577,24 @@ def test_connecting_to_osu_is_explained(rig, app, monkeypatch):
     assert "자동으로 녹화" in c.status("osu")[1]
 
 
+def test_taskbar_icon_is_left_alone_while_nothing_changes(rig, app, monkeypatch):
+    """작업 표시줄이 바쁘면 아이콘을 바꾸는 데서 프로그램이 통째로 기다린다. 녹화하는 1초마다 그러면 안 된다."""
+    from enso_reels.window import MainWindow
+    c, _g = rig
+    w, now = MainWindow(c), {"osu": ("on", "osu! 연결됨"), "enso": ("off", "")}
+    monkeypatch.setattr(c, "status", lambda game="enso": now[game])
+    tips = []
+    monkeypatch.setattr(w.tray, "setToolTip", tips.append)
+    for s in range(3):
+        now["osu"] = ("rec", f"녹화 중 1:0{s}")
+        w.refresh_status()
+        assert w.osu.state.text() == f"녹화 중 1:0{s}"
+    now["osu"] = ("on", "osu! 연결됨")
+    w.refresh_status()
+    assert [t.partition("\n")[2] for t in tips] == ["녹화 중", "osu! 연결됨"]
+    w.tray.hide()
+
+
 # ------------------------------------------------------------ 릴스의 모양, 소리, 길이
 def osu_play(**kw) -> Play:
     p = Play(game=OSU, duration=40.0, rate=1.5, clear=30.0, song=[[2.0, 0.0]], chart={
