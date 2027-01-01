@@ -86,6 +86,19 @@ def saved():
         return os.path.dirname(folder), json.load(f)
 
 
+def no_box(r, o):
+    """녹화의 끝(결과 화면)에서 작은 창이 있던 자리에 검은 상자가 없는지."""
+    pic = os.path.join(t.OUT, "end.png")
+    subprocess.run([os.path.join(FFMPEG, "ffmpeg"), "-v", "error", "-y", "-sseof", "-0.4", "-i", os.path.join(saved()[0], "play.mkv"),
+                    "-frames:v", "1", "-update", "1", pic], check=True)
+    im = t.Image.open(pic).convert("RGB")
+    k = im.width / (o[2] - o[0])
+    box = [round(v * k) for v in (r[0] - o[0], r[1] - o[1], r[2] - o[0], r[3] - o[1])]
+    a = t.np.asarray(im.crop(box)).max(2)
+    check("녹화 끝에 검은 상자가 없음", (a < 8).mean() < 0.3, box, im.size, round(float((a < 8).mean()), 2), round(float(a.mean()), 1))
+    t.small(im, "end", 480)
+
+
 def look():
     """새 배치가 나왔는지. 프로필 부분은 받아졌는지만 보고 사진은 안 남긴다."""
     folder, p = saved()
@@ -111,6 +124,8 @@ def first(app, game):
     check("클리어", play(), t.screen_line())
     check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
     time.sleep(1.5)
+    say("작은 창", windows(app.pid), "저장됨" if "저장:" in log() else "아직 녹화 중")
+    until(lambda: windows(app.pid), 15)
     w1, before = windows(app.pid), windows(game.pid)
     check("노트의 숫자를 읽음", re.search(r"클리어: PP \d+, 판정 [1-9]", log()))
     check("작은 창이 보임", len(w1) == 1, w1)
@@ -121,6 +136,7 @@ def first(app, game):
     check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
     shot("result", 480)
     check("저장", until(lambda: "저장:" in log(), 40), log()[-400:])
+    no_box(r, o)
     if LATE:
         key("shift", True)
         time.sleep(0.05)

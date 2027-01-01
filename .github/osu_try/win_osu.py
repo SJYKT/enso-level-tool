@@ -441,8 +441,10 @@ def run(main):
                        key=os.path.getmtime)
             for t in (4, 12, 20.5):
                 p = os.path.join(OUT, f"reel_{t}.jpg")
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", reel, "-frames:v", "1", p])
-                small(Image.open(p), f"reel{int(t)}", 360)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", reel, "-frames:v", "1", "-strict", "unofficial", p])
+                if os.path.isfile(p):
+                    im = Image.open(p).convert("RGB")
+                    small(im.crop((0, im.height * 2 // 7, im.width, im.height)), f"reel{int(t)}", 360)     # 프로필은 안 남긴다
             print(subprocess.run(["ffmpeg", "-hide_banner", "-i", reel], capture_output=True, text=True, encoding="utf-8").stderr[-900:], flush=True)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
