@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import html
 import json
+import math
 import os
 import re
 import threading
@@ -28,7 +29,7 @@ COUNTRIES = {"KR": "South Korea", "JP": "Japan", "ID": "Indonesia", "US": "Unite
 
 _guard = threading.Lock()
 _turns: dict[str, threading.Lock] = {}
-_failed: dict[str, float] = {}
+_failed: dict[str, tuple[float, list[str]]] = {}       # 녹화 폴더 → 못 받은 때와 까닭
 
 
 # ------------------------------------------------------------ 받기
@@ -176,8 +177,11 @@ def complete(play: Play, user: dict | None = None, again: bool = False) -> list[
         known = {**(user or {}), **{k: v for k, v in play.player.items() if k in ("id", "name")}} if not (again and user) else user
         who = str(known.get("id") or "") or (f"@{known['name']}" if known.get("name") else "")
         jobs = [fn for need, fn in ((want[0] and who, lambda: _profile(play, who)), (want[1], lambda: _map(play))) if need]
-        if not jobs or play.game != OSU or (not again and time.monotonic() - _failed.get(play.dir, -AGAIN) < AGAIN):
+        if not jobs or play.game != OSU:
             return []
+        when, errors = _failed.get(play.dir, (-math.inf, []))
+        if not again and time.monotonic() - when < AGAIN:
+            return errors
         errors = []
         with ThreadPoolExecutor(2) as pool:
             for job in [pool.submit(fn) for fn in jobs]:
@@ -188,7 +192,7 @@ def complete(play: Play, user: dict | None = None, again: bool = False) -> list[
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     errors.append(f"{type(e).__name__}: {e}"[:200])
         if errors:
-            _failed[play.dir] = time.monotonic()
+            _failed[play.dir] = time.monotonic(), errors
         if len(errors) < len(jobs) and os.path.isdir(play.dir):
             play.save()
         return errors

@@ -250,7 +250,7 @@ def test_page_failures_are_told_and_not_repeated_at_once(site, tmp_path, monkeyp
     assert p.page["likes"] == 890 and p.player == {"id": 77, "name": NAME}              # 받은 것만 적는다
     assert Play.load(p.dir).page["likes"] == 890
     site.asked.clear()
-    assert osu_web.complete(p) == [] and not site.asked                                 # 곧바로 다시 두드리지 않는다
+    assert osu_web.complete(p) == ["/users/77/osu → 404"] and not site.asked            # 곧바로 다시 두드리지 않고, 까닭은 그대로 알린다
     site.down.clear()
     monkeypatch.setattr(osu_web, "AGAIN", 0)
     assert osu_web.complete(p) == [] and p.player["rank"] == 63300
@@ -500,7 +500,14 @@ def test_editor_shows_the_page_only_for_osu(ctl, app, tmp_path):
 
 def test_account_can_be_typed(ctl, site, app, tmp_path):
     site.down = {"/users/@Typo/osu"}
-    ed = editor.Editor(ctl, recording(tmp_path, player={}))
+    ctl.settings.osu_user = {"name": "Typo"}
+    p = recording(tmp_path, player={})
+    osu_web.complete(p, ctl.settings.osu_user)                      # 방금 못 받은 녹화를 편집 창으로 열었다
+    ed = editor.Editor(ctl, p)
+    assert wait(app, lambda: ed.fetch_btn.isEnabled()) and "못 받았어요" in ed.page_state.text()
+    ed.close()
+    ctl.settings.osu_user = {}
+    ed = editor.Editor(ctl, p)
     try:
         ed.show()
         assert wait(app, lambda: ed.fetch_btn.isEnabled() and ed.play.page)

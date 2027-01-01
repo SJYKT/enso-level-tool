@@ -157,7 +157,9 @@ def check_windows(out) -> None:
 
     from .controller import Controller
     from .editor import Editor
+    from .layout import PAGE
     from .osu import OsuSource
+    from .play import OSU
     from .server import BridgeServer
     from .settings import Settings
     from .store import Store
@@ -184,6 +186,13 @@ def check_windows(out) -> None:
         assert _wait(app, lambda: len(shots) > 10, 20), "미리보기가 재생되지 않음"
         _wait(app, lambda: False, 0.2)
         assert not ed.canvas.image.isNull()
+        ed.close()
+        _wait(app, lambda: False, 0.2)
+        p.game, p.player = OSU, {"name": "Player", "from": "web"}       # 받을 것이 없어서 누리집에는 안 간다
+        ed = Editor(ctl, p)
+        ed.show()
+        _wait(app, lambda: False, 0.5)
+        assert ed.lay.kind == PAGE and ed.canvas.info.cards == ("profile", "map") and not ed.grab().isNull(), ed.canvas.info.cards
         ed.close()
         _wait(app, lambda: False, 0.2)
         win.tray.hide()
