@@ -24,7 +24,7 @@ jobs:
       LZ_MODE: ${{ matrix.mode }}
       LZ_LATE: ${{ matrix.late }}
       LZ_SCALE: ${{ matrix.scale }}
-      LZ_QUICK: ""        # "1" = 첫 판은 건너뛰고 osu! 를 껐다 켜는 것만
+      LZ_QUICK: "1"        # "1" = 첫 판은 건너뛰고 osu! 를 껐다 켜는 것만
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4

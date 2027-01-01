@@ -171,7 +171,9 @@ def restart(app, game, osz):
     check("다시 켠 뒤에도 클리어", play(), t.screen_line())
     check("다시 켠 뒤에도 숫자를 읽음", until(lambda: len(re.findall(r"클리어: PP \d+, 판정 [1-9]", log())) == plays + 1, 10), log()[-400:])
     check("다시 켠 뒤에도 저장", until(lambda: log().count("저장:") == plays + 1, 40), log()[-400:])
-    check("작은 창도 다시 보임", len(windows(app.pid)) == 1, windows(app.pid))
+    check("작은 창도 다시 보임", until(lambda: len(windows(app.pid)) == 1, 10), windows(app.pid))      # 녹화가 끝나고 잠깐 뒤에 보인다
+    r, o = windows(app.pid)[0][1], windows(game.pid)[0][1]
+    no_box(r, o)
     made = log().count("릴스 완성")
     for name in ("shift", "f7") if LATE else ("f7",):
         key(name, True)
