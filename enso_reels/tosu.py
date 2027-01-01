@@ -89,6 +89,7 @@ class Tosu(QObject):
         self.log: list[str] = []
         self._on, self._left, self._port, self._since = False, 0, 0, 0.0
         self._p: subprocess.Popen | None = None
+        self._busy = False          # 켜는 중
         self._socks: list[tuple[QWebSocket, QUrl]] = []
         self._job = None
         self._made.connect(self._run)
@@ -122,9 +123,11 @@ class Tosu(QObject):
 
     # ------------------------------------------------------------ 켜기
     def _launch(self) -> None:
-        """다른 스레드에서 켜고, 적는 것을 꺼질 때까지 받는다 (처음에는 백신이 들여다보느라 켜는 데 1초 넘게 걸린다)."""
-        if not self._on:
+        """다른 스레드에서 켜고, 적는 것을 꺼질 때까지 받는다 (처음에는 백신이 들여다보느라 켜는 데 1초 넘게 걸린다).
+        한 번에 하나만 켠다: 그 사이에 osu! 가 꺼졌다 켜져도(업데이트) 켜던 것을 그대로 쓴다. 둘이 겹치면 설정 파일의 통로가 섞인다."""
+        if not self._on or self._busy or self._p is not None:
             return
+        self._busy = True
 
         def work():
             p = None
@@ -145,12 +148,13 @@ class Tosu(QObject):
         threading.Thread(target=work, daemon=True).start()
 
     def _run(self, got) -> None:
+        self._busy = False
         if isinstance(got, OSError):
             self._note(f"켜지 못함: {got}")
             self._again()
             return
         p, port = got
-        if not self._on or self._p is not None:         # 켜는 사이에 osu! 를 껐다
+        if not self._on:                                # 켜는 사이에 osu! 를 껐다
             p.kill()
             return
         self._p, self._port = p, port

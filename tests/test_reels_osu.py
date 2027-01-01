@@ -433,6 +433,21 @@ def test_program_works_without_tosu(app, home):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="윈도우에서는 exe 의 selftest 가 진짜 tosu 로 본다")
+def test_osu_closes_and_opens_again(fake_tosu, app):
+    t = fake_tosu("ok")
+    for _ in range(3):
+        t.stop()                                            # 켜는 사이에 (osu! 가 업데이트하느라 바로 다시 켜졌다)
+        t.start()
+    assert wait(app, lambda: t.live and t.got), t.log
+    p = t._p
+    t.stop()                                                # 읽는 중에
+    assert p.poll() is not None and not t.live
+    t.got.clear()
+    t.start()
+    assert wait(app, lambda: t.live and t.got) and t._p is not p, t.log
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="윈도우에서는 exe 의 selftest 가 진짜 tosu 로 본다")
 def test_tosu_that_comes_up_after_osu_has_closed_is_ended(fake_tosu, app, monkeypatch):
     made, real = [], tosu._open
     monkeypatch.setattr(tosu, "_open", lambda exe: (time.sleep(0.2), made.append(real(exe)), made[-1])[-1])
