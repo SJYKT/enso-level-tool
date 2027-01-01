@@ -1,0 +1,41 @@
+name: insta try (temporary)
+
+on:
+  push:
+    branches: [claude/project-thread-ulbnmu]
+    paths: [".github/insta_try/**", ".github/workflows/insta-try.yml"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  source:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-reels.txt pytest
+      - name: ffmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/get_ffmpeg.ps1
+      - name: cloudflared
+        shell: pwsh
+        run: .github/scripts/get_cloudflared.ps1
+      - name: Try
+        shell: pwsh
+        run: |
+          $env:PATH = "$pwd\ffmpeg;$env:PATH"
+          $env:ENSO_REELS_CLOUDFLARED = "$pwd\cloudflared\cloudflared.exe"
+          python .github/insta_try/win_insta.py
