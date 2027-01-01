@@ -10,6 +10,45 @@ permissions:
   contents: read
 
 jobs:
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: The build whose ZIP is tried
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=repos/${{ github.repository }}/actions/runs/53203569065
+          until [ "$(gh api $run --jq .status)" = completed ]; do sleep 15; done
+          gh api $run --jq .conclusion | grep success
+
+  exe:
+    needs: wait
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-reels.txt
+      - name: The very ZIP that build.yml made (run of 93e04e7)
+        uses: actions/download-artifact@v4
+        with:
+          name: ENSO-Reels-win64
+          path: zip
+          run-id: 53203569065
+          github-token: ${{ github.token }}
+      - name: Try
+        shell: pwsh
+        run: python .github/insta_try/win_insta.py "zip\ENSO Reels\ENSO Reels.exe"
+
   source:
     strategy:
       fail-fast: false

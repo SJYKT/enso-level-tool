@@ -232,49 +232,63 @@ def looks():
     turn(5)
 
 
-def exe(path):
-    """드릴 exe 그대로: Studio 에서 녹화한 판과 모양을 가져오는지"""
+def exe(path, own):
+    """드릴 exe 그대로: Studio 에서 녹화한 판과 모양을 가져오는지. own = 이미 여기서 녹화한 판 수"""
     from pathlib import Path
 
     from enso_reels.play import Play
-    local, roaming = Path(os.environ["LOCALAPPDATA"]), Path(os.environ["APPDATA"])
-    old = local / "ENSO Reels Studio"
-    for i in range(3):
-        d = old / "recordings" / f"20270102_04000{i}_000"
+    home = Path(tempfile.mkdtemp())
+    local, roaming = home / "Local", home / "Roaming"
+    os.environ["LOCALAPPDATA"], os.environ["APPDATA"] = str(local), str(roaming)
+    old, ours, conf = local / "ENSO Reels Studio", local / "ENSO Reels" / "recordings", roaming / "ENSO Reels"
+
+    def put(root, name):
+        d = root / name
         d.mkdir(parents=True)
         (d / "play.mkv").write_bytes(os.urandom(20_000_000))
-        Play(id=d.name, dir=str(d), duration=9, chart={"title": f"곡 {i}"}).save()
+        Play(id=d.name, dir=str(d), duration=9, chart={"title": name}).save()
+    for i in range(5):
+        put(old / "recordings", f"20270102_04000{i}_000")
     (old / "config").mkdir()
     (old / "config" / "settings.json").write_text(json.dumps({"layout": {"kind": "basic", "dim": 81}}), encoding="utf-8")
-    (roaming / "ENSO Reels").mkdir(parents=True, exist_ok=True)
-    (roaming / "ENSO Reels" / "settings.json").write_text(json.dumps({"layout": {"kind": "basic", "dim": 74}, "lang": "ko"}), encoding="utf-8")
+    time.sleep(1)
+    mine = [f"20270102_06000{i}_000" for i in range(own)]
+    for name in mine:
+        put(ours, name)
+    conf.mkdir(parents=True)
+    (conf / "settings.json").write_text(json.dumps({"layout": {"kind": "basic", "dim": 74}, "lang": "ko"}), encoding="utf-8")
 
-    def tree():
-        return {str(f): (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) for f in old.rglob("*") if f.is_file()}
-    before = tree()
-    ours = local / "ENSO Reels" / "recordings"
+    def tree(root):
+        return {str(f): (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) for f in root.rglob("*") if f.is_file()}
+    before, kept = tree(old), {n: tree(ours / n) for n in mine}
     t = time.monotonic()
     p = subprocess.Popen([path, "--tray"])
     try:
-        log = roaming / "ENSO Reels" / "log.txt"
-        got = until(lambda: log.is_file() and "가져옴" in log.read_text(encoding="utf-8") and "3개를" in log.read_text(encoding="utf-8"), 60)
-        say(f"{time.monotonic() - t:.1f}초")
+        log = conf / "log.txt"
+        got = until(lambda: log.is_file() and "녹화 5개를" in log.read_text(encoding="utf-8"), 60)
+        say(f"이미 {own}개: {time.monotonic() - t:.1f}초")
         print(log.read_text(encoding="utf-8") if log.is_file() else "log 없음", flush=True)
-        s = json.loads((roaming / "ENSO Reels" / "settings.json").read_text(encoding="utf-8"))
-        names = sorted(x.name for x in ours.iterdir())
-        check("세 판과 모양을 가져옴", bool(got) and names == sorted(x.name for x in (old / "recordings").iterdir())
-              and s["layout"]["dim"] == 81 and len(s["studio"]) == 4, names, s.get("studio"))
-        check("원본 그대로", tree() == before)
+        s = json.loads((conf / "settings.json").read_text(encoding="utf-8"))
+        names = [f"20270102_04000{i}_000" for i in range(5)]
+        check("다섯 판을 가져옴", bool(got) and sorted(x.name for x in ours.iterdir()) == names + mine, s.get("studio"))
+        check("원본 그대로", tree(old) == before)
+        check("있던 판 그대로", {n: tree(ours / n) for n in mine} == kept)
         check("같은 내용", all((ours / n / "play.mkv").read_bytes() == (old / "recordings" / n / "play.mkv").read_bytes() for n in names))
-        check("쓰던 설정을 남겨 둠", "74" in (roaming / "ENSO Reels" / "settings.json.before-studio").read_text(encoding="utf-8"))
+        if own:
+            check("여기서 쓰던 모양 그대로", s["layout"]["dim"] == 74 and len(s["studio"]) == 5)
+        else:
+            check("Studio 에서 쓰던 모양", s["layout"]["dim"] == 81 and len(s["studio"]) == 6)
+            check("쓰던 설정을 남겨 둠", "74" in (conf / "settings.json.before-studio").read_text(encoding="utf-8"))
         check("아직 켜져 있음", p.poll() is None)
     finally:
         p.kill()
+        p.wait()
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        part(lambda: exe(os.path.abspath(sys.argv[1])))
+        for n in (2, 0):
+            part(lambda: exe(os.path.abspath(sys.argv[1]), n))
     else:
         for fn in (meta, link, publish, killed, looks):
             part(fn)
