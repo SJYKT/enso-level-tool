@@ -1365,7 +1365,7 @@ def korean(path) -> set[str]:
     for n in ast.walk(tree):
         if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant):
             skip.add(n.value)
-        elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("log", "_note", "_end"):
+        elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("log", "note", "_note", "_end"):
             skip.update(ast.walk(n))
     return {n.value for n in ast.walk(tree) if n not in skip and isinstance(n, ast.Constant)
             and isinstance(n.value, str) and HANGUL.search(n.value)}
@@ -1376,7 +1376,9 @@ def test_every_text_is_translated():
     quiet = {"lang.py", "recorder.py", "wasapi.py", "selftest.py", "report.py", "osu_web.py"}       # 번역표와, 기록에만 남는 글
     used = set().union(*(korean(os.path.join(here, f)) for f in os.listdir(here)
                          if f.endswith(".py") and f not in quiet)) - {"배경을 깔지 못함: ", "배경을 못 읽음: ",
-                                                                    "tosu 가 들어 있지 않음", "비어 있는 통로가 없음"}
+                                                                    "tosu 가 들어 있지 않음", "비어 있는 통로가 없음",
+                                                                    "저장 공간이 모자람", "모르는 서버", "윈도우에서만 저장할 수 있음",
+                                                                    "자격 증명을 저장하지 못함 ("}
     assert used <= lang.TEXTS.keys(), used - lang.TEXTS.keys()
     tool = korean(media.__file__) | korean(level.__file__) | {"ffmpeg 를 찾지 못했어요. 프로그램 폴더에 ffmpeg.exe 가 있어야 해요."}
     assert lang.TEXTS.keys() <= used | tool, lang.TEXTS.keys() - used - tool    # 안 쓰는 글
@@ -1427,7 +1429,7 @@ def test_language_changes_everywhere_at_once(rig, app, tmp_path, monkeypatch, st
         s.accept()
         assert Settings.load().lang == code
         texts = said(w, ed, SettingsDialog(w)) + [a.text() for a in w._menu.actions()]
-        assert code == "ko" or not [t for t in texts if HANGUL.search(t)]
+        assert code == "ko" or not [t for t in texts if HANGUL.search(t) and not t.startswith("#")]     # 해시태그는 그대로
         assert {"en": "Make reel", "id": "Buat reel", "ko": "릴스로 제작"}[code] in texts
         with open(os.path.join(paths.game_user_dir(), link.CONFIG), encoding="utf-8") as f:
             assert json.load(f)["texts"] == link.texts()     # 프로그램이 꺼져 있을 때 게임 안에 보일 글

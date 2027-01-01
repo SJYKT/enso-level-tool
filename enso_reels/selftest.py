@@ -242,8 +242,47 @@ def check_startup(out) -> None:
         startup.apply(was)
 
 
+def check_credentials(out) -> None:
+    """토큰을 윈도우 자격 증명에 넣고 다시 읽기. 쓰던 것을 건드리지 않게 시험용 이름으로 하고 지운다."""
+    from . import instagram
+    if sys.platform != "win32":
+        return
+    import ctypes
+    real, instagram.SERVICE = instagram.SERVICE, "ENSO Reels/selftest"
+    try:
+        for token in ("EAAselftest" + "x" * 1200, "EAAagain"):
+            instagram.keep(instagram.Link("17841400000000042", "selftest", token))
+            assert instagram._credentials() == ("17841400000000042", token)
+        assert ctypes.windll.advapi32.CredDeleteW(instagram.SERVICE, 1, 0) and instagram._credentials() == ("", "")
+    finally:
+        instagram.SERVICE = real
+
+
+def check_public_link(out) -> None:
+    """영상 하나를 임시 주소로 열고 그 주소로 받아 본다. 인터넷 사정으로 못 연 것은 알리기만 한다."""
+    import threading
+    import urllib.request
+
+    from . import tunnel
+    if sys.platform != "win32":
+        return
+    assert tunnel.source(), "cloudflared 가 없음"
+    with tempfile.TemporaryDirectory() as tmp:
+        path, t = os.path.join(tmp, "a.mp4"), time.monotonic()
+        with open(path, "wb") as f:
+            f.write(os.urandom(3_000_000))
+        try:
+            with tunnel.share(path, threading.Event()) as url:
+                opened = time.monotonic() - t
+                with urllib.request.urlopen(url, timeout=30) as r, open(path, "rb") as f:
+                    same = r.read() == f.read()
+            out(f"임시 주소: {opened:.1f}초 만에 열림, 그대로 받아짐 {same}")
+        except OSError as e:
+            out(f"임시 주소: {type(e).__name__} {e}")
+
+
 CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("ENSO 찾기", check_finder), ("tosu", check_tosu),
-          ("윈도우와 같이 켜기", check_startup),
+          ("윈도우와 같이 켜기", check_startup), ("자격 증명", check_credentials), ("임시 주소", check_public_link),
           ("릴스 만들기", check_reel), ("창", check_windows)]
 
 

@@ -15,3 +15,6 @@
 - **tosu** (https://github.com/tosuapp/tosu, LGPL v3) — ENSO 릴스가 osu! lazer 의 PP·정확도·콤보를 읽을 때 따로 켜는 프로그램.
   4.27.0 을 고치지 않고 그대로 넣었어요. 라이선스는 `TOSU_LICENSE.txt` 와 `FFMPEG_LICENSE.txt`(GPL v3 전문),
   소스는 https://github.com/tosuapp/tosu/tree/v4.27.0 에서 받을 수 있어요. (ENSO 릴스에만 들어 있어요)
+- **cloudflared** (https://github.com/cloudflare/cloudflared, Apache 2.0) — Instagram 이 긴 릴스를 바로 받지 못할 때, 게시가 끝날 때까지만
+  그 영상 하나를 임시 주소로 여는 프로그램. 2026.12.2 를 고치지 않고 그대로 넣었어요. 라이선스 전문은 `CLOUDFLARED_LICENSE.txt`.
+  (ENSO 릴스에만 들어 있어요)

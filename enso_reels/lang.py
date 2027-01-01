@@ -6,21 +6,12 @@ _now = "ko"
 
 # 한국어: (영어, 인도네시아어). 게임에 나오는 말은 ENSO 의 영어판·인도네시아어판과 같게 쓴다 (latar, kesulitan, kombo, pratinjau …)
 TEXTS = {
-    "자주 쓰는 해시태그": ("Frequent hashtags", "Tagar yang sering digunakan"),
     "ENSO Reels {edition} 연결 포트를 열 수 없습니다. 기존 ENSO Reels를 트레이에서 종료해 주세요.": (
         "Can't open the ENSO Reels {edition} port. Quit the previous ENSO Reels from the system tray.",
         "Port ENSO Reels {edition} tidak dapat dibuka. Tutup ENSO Reels sebelumnya dari baki sistem."),
     "기존 ENSO Reels에서 게임 연결을 먼저 설정해 주세요.": (
         "Set up the game connection in the original ENSO Reels first.",
         "Siapkan koneksi gim di ENSO Reels asli terlebih dahulu."),
-    "실패 단계  {stage} · HTTP {http}\nMeta 코드 {code} · 서브코드 {sub}\n최종 게시 요청  {sent}": (
-        "Failed at  {stage} · HTTP {http}\nMeta code {code} · Subcode {sub}\nFinal publish request  {sent}",
-        "Tahap gagal  {stage} · HTTP {http}\nKode Meta {code} · Subkode {sub}\nPermintaan publikasi akhir  {sent}"),
-    "시도함": ("Attempted", "Dicoba"),
-    "안 함": ("Not attempted", "Tidak dicoba"),
-    "기타/미확인": ("Other/unknown", "Lainnya/tidak diketahui"),
-    "있음": ("Present", "Ada"),
-    "없음": ("Absent", "Tidak ada"),
     "영상 검사": ("Video check", "Pemeriksaan video"),
     "자격 증명 확인": ("Credential check", "Pemeriksaan kredensial"),
     "계정 확인": ("Account check", "Pemeriksaan akun"),
@@ -80,27 +71,107 @@ TEXTS = {
     "해시태그 · 공백 또는 쉼표로 구분": ("Hashtags · spaces or commas", "Tagar · spasi atau koma"),
     "소개 글 불러오기": ("Use generated description", "Pakai deskripsi otomatis"),
     "Instagram 자동 게시": ("Post to Instagram", "Kirim ke Instagram"),
-    "Windows 자격 증명 관리자에 ENSO Reels/Instagram을 먼저 등록하세요.": ("First add ENSO Reels/Instagram in Windows Credential Manager.", "Tambahkan ENSO Reels/Instagram ke Pengelola Kredensial Windows."),
     "게시할 계정 @아이디": ("Account @username", "Akun @pengguna"),
     "이번 제작 후 바로 게시": ("Post this reel after export", "Kirim reel ini setelah ekspor"),
     "릴스 제작 후 Instagram에 게시": ("Make and post to Instagram", "Buat dan kirim ke Instagram"),
     "게시할 Instagram 아이디를 확인해 주세요.": ("Check the Instagram username.", "Periksa nama pengguna Instagram."),
     "게시할 영상은 3초 이상, 15분 이하여야 해요.": ("Post videos between 3 seconds and 15 minutes.", "Durasi video harus 3 detik hingga 15 menit."),
-    "게시글은 2,200자, 해시태그 30개, 언급 20개까지 가능해요.": ("Limit your caption to 2,200 characters, 30 hashtags and 20 mentions.", "Batas caption 2.200 karakter, 30 tagar dan 20 sebutan."),
-    "MP4 저장 완료 · Instagram에 게시 중…": ("MP4 saved · Posting to Instagram…", "MP4 disimpan · Mengirim ke Instagram…"),
     "게시 중단 요청": ("Request cancellation", "Minta pembatalan"),
     "Instagram 릴스에 게시했어요.": ("Posted to Instagram Reels.", "Dikirim ke Instagram Reels."),
     "게시를 중단했어요. MP4는 저장했어요.": ("Posting stopped. MP4 saved.", "Pengiriman dihentikan. MP4 disimpan."),
     "게시 결과를 확인하지 못했어요. 재시도 전에 Instagram에서 확인해 주세요.": ("Could not confirm publication. Check Instagram before retrying.", "Status kiriman belum pasti. Periksa Instagram sebelum mencoba lagi."),
     "Instagram 전송이 실패했어요. MP4는 저장했어요.": ("Instagram upload failed. MP4 saved.", "Gagal mengunggah ke Instagram. MP4 disimpan."),
-    "Windows 자격 증명에서 Instagram 계정 ID와 토큰을 확인해 주세요.": ("Check your Instagram ID and token in Windows Credential Manager.", "Periksa ID Instagram dan token di Pengelola Kredensial Windows."),
     "Meta가 요청을 거부했어요. 토큰, 앱 권한과 계정 상태를 확인해 주세요.": ("Meta denied the request. Check the token, permissions and account.", "Meta menolak permintaan. Periksa token, izin dan akun."),
     "게시 한도에 도달했어요. 나중에 다시 시도해 주세요.": ("Posting limit reached. Try again later.", "Batas kiriman tercapai. Coba lagi nanti."),
     "완성된 영상의 길이, 크기 또는 형식이 Instagram 조건에 맞지 않아요.": ("Check the video duration, size and format for Instagram.", "Periksa durasi, ukuran dan format video untuk Instagram."),
     "영상에 누락된 효과가 있어요. 저장한 MP4를 확인한 뒤 게시해 주세요.": ("Some effects are missing. Check the MP4 before posting.", "Beberapa efek hilang. Periksa MP4 sebelum mengirim."),
     "등록된 계정과 게시할 아이디가 달라 전송을 중단했어요.": ("Stopped because the account did not match the username.", "Dihentikan karena akun dan nama pengguna berbeda."),
-    "Instagram에서 동영상 처리를 완료하지 못했어요. MP4는 저장했어요.": ("Instagram could not process the video. MP4 saved.", "Instagram gagal memproses video. MP4 disimpan."),
-    "Instagram 처리 대기 시간을 넘겼어요. 게시 요청은 보내지 않았어요.": ("Instagram processing timed out. No publish request was sent.", "Waktu pemrosesan habis. Permintaan publikasi belum dikirim."),
+
+    # 자막 템플릿
+    "자막 템플릿": ("Subtitle templates", "Template teks"),
+    "저장한 템플릿이 없어요": ("No templates yet", "Belum ada template"),
+    "불러오기": ("Load", "Muat"),
+    "지금 자막을 템플릿으로 저장": ("Save current as template", "Simpan sebagai template"),
+    "템플릿 이름 (같은 이름이 있으면 바뀌어요)": (
+        "Template name (an existing one is replaced)", "Nama template (nama yang sama akan diganti)"),
+    "'{name}' 템플릿을 지울까요?": ("Delete the template “{name}”?", "Hapus template “{name}”?"),
+    "지금 적은 자막을 지우고 불러올까요?": (
+        "Replace the current subtitles with this template?", "Ganti teks saat ini dengan template ini?"),
+    "자막을 먼저 적어 주세요.": ("Write a subtitle first.", "Tulis teks dulu."),
+
+    # 해시태그 묶음
+    "해시태그 고르기": ("Pick hashtags", "Pilih tagar"),
+    "5개까지만 돼요": ("5 at most", "Maksimal 5"),
+    "보컬로이드": ("Vocaloid", "Vocaloid"),
+    "리듬게임": ("Rhythm games", "Game ritme"),
+    "게임": ("Games", "Game"),
+    "그림": ("Art", "Seni"),
+    "음악·애니": ("Music & anime", "Musik & anime"),
+    "릴스": ("Reels", "Reels"),
+    "내 태그": ("My tags", "Tagar saya"),
+    "이 묶음에 태그 더하기": ("Add a hashtag to this group", "Tambah tagar ke grup ini"),
+    "더할 해시태그": ("Hashtag to add", "Tagar baru"),
+    "목록에서 빼기": ("Remove from the list", "Hapus dari daftar"),
+    "인스타는 해시태그를 5개까지만 받아요. 몇 개 빼 주세요.": (
+        "Instagram allows only 5 hashtags. Remove some.", "Instagram hanya menerima 5 tagar. Kurangi dulu."),
+    "게시글은 2,200자, 언급 20개까지 가능해요.": (
+        "Limit your caption to 2,200 characters and 20 mentions.", "Batas caption 2.200 karakter dan 20 sebutan."),
+
+    # 인스타에 올리기
+    "막히면 임시 주소로 다시 올리기": ("If blocked, retry via a temporary link", "Jika gagal, lewat tautan sementara"),
+    "인스타가 영상을 바로 못 받으면, 게시가 끝날 때까지만 그 영상 하나를 임시 주소(Cloudflare)로 열어서 받아 가게 해요": (
+        "If Instagram can't take the video directly, only this video is opened at a temporary address (Cloudflare) "
+        "until the post is done, so Instagram can fetch it",
+        "Jika Instagram tidak bisa menerima video langsung, hanya video ini dibuka di alamat sementara (Cloudflare) "
+        "sampai kiriman selesai, supaya Instagram bisa mengambilnya"),
+    "Instagram에 게시하는 중…": ("Posting to Instagram…", "Mengirim ke Instagram…"),
+    "인스타에 올리는 중… {n}%": ("Uploading to Instagram… {n}%", "Mengunggah ke Instagram… {n}%"),
+    "인스타가 영상을 처리하는 중…": ("Instagram is processing the video…", "Instagram sedang memproses video…"),
+    "임시 주소로 다시 올리는 중…": ("Retrying via a temporary link…", "Mencoba lagi lewat tautan sementara…"),
+    "게시하는 중…": ("Publishing…", "Menerbitkan…"),
+    "막힌 곳  {where}": ("Stuck at  {where}", "Berhenti di  {where}"),
+    "임시 주소로 올리기": ("Upload via a temporary link", "Unggah lewat tautan sementara"),
+    "임시 주소를 못 받음: ": ("Couldn't get a temporary address: ", "Gagal mendapat alamat sementara: "),
+    "cloudflared 가 들어 있지 않음": ("cloudflared is missing", "cloudflared tidak ada"),
+    "인스타 토큰이 없어요. '토큰 넣기'를 눌러 주세요.": (
+        "No Instagram token yet. Press “Add token”.", "Belum ada token Instagram. Tekan “Isi token”."),
+    "인스타 토큰이 끝났어요. '토큰 넣기'로 새 토큰을 넣어 주세요.": (
+        "Your Instagram token has expired. Press “Add token” and add a new one.",
+        "Token Instagram sudah kedaluwarsa. Tekan “Isi token” dan isi yang baru."),
+    "이 토큰으로는 PC에 있는 영상을 못 올려요. Facebook 로그인으로 만든 토큰(EAA로 시작)이 필요해요.": (
+        "This token can't upload videos from a PC. You need one made with Facebook Login (it starts with EAA).",
+        "Token ini tidak bisa mengunggah video dari PC. Perlu token dari Login Facebook (diawali EAA)."),
+    "인스타그램이 이 계정의 게시를 막고 있어요. 인스타 앱에서 알림을 확인해 주세요.": (
+        "Instagram is blocking posts from this account. Check the notifications in the Instagram app.",
+        "Instagram memblokir kiriman dari akun ini. Periksa notifikasi di aplikasi Instagram."),
+    "Instagram에서 동영상 처리를 완료하지 못했어요. 폴더의 MP4를 직접 올려 주세요.": (
+        "Instagram could not process the video. Post the MP4 from the folder yourself.",
+        "Instagram gagal memproses video. Kirim sendiri MP4 dari folder."),
+
+    # 토큰 넣는 창
+    "토큰 넣기": ("Add token", "Isi token"),
+    "인스타 토큰": ("Instagram token", "Token Instagram"),
+    "Facebook 로그인으로 만든 토큰을 붙여 넣으세요. EAA로 시작해요.": (
+        "Paste a token made with Facebook Login. It starts with EAA.", "Tempel token dari Login Facebook. Diawali EAA."),
+    "필요한 권한: ": ("Permissions needed: ", "Izin yang perlu: "),
+    "토큰 만드는 곳 열기": ("Open the token maker", "Buka pembuat token"),
+    "60일로 늘리는 곳 열기": ("Open the 60-day extender", "Buka perpanjangan 60 hari"),
+    "확인하고 저장": ("Check and save", "Periksa dan simpan"),
+    "확인하는 중…": ("Checking…", "Memeriksa…"),
+    "저장하지 못했어요.": ("Couldn't save it.", "Gagal menyimpan."),
+    "토큰을 다시 복사해서 붙여 넣어 주세요.": ("Copy the token again and paste it here.", "Salin lagi tokennya, lalu tempel di sini."),
+    "인터넷 연결을 확인해 주세요.": ("Check your internet connection.", "Periksa koneksi internet."),
+    "이 토큰으로 볼 수 있는 인스타 계정이 없어요. pages_show_list 권한과 페이스북 페이지 연결을 확인해 주세요.": (
+        "This token can't see any Instagram account. Check the pages_show_list permission and the link to your Facebook Page.",
+        "Token ini tidak bisa melihat akun Instagram. Periksa izin pages_show_list dan hubungan ke Halaman Facebook."),
+    "이 토큰에는 @{name} 계정이 없어요. 있는 계정: {all}": (
+        "This token has no account @{name}. It has: {all}", "Token ini tidak punya akun @{name}. Yang ada: {all}"),
+    "토큰에 권한이 빠졌어요: {names}": ("The token lacks permissions: {names}", "Token kurang izin: {names}"),
+    "토큰은 끝나지 않아요.": ("The token doesn't expire.", "Token tidak kedaluwarsa."),
+    "토큰이 끝났어요. 새로 넣어 주세요.": ("The token has expired. Add a new one.", "Token kedaluwarsa. Isi yang baru."),
+    "토큰이 {n}시간 뒤에 끝나요. 60일로 늘린 것을 넣으면 오래 써요.": (
+        "The token ends in {n} hours. A 60-day one lasts longer.", "Token habis dalam {n} jam. Yang 60 hari lebih awet."),
+    "토큰은 {day}까지 쓸 수 있어요.": ("The token works until {day}.", "Token berlaku sampai {day}."),
 
     # 메인 창
     "게임에 연결하기": ("Connect to the game", "Hubungkan ke game"),

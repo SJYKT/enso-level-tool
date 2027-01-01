@@ -212,6 +212,7 @@ class Edit:
     hold: float = HOLD                             # 마지막 화면을 이만큼 더 보여 준다
     subtitles: list[Subtitle] = field(default_factory=list)
     given: bool = False                            # 글자가 지난 릴스에서 저절로 따라왔는지 (Settings.texts)
+    template: str = ""                             # 불러온 자막 템플릿 이름
     post: Post = field(default_factory=Post)
     publish_to: str = ""       # 편집기에서 이번 제작에만 전달한다. 저장하거나 복원하지 않는다.
 
@@ -231,6 +232,7 @@ class Edit:
             e.subtitles = [Subtitle.load(q) for q in old["subtitles"] if isinstance(q, dict)]
         elif texts:
             e.subtitles, e.given = list(texts), True
+        e.template = old["template"] if isinstance(old.get("template"), str) else ""
         e.post = Post.load(old.get("post"))
         return e.fit_hold(play)
 
@@ -240,6 +242,8 @@ class Edit:
         out = {} if same else {"start": self.start, "end": self.end, "cuts": [list(c) for c in self.cuts]}
         if any(q.text.strip() for q in self.subtitles):
             out["subtitles"] = [asdict(q) for q in self.subtitles if q.text.strip()]
+            if self.template:
+                out["template"] = self.template
         elif self.given:
             out["subtitles"] = []                  # 따라온 글자를 이 판에서는 지웠다
         if self.post.caption:

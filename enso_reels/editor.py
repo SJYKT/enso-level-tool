@@ -177,12 +177,12 @@ class Editor(QWidget):
         v.addWidget(button("처음 모양으로", self._reset_look, "flat"), 0, Qt.AlignmentFlag.AlignLeft)
         v.addStretch(1)
 
-        self.subs = SubtitleBox(self.edit.subtitles, self.player.output_time, self._seek_subtitle,
-                                self._sample if self.play.game == OSU else None)
+        self.subs = SubtitleBox(self.edit, self.player.output_time, self._seek_subtitle,
+                                self._sample if self.play.game == OSU else None, self.ctl.settings, self.play.id)
         self.subs.guides.setChecked(self.guides.isChecked())
         self.subs.guides.toggled.connect(self.guides.setChecked)
         self.guides.toggled.connect(self.subs.guides.setChecked)
-        self.post = PostBox(self.edit, self.play.intro)
+        self.post = PostBox(self.edit, self.play.intro, self.ctl)
         side = QWidget()
         side.setFixedWidth(326)
         out = QVBoxLayout(side)
@@ -353,6 +353,7 @@ class Editor(QWidget):
         self.setWindowTitle(f"{self.play.title} - {tr(APP_TITLE)}")
         self._cut_changed()
         self._selection()
+        self.post.refresh_texts()
         self._make_state(self.play.id)
 
     # ------------------------------------------------------------ 재생
@@ -604,6 +605,7 @@ class Editor(QWidget):
         if texts != self._texts and (self.subs.stopped or any(q.keep and q.text.strip() for q in texts)):
             s.keep_texts(self.play, texts)
             self._texts = list(texts)
+        self.post.remember()
         s.save()
         self.play.edit = self.edit.saved(self.play)
         self.play.save()
@@ -623,6 +625,7 @@ class Editor(QWidget):
             self._tab(2)
             self.pages.currentWidget().ensureWidgetVisible(self.post.warning)
             return
+        self.ctl.settings.used_template(self.edit.template, self.edit.subtitles, self.play.id)
         self._remember()
         snapshot = copy.deepcopy(self.edit)
         snapshot.publish_to = self.post.account()

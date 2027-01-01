@@ -18,7 +18,7 @@ from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QAbstractSocket, QNetworkProxy
 from PySide6.QtWebSockets import QWebSocket
 
-from . import paths
+from . import child, paths
 
 # 나머지는 tosu 의 기본값 그대로. 통로를 여는 번호만 켤 때마다 다르다
 SETTINGS = ("ENABLE_AUTOUPDATE=false", "OPEN_DASHBOARD_ON_STARTUP=false", "ENABLE_KEY_OVERLAY=false",
@@ -93,7 +93,6 @@ class Tosu(QObject):
         self._p: subprocess.Popen | None = None
         self._busy = False          # 켜는 중
         self._socks: list[tuple[QWebSocket, QUrl]] = []
-        self._job = None
         self._made.connect(self._run)
         self._said.connect(self._listen)
         self._over.connect(self._ended)
@@ -136,7 +135,7 @@ class Tosu(QObject):
             try:
                 exe, port = prepare()
                 p = _open(exe)
-                self._tie(p)
+                child.tie(p)
                 self._made.emit((p, port))
                 for line in p.stdout:
                     self._said.emit(p, line.decode("utf-8", "replace"))
@@ -180,23 +179,6 @@ class Tosu(QObject):
         if self._on and self._left > 0:
             self._left -= 1
             QTimer.singleShot(AGAIN, self, self._launch)
-
-    def _tie(self, p: subprocess.Popen) -> None:
-        """이 프로그램이 갑자기 꺼져도 tosu 가 혼자 남지 않게, 우리가 꺼지면 윈도우가 같이 끄게 묶는다."""
-        if sys.platform != "win32":
-            return
-        import ctypes
-        from ctypes import wintypes as w
-        k = ctypes.WinDLL("kernel32")
-        k.CreateJobObjectW.restype = w.HANDLE
-        k.SetInformationJobObject.argtypes = (w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD)
-        k.AssignProcessToJobObject.argtypes = (w.HANDLE, w.HANDLE)
-        if self._job is None:
-            limits = (ctypes.c_byte * 144)()                            # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (64비트)
-            ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000      # LimitFlags = KILL_ON_JOB_CLOSE
-            self._job = k.CreateJobObjectW(None, None)
-            k.SetInformationJobObject(self._job, 9, limits, 144)
-        k.AssignProcessToJobObject(self._job, int(p._handle))
 
     def _note(self, line: str) -> None:
         self.log.append(line)

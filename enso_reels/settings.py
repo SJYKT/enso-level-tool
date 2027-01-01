@@ -10,7 +10,7 @@ from datetime import date
 from .layout import BASIC, KINDS, OSU_KINDS, PAGE, Layout
 from .paths import config_dir, default_out_dir
 from .play import OSU, Play
-from .reel_text import Subtitle, later
+from .reel_text import Subtitle, later, template, used
 
 
 @dataclass
@@ -32,7 +32,13 @@ class Settings:
     osu_kind: str = PAGE
     osu_user: dict = field(default_factory=dict)   # 마지막으로 본 osu! 계정 (id name). 누가 쳤는지 안 적힌 녹화에 쓴다
     osu_texts: list = field(default_factory=list)  # 다음 osu! 릴스에도 넣을 글자 (reel_text.Subtitle) 와 그 날짜
+    templates: list = field(default_factory=list)  # 저장해 둔 자막 (reel_text.template), 최근에 쓴 것부터
+    tags: dict = field(default_factory=dict)       # 해시태그 묶음마다 직접 더한 것
+    insta: str = ""                    # 게시할 인스타 아이디
+    insta_until: int = -1              # 인스타 토큰이 끝나는 때 (유닉스 시각, 0 = 안 끝남, -1 = 모름)
+    insta_link: bool = True            # 바로 올리기가 막히면 잠깐 여는 주소에서 받아 가게 하기
     encoder: dict = field(default_factory=dict)    # 이 PC 에서 되는 녹화 방법 (recorder 가 찾아서 기억)
+    studio: list = field(default_factory=list)     # ENSO Reels Studio 에서 이미 가져온 것 (studio.py)
 
     @staticmethod
     def path() -> str:
@@ -49,6 +55,9 @@ class Settings:
         for k, v in data.items():
             if k in cls.__dataclass_fields__:
                 setattr(s, k, v)
+        s.templates = [t for t in s.templates if isinstance(t, dict) and isinstance(t.get("name"), str)
+                       and isinstance(t.get("cues"), list)] if isinstance(s.templates, list) else []
+        s.tags = s.tags if isinstance(s.tags, dict) else {}
         return s
 
     def save(self) -> None:
@@ -88,6 +97,27 @@ class Settings:
 
     def keep_texts(self, play: Play, cues: list[Subtitle]) -> None:
         self.osu_texts = [{"date": play.created[:10], **asdict(q)} for q in cues if q.keep and q.text.strip()]
+
+    # ------------------------------------------------------------ 자막 템플릿
+    def template(self, name: str) -> dict | None:
+        return next((t for t in self.templates if t["name"] == name), None)
+
+    def keep_template(self, name: str, cues: list[Subtitle], play: str) -> None:
+        """같은 이름이 있으면 바꾼다."""
+        self._first(template(name, cues, play))
+
+    def drop_template(self, name: str) -> None:
+        self.templates = [t for t in self.templates if t["name"] != name]
+
+    def used_template(self, name: str, cues: list[Subtitle], play: str) -> None:
+        """그 템플릿을 불러온 릴스를 만들었다."""
+        t = self.template(name)
+        if t is not None:
+            self._first(used(t, cues, play))
+
+    def _first(self, t: dict) -> None:
+        self.drop_template(t["name"])
+        self.templates.insert(0, t)
 
     def intro_handle(self) -> str:
         if self.handle.strip():

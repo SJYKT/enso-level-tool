@@ -5,14 +5,17 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor, QTextFormat
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QInputDialog,
                                QLineEdit, QPlainTextEdit, QSizePolicy, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
+from .insta_dialog import TokenDialog, until_text
 from .lang import tr
 from .layout import H, W
 from .play import FPS
-from .reel_text import Post, Subtitle, account_name
-from .ui import Swatch, button, label, say
+from .reel_text import DAYS, MAX_TAGS, Post, Subtitle, account_name, from_template
+from .settings import Settings
+from .tags import GROUPS, TagGroup
+from .ui import Swatch, ask, button, label, say
 
 PALETTE = ("#ffffff", "#7be9ff", "#ff8fd0", "#ffe063", "#9dff8f", "#ff8a7a", "#c3a6ff")
 
@@ -94,16 +97,31 @@ def _units(text: str) -> int:
 class SubtitleBox(QWidget):
     changed = Signal()
 
-    def __init__(self, cues: list[Subtitle], now, seek, sample=None):
-        """sample = osu! 릴스에서 본보기 글을 만들어 주는 것."""
+    def __init__(self, edit, now, seek, sample=None, settings: Settings | None = None, play: str = ""):
+        """sample = osu! 릴스에서 본보기 글을 만들어 주는 것. play = 지금 편집하는 판."""
         super().__init__()
-        self.cues = cues
+        self.edit, self.cues = edit, edit.subtitles
+        cues = self.cues
         self.now, self.seek, self.sample = now, seek, sample
+        self.settings, self.play = settings or Settings(), play
         self.stopped = False            # 다음 릴스에도 넣던 글을 그만 넣기로 했는지
         self.loading = True
         if not cues:
             cues.append(Subtitle())
         box = _box(self)
+        box.addWidget(label("자막 템플릿", "h2"))
+        row = QHBoxLayout()
+        self.saved = say(QComboBox(), "저장한 템플릿이 없어요", "setPlaceholderText")
+        self.saved.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        row.addWidget(self.saved, 1)
+        self.load_btn = button("불러오기", self._load)
+        row.addWidget(self.load_btn)
+        box.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(button("지금 자막을 템플릿으로 저장", self._save), 1)
+        self.drop_btn = button("삭제", self._drop)
+        row.addWidget(self.drop_btn)
+        box.addLayout(row)
         box.addWidget(label("영상 자막", "h2"))
         row = QHBoxLayout()
         self.pick = QComboBox()
@@ -174,6 +192,7 @@ class SubtitleBox(QWidget):
         box.addStretch(1)
 
         self.duration = 0
+        self._templates(edit.template)
         self.pick.currentIndexChanged.connect(self.select)
         self.text.textChanged.connect(self._store)
         self.shadow.toggled.connect(self._store)
@@ -183,6 +202,71 @@ class SubtitleBox(QWidget):
             field.valueChanged.connect(self._store)
         self.select(0)
 
+    # ------------------------------------------------ 템플릿
+    def _templates(self, chosen: str = "") -> None:
+        """저장해 둔 것들을 보여 준다. 최근에 쓴 것이 맨 위."""
+        names = [t["name"] for t in self.settings.templates]
+        self.saved.clear()
+        self.saved.addItems(names)
+        self.saved.setCurrentIndex(names.index(chosen) if chosen in names else 0 if names else -1)
+        for w in (self.saved, self.load_btn, self.drop_btn):
+            w.setEnabled(bool(names))
+
+    def _unsaved(self) -> bool:
+        """지금 적은 자막이 어느 템플릿에도 없는 것인지. 날수만 다르면 같은 것으로 본다."""
+        def plain(texts):
+            return [DAYS.sub("", x).split() for x in texts if x.strip()]
+        now = plain(q.text for q in self.cues)
+        return bool(now) and all(now != plain(Subtitle.load(d).text for d in t["cues"]) for t in self.settings.templates)
+
+    def _load(self):
+        t = self.settings.template(self.saved.currentText())
+        if t is None or self._unsaved() and not ask(self, tr("지금 적은 자막을 지우고 불러올까요?"), tr("불러오기"), tr("취소")):
+            return
+        self.cues[:] = from_template(t, self.play) or [Subtitle()]
+        self.edit.template = t["name"]
+        self.pick.blockSignals(True)
+        self.pick.clear()
+        self.pick.addItems([self._name(i) for i in range(len(self.cues))])
+        self.pick.blockSignals(False)
+        i = next((i for i, q in enumerate(self.cues) if DAYS.search(q.text)), 0)
+        self.select(i)
+        self.changed.emit()
+        self._to_day()
+
+    def _to_day(self):
+        """바로 날수를 고쳐 적게 그 숫자를 골라 둔다."""
+        self.text.setFocus()
+        text = self.text.toPlainText()
+        m, c = DAYS.search(text), self.text.textCursor()
+        if m:
+            a, b = m.span(1 if m[1] else 2)
+            c.setPosition(_units(text[:a]))
+            c.setPosition(_units(text[:b]), QTextCursor.MoveMode.KeepAnchor)
+        self.text.setTextCursor(c)
+
+    def _save(self):
+        texts = [q.text for q in self.cues if q.text.strip()]
+        if not texts:
+            self.warning.setText(tr("자막을 먼저 적어 주세요."))
+            self.text.setFocus()
+            return
+        name = self.edit.template or " ".join(DAYS.sub("", texts[0]).split())[:24] or texts[0][:24]
+        name, ok = QInputDialog.getText(self, tr("자막 템플릿"), tr("템플릿 이름 (같은 이름이 있으면 바뀌어요)"), text=name)
+        if ok and name.strip():
+            self.edit.template = name.strip()
+            self.settings.keep_template(self.edit.template, self.cues, self.play)
+            self.settings.save()
+            self._templates(self.edit.template)
+
+    def _drop(self):
+        name = self.saved.currentText()
+        if name and ask(self, tr("'{name}' 템플릿을 지울까요?", name=name), tr("삭제"), tr("취소")):
+            self.settings.drop_template(name)
+            self.settings.save()
+            self._templates()
+
+    # ------------------------------------------------ 자막
     def _name(self, i):
         title = self.cues[i].text.strip().split("\n")[0]
         return f"{i + 1:02d}   {title[:18]}"
@@ -207,11 +291,7 @@ class SubtitleBox(QWidget):
             self.select(i)
             self.pick.setItemText(i, self._name(i))
         self.changed.emit()
-        self.text.setFocus()
-        c = self.text.textCursor()          # 바로 날수를 고쳐 적게
-        c.setPosition(4)
-        c.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
-        self.text.setTextCursor(c)
+        self._to_day()
 
     def _delete(self):
         i = self.pick.currentIndex()
@@ -307,11 +387,11 @@ class SubtitleBox(QWidget):
 
 class PostBox(QWidget):
     changed = Signal()
-    PRESETS = ("osu", "rhythmgame", "drawing", "indiegame", "vocaloid", "teto", "tetoris", "kasaneteto")
 
-    def __init__(self, edit, intro):
+    def __init__(self, edit, intro, ctl=None):
         super().__init__()
-        self.edit = edit
+        self.edit, self.ctl = edit, ctl
+        self.settings: Settings = ctl.settings if ctl is not None else Settings()
         box = _box(self)
         box.addWidget(label("Instagram 게시글", "h2"))
         box.addWidget(label("제목은 게시글 첫 줄에 들어가요.", "muted", True))
@@ -323,17 +403,17 @@ class PostBox(QWidget):
         for field in (self.title, self.description, self.tags):
             box.addWidget(field)
             field.textChanged.connect(self._store)
-        box.addWidget(label("자주 쓰는 해시태그", "muted"))
-        grid = QGridLayout()
-        grid.setSpacing(5)
-        self.tag_buttons = {}
-        for index, name in enumerate(self.PRESETS):
-            chip = button("#" + name, lambda tag=name: self._toggle_tag(tag))
-            chip.setCheckable(True)
-            chip.setStyleSheet("QPushButton { padding: 4px 6px; }")
-            grid.addWidget(chip, index // 2, index % 2)
-            self.tag_buttons[name] = chip
-        box.addLayout(grid)
+        row = QHBoxLayout()
+        row.addWidget(label("해시태그 고르기", "muted"), 1)
+        self.tag_count = label("", "muted")
+        row.addWidget(self.tag_count)
+        box.addLayout(row)
+        self.groups: dict[str, TagGroup] = {}
+        for title in GROUPS:
+            group = self.groups[title] = TagGroup(title, [x for x in self.settings.tags.get(title) or [] if isinstance(x, str)])
+            group.picked.connect(self._toggle_tag)
+            group.changed.connect(self._own_tags)
+            box.addWidget(group)
         box.addWidget(button("소개 글 불러오기", lambda: self.description.appendPlainText(intro), "flat"))
         self.count = label("", "muted")
         box.addWidget(self.count)
@@ -342,37 +422,89 @@ class PostBox(QWidget):
         self.preview.setFixedHeight(100)
         box.addWidget(self.preview)
         box.addWidget(label("Instagram 자동 게시", "h2"))
-        box.addWidget(label("Windows 자격 증명 관리자에 ENSO Reels/Instagram을 먼저 등록하세요.", "muted", True))
-        self.target = say(QLineEdit(), "게시할 계정 @아이디", "setPlaceholderText")
+        self.target = say(QLineEdit("@" + self.settings.insta if self.settings.insta else ""), "게시할 계정 @아이디", "setPlaceholderText")
         self.target.setMaxLength(31)
-        box.addWidget(self.target)
+        row = QHBoxLayout()
+        row.addWidget(self.target, 1)
+        row.addWidget(button("토큰 넣기", self._token))
+        box.addLayout(row)
+        self.token_state = label("", "muted", True)
+        box.addWidget(self.token_state)
         self.send = say(QCheckBox(), "이번 제작 후 바로 게시")
         box.addWidget(self.send)
+        self.link = say(say(QCheckBox(), "막히면 임시 주소로 다시 올리기"),
+                        "인스타가 영상을 바로 못 받으면, 게시가 끝날 때까지만 그 영상 하나를 임시 주소(Cloudflare)로 열어서 받아 가게 해요",
+                        "setToolTip")
+        self.link.setChecked(self.settings.insta_link)
+        box.addWidget(self.link)
         self.warning = label("", "muted", True)
         box.addWidget(self.warning)
         box.addStretch(1)
         self.target.textChanged.connect(lambda: self.changed.emit())
         self.send.toggled.connect(lambda: self.changed.emit())
+        self._token_state()
         self._store()
 
+    # ------------------------------------------------ 해시태그
     def _toggle_tag(self, name):
-        if self.tag_buttons[name].isChecked():
-            self.tags.setText((self.tags.text().rstrip() + " #" + name).lstrip())
-        else:
+        """묶음에서 누른 태그를 글에 넣거나 뺀다."""
+        key, names = name.casefold(), self.edit.post.tag_names
+        if key in {t.casefold() for t in names}:
             # Match whole tags, so removing #teto leaves #kasaneteto and #tetoris intact.
-            self.tags.setText(" ".join("#" + t for t in self.edit.post.tag_names if t.casefold() != name))
+            self.tags.setText(" ".join("#" + t for t in names if t.casefold() != key))
+        elif self.edit.post.hashtags >= MAX_TAGS:
+            self._marks(full=True)
+        else:
+            self.tags.setText((self.tags.text().rstrip() + " #" + name).lstrip())
+
+    def _marks(self, full=False):
+        """고른 태그를 켜진 모양으로 보여 주고 몇 개인지 적는다."""
+        n, names = self.edit.post.hashtags, {t.casefold() for t in self.edit.post.tag_names}
+        for group in self.groups.values():
+            group.show_picked(names)
+        self.tag_count.setText(tr("5개까지만 돼요") if full else f"{n} / {MAX_TAGS}")
+        self.tag_count.setStyleSheet("color: #ff8a7a" if full or n > MAX_TAGS else "")
+
+    def _own_tags(self):
+        self.settings.tags = {title: g.own for title, g in self.groups.items() if g.own}
+        self.settings.save()
+        self._marks()
 
     def _store(self):
         self.edit.post = Post(self.title.text(), self.description.toPlainText(), self.tags.text())
-        selected = {t.casefold() for t in self.edit.post.tag_names}
-        for name, chip in self.tag_buttons.items():
-            chip.setChecked(name in selected)
+        self._marks()
         self.preview.setPlainText(self.edit.post.caption)
         self.count.setText(f"{len(self.edit.post.caption):,} / 2,200")
         self.changed.emit()
 
+    def refresh_texts(self):
+        """언어를 바꿨을 때."""
+        self._marks()
+        self._token_state()
+
+    # ------------------------------------------------ 올리기
+    def _token(self):
+        d = TokenDialog(self.ctl, account_name(self.target.text()), self)
+        d.exec()
+        if d.link is not None:
+            self.settings.insta, self.settings.insta_until = d.link.name, d.link.until
+            self.settings.save()
+            self.target.setText("@" + d.link.name)
+            self._token_state()
+        d.deleteLater()
+
+    def _token_state(self):
+        text = until_text(self.settings.insta_until)
+        self.token_state.setText(text)
+        self.token_state.setVisible(bool(text))
+
     def account(self):
         return account_name(self.target.text()) if self.send.isChecked() else ""
+
+    def remember(self):
+        """다음에 또 안 적게 아이디를 적어 둔다. 바로 게시는 그때마다 다시 켠다."""
+        self.settings.insta = account_name(self.target.text()) or self.settings.insta
+        self.settings.insta_link = self.link.isChecked()
 
     def check(self, seconds):
         error = self.edit.post.error()

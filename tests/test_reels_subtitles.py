@@ -11,14 +11,14 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QImage
 
-from enso_reels import backdrop, editor, instagram, lang, subtitles
+from enso_reels import backdrop, editor, instagram, lang, subtitles, tunnel
 from enso_reels.canvas import Canvas
 from enso_reels.controller import Controller
 from enso_reels.layout import BASIC, FILL, H, W, Layout
 from enso_reels.play import Edit, FPS, OSU, Play, frame_counts
 from enso_reels.player import Player
-from enso_reels.reel_controls import PostBox
-from enso_reels.reel_text import Post, Subtitle
+from enso_reels.reel_controls import PostBox, SubtitleBox
+from enso_reels.reel_text import Post, Subtitle, day
 from enso_reels.render import Job, grab_frame
 from enso_reels.selftest import fake_play
 from enso_reels.settings import Settings
@@ -45,7 +45,8 @@ def ctl(app, home, monkeypatch):
     monkeypatch.setattr(editor, "Player", lambda path, parent, sound=True, rate=1:
                         Player(path, parent, sound=False, rate=rate))
     monkeypatch.setattr(instagram, "_credentials", lambda: pytest.fail("unexpected credential access"))
-    monkeypatch.setattr(instagram, "_request", lambda *args, **kw: pytest.fail("unexpected HTTP request"))
+    monkeypatch.setattr(instagram, "_ask", lambda *args, **kw: pytest.fail("unexpected HTTP request"))
+    monkeypatch.setattr(tunnel, "source", lambda: pytest.fail("unexpected public address"))
     c = Controller(Settings(out_dir=str(home / "out"), open_folder=False), OfflineSource(), None, OfflineSource())
     yield c
     c.shutdown()
@@ -202,6 +203,10 @@ def test_editor_tabs_fit_offscreen(ctl, styled, app, tmp_path, code):
     try:
         ed.show()
         ed.resize(980, 780)
+        ctl.settings.insta_until = 0
+        ed.post.refresh_texts()
+        for g in ed.post.groups.values():
+            g.open(True)
         for i in (1, 2):
             ed._tab(i)
             app.processEvents()
@@ -211,33 +216,95 @@ def test_editor_tabs_fit_offscreen(ctl, styled, app, tmp_path, code):
         app.processEvents()
 
 
-def test_frequent_tags_follow_manual_edits_and_draft(app, tmp_path):
+def chips(box, name):
+    return [g.chips[name] for g in box.groups.values() if name in g.chips]
+
+
+def picked(box):
+    return {c.name for g in box.groups.values() for c in g.chips.values() if c.isChecked()}
+
+
+def test_tags_follow_manual_edits_and_draft(app, tmp_path):
     play = Play(dir=str(tmp_path), duration=4)
     edit = Edit.of(play)
     box = PostBox(edit, "")
-    names = ("osu", "rhythmgame", "drawing", "indiegame", "vocaloid", "teto", "tetoris", "kasaneteto")
-    assert tuple(box.tag_buttons) == names
-    assert not any(b.isChecked() for b in box.tag_buttons.values())
-    assert box.preview.toPlainText() == ""
-    for name in names:
-        box.tag_buttons[name].click()
-    assert box.preview.toPlainText() == " ".join("#" + name for name in names)
-    box.tag_buttons["teto"].click()
-    assert edit.post.tag_names == [name for name in names if name != "teto"]
+    old = ("osu", "rhythmgame", "drawing", "indiegame", "vocaloid", "teto", "tetoris", "kasaneteto")
+    assert all(len(chips(box, name)) == 1 for name in old)
+    assert not picked(box) and box.preview.toPlainText() == "" and box.tag_count.text() == "0 / 5"
+    for name in ("osu", "teto", "tetoris", "kasaneteto"):
+        chips(box, name)[0].click()
+    assert box.preview.toPlainText() == "#osu #teto #tetoris #kasaneteto"
+    chips(box, "teto")[0].click()                       # 이름이 비슷한 다른 태그는 남는다
+    assert edit.post.tag_names == ["osu", "tetoris", "kasaneteto"]
     box.tags.setText("manual #OSU, #osu#Teto #한글")
-    assert {n for n, b in box.tag_buttons.items() if b.isChecked()} == {"osu", "teto"}
-    box.tag_buttons["osu"].click()
+    assert picked(box) == {"osu", "teto"}
+    chips(box, "osu")[0].click()
     assert edit.post.caption == "#manual #Teto #한글"
-    box.tag_buttons["vocaloid"].click()
+    chips(box, "vocaloid")[0].click()
     play.edit = edit.saved(play)
     play.save()
     restored = PostBox(Edit.of(Play.load(play.dir)), "")
     assert restored.preview.toPlainText() == "#manual #Teto #한글 #vocaloid"
-    assert {n for n, b in restored.tag_buttons.items() if b.isChecked()} == {"teto", "vocaloid"}
+    assert picked(restored) == {"teto", "vocaloid"}
     restored.tags.clear()
-    assert not any(b.isChecked() for b in restored.tag_buttons.values())
+    assert not picked(restored)
     assert not restored.preview.toPlainText() and not restored.send.isChecked()
     assert not box.send.isChecked()
+
+
+def test_only_five_hashtags(app, tmp_path):
+    edit = Edit.of(Play(dir=str(tmp_path), duration=4))
+    box = PostBox(edit, "")
+    box.title.setText("Day 1 #mine")
+    for name in ("osu", "teto", "miku", "gumi", "art"):
+        chips(box, name)[0].click()
+    assert edit.post.tags == "#osu #teto #miku #gumi" and picked(box) == {"osu", "teto", "miku", "gumi"}
+    assert box.tag_count.text() == "5개까지만 돼요"         # 제목에 적은 것까지 다섯
+    chips(box, "gumi")[0].click()
+    assert box.tag_count.text() == "4 / 5"
+    box.tags.setText("#a1 #a2 #a3 #a4 #a5")              # 손으로 더 적으면 올리기 전에 알려 준다
+    assert box.tag_count.text() == "6 / 5"
+    box.send.setChecked(True)
+    assert not box.check(30) and "5개" in box.warning.text()
+
+
+def test_tag_groups_open_and_keep_own_tags(ctl, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    edit = Edit.of(Play(dir=str(tmp_path), duration=4))
+    box = PostBox(edit, "", ctl)
+    assert list(box.groups) == ["보컬로이드", "리듬게임", "게임", "그림", "음악·애니", "릴스", "내 태그"]
+    group = box.groups["보컬로이드"]
+    assert all(g.body.isHidden() for g in box.groups.values()) and group.head.text() == "▶  보컬로이드"
+    group.head.click()
+    assert not group.body.isHidden() and box.groups["리듬게임"].body.isHidden()
+    chips(box, "miku")[0].click()
+    assert group.head.text() == "▼  보컬로이드   1"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("#KasaneTeto, neru  #neru 아키타네루", True))
+    group.more.click()                                  # 있던 것과 같은 이름은 다시 안 넣는다
+    assert group.own == ["neru", "아키타네루"] and ctl.settings.tags == {"보컬로이드": ["neru", "아키타네루"]}
+    assert group.flow.itemAt(group.flow.count() - 1).widget() is group.more
+    chips(box, "neru")[0].click()
+    assert edit.post.tags == "#miku #neru"
+    again = PostBox(edit, "", SimpleNamespace(settings=Settings.load()))
+    assert picked(again) == {"miku", "neru"} and again.groups["보컬로이드"].own == ["neru", "아키타네루"]
+    chip = chips(again, "neru")[0]
+    chip.dropped.emit(chip)
+    assert not chips(again, "neru") and again.settings.tags == {"보컬로이드": ["아키타네루"]}
+    assert edit.post.tags == "#miku #neru"              # 목록에서만 뺀다
+
+
+def test_chips_wrap_inside_the_panel(styled, app):
+    from enso_reels.tags import TagGroup
+    g = TagGroup("보컬로이드", [])
+    g.setFixedWidth(280)
+    g.open(True)
+    g.show()
+    app.processEvents()
+    spots = [c.geometry() for c in (*g.chips.values(), g.more)]
+    assert len({r.top() for r in spots}) > 2 and max(r.right() for r in spots) < 280
+    assert not any(a.intersects(b) for i, a in enumerate(spots) for b in spots[:i])
+    assert g.body.height() >= max(r.bottom() for r in spots)
+    g.close()
 
 
 def test_edit_export_automatically_posts_only_on_opt_in(ctl, app, tmp_path, monkeypatch):
@@ -248,33 +315,33 @@ def test_edit_export_automatically_posts_only_on_opt_in(ctl, app, tmp_path, monk
     videos = []
     published = []
 
-    def local_meta(host, method, path, headers, data, *, diagnostic):
+    def local_meta(host, method, path, headers, data=None):
         assert headers["Authorization"].endswith(secret)
         if path.endswith("fields=id,username"):
-            return {"id": "42", "username": "target"}
+            return 200, {"id": "42", "username": "target"}
         if "quota_usage" in path:
-            return {"data": [{"quota_usage": 1}]}
+            return 200, {"data": [{"quota_usage": 1}]}
         if path.endswith("/media"):
             sessions.append(json.loads(data))
-            return {"id": "9", "uri": "https://rupload.facebook.com/ig-api-upload/v27.0/9"}
+            return 200, {"id": "9", "uri": "https://rupload.facebook.com/ig-api-upload/v27.0/9"}
         if host == instagram.UPLOAD:
             videos.append(b"".join(data))
-            return {"success": True}
-        if path.endswith("fields=status_code"):
-            return {"status_code": "FINISHED"}
+            return 200, {"success": True}
+        if "fields=status_code" in path:
+            return 200, {"status_code": "FINISHED"}
         published.append(json.loads(data))
-        return {"id": "99"}
+        return 200, {"id": "99"}
 
-    monkeypatch.setattr(instagram, "_request", local_meta)
+    monkeypatch.setattr(instagram, "_ask", local_meta)
     e = editor.Editor(ctl, p)
     try:
         e.subs.text.setPlainText("우리의 플레이")
         e.post.title.setText("제목")
         e.post.tags.setText("게임, #tap")
-        e.post.tag_buttons["osu"].click()
-        e.post.tag_buttons["drawing"].click()
-        e.post.tag_buttons["tetoris"].click()
-        e.post.tag_buttons["drawing"].click()
+        chips(e.post, "osu")[0].click()
+        chips(e.post, "drawing")[0].click()
+        chips(e.post, "tetoris")[0].click()
+        chips(e.post, "drawing")[0].click()
         assert not e.post.send.isChecked()
         expected = "제목\n\n#게임 #tap #osu #tetoris"
         assert e.post.preview.toPlainText() == expected
@@ -292,6 +359,7 @@ def test_edit_export_automatically_posts_only_on_opt_in(ctl, app, tmp_path, monk
         assert b"elst" not in buf[:buf.index(b"mdat")]
         assert media.probe(str(out)).fps == FPS
         assert secret not in str(ctl.jobs) + str(ctl.log_lines) + e.pub_status.text()
+        assert ctl.log_lines[-1].endswith("인스타: " + instagram.SUCCESS) and ctl.settings.insta == "target"
         for item in tmp_path.rglob("*"):
             if item.suffix in (".json", ".txt"):
                 assert secret not in item.read_text(encoding="utf8")
@@ -364,13 +432,286 @@ def test_outline_shadow_and_last_line_use_separate_ink(app):
     assert Subtitle.load(dict(q.__dict__)) == q
 
 
-def test_publish_error_cannot_reach_generic_exception_logger(ctl, app, tmp_path, monkeypatch):
+@pytest.mark.parametrize("attempted", [True, False])
+def test_publish_error_cannot_reach_generic_exception_logger(ctl, app, tmp_path, monkeypatch, attempted):
     p = Play(id="test", dir=str(tmp_path))
     st = ctl.jobs[p.id] = {"state": "done", "p": 1}
-    def fail(*_, diagnostic):
+
+    def fail(*_, diagnostic, **kw):
+        diagnostic.attempted = attempted
         raise OSError("sensitive upstream failure")
     monkeypatch.setattr(instagram, "publish", fail)
     ctl._publish(p, st, None, Edit(publish_to="test"))
     assert wait(app, lambda: not ctl._publishing)
-    assert st["publication"] == instagram.UNKNOWN
+    assert st["publication"] == (instagram.UNKNOWN if attempted else instagram.FAILED)
     assert "sensitive" not in str(st) + str(ctl.log_lines)
+
+
+@pytest.mark.parametrize("link", [True, False])
+def test_publishing_is_told_and_logged(ctl, app, tmp_path, monkeypatch, link):
+    p = Play(id="test", dir=str(tmp_path))
+    st = ctl.jobs[p.id] = {"state": "done", "p": 1}
+    ctl.settings.insta_link = link
+    seen, notes = [], []
+    ctl.make_changed.connect(lambda i: seen.append(st.get("publication")))
+    ctl.notify.connect(lambda *a: notes.append(a))
+
+    def publish(made, post, target, stop, *, diagnostic, say, share):
+        assert (share is tunnel.share) == link and target == "test"
+        for n in (1, 1, 2):
+            say("인스타에 올리는 중… {n}%", n=n)
+        diagnostic.begin("MP4 업로드")
+        diagnostic.status, diagnostic.reason = 400, "Request processing failed"
+        diagnostic.note("80 MB")
+        return instagram.STUCK
+    monkeypatch.setattr(instagram, "publish", publish)
+    ctl._publish(p, st, None, Edit(publish_to="test"))
+    assert st["state"] == "publishing"
+    assert wait(app, lambda: not ctl._publishing)
+    assert seen == ["인스타에 올리는 중… 1%", "인스타에 올리는 중… 2%", instagram.STUCK] and st["state"] == "done"
+    assert st["publication_detail"] == "막힌 곳  MP4 업로드 · HTTP 400\nRequest processing failed"
+    assert [x.split(" ", 2)[2] for x in ctl.log_lines] == [
+        "인스타: MP4 업로드 · HTTP 400: Request processing failed: 80 MB", "인스타: " + instagram.STUCK]
+    assert notes == [("Instagram 자동 게시", instagram.STUCK)]
+
+
+# ------------------------------------------------------------ 토큰 넣는 창
+def test_token_dialog_keeps_only_a_checked_token(ctl, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLineEdit
+
+    from enso_reels import insta_dialog
+    kept, asked = [], []
+
+    def connect(token, wanted):
+        asked.append((token, wanted))
+        if token == "bad":
+            raise instagram.Refused(instagram.EXPIRED)
+        if token == "odd":
+            raise OSError("secret odd")
+        return instagram.Link("42", "owner", token, 0)
+    monkeypatch.setattr(instagram, "connect", connect)
+    monkeypatch.setattr(instagram, "keep", kept.append)
+    d = insta_dialog.TokenDialog(ctl, "owner")
+    assert d.token.echoMode() == QLineEdit.EchoMode.Password and not d.ok.isEnabled()
+    for text, said in (("bad", instagram.EXPIRED), ("odd", "저장하지 못했어요. (OSError)")):
+        d.token.setText(text)
+        d.ok.click()
+        assert not d.ok.isEnabled()
+        assert wait(app, lambda: d.ok.isEnabled()) and d.state.text() == said and not kept and d.link is None
+    d.token.setText("good")
+    d.ok.click()
+    assert wait(app, lambda: d.result() == d.DialogCode.Accepted)
+    assert kept == [d.link] and asked[-1] == ("good", "owner")
+    assert "secret" not in str(ctl.log_lines)
+    d.deleteLater()
+
+    box = PostBox(Edit.of(Play(dir=str(tmp_path), duration=4)), "", ctl)
+    assert box.token_state.isHidden()
+    monkeypatch.setattr(insta_dialog.TokenDialog, "exec", lambda self: setattr(self, "link", instagram.Link("42", "owner", "t", 0)))
+    box._token()
+    assert box.target.text() == "@owner" and not box.token_state.isHidden() and not box.send.isChecked()
+    s = Settings.load()
+    assert (s.insta, s.insta_until) == ("owner", 0) and PostBox(box.edit, "", SimpleNamespace(settings=s)).target.text() == "@owner"
+
+
+def test_until_text():
+    from enso_reels.insta_dialog import until_text
+    now = 1_800_000_000
+    assert until_text(0, now) == "토큰은 끝나지 않아요." and until_text(-1, now) == ""
+    assert until_text(now - 5, now) == "토큰이 끝났어요. 새로 넣어 주세요."
+    assert until_text(now + 5000, now).startswith("토큰이 1시간 뒤에 끝나요.")
+    assert until_text(now + 60 * 86400, now).startswith("토큰은 2027-03-1")
+
+
+# ------------------------------------------------------------ 자막 템플릿
+def make_box(ctl, tmp_path, name, *texts):
+    (tmp_path / name).mkdir()
+    play = Play(id=name, dir=str(tmp_path / name), duration=20)
+    edit = Edit.of(play)
+    edit.subtitles = [Subtitle(text=t, size=90 + i) for i, t in enumerate(texts)]
+    return play, edit, SubtitleBox(edit, lambda: 0, lambda t: None, None, ctl.settings, play.id)
+
+
+def test_subtitle_template_is_saved_loaded_and_counts_days(ctl, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    from enso_reels import reel_controls
+    asked, answer = [], [True]
+    monkeypatch.setattr(reel_controls, "ask", lambda *a: asked.append(a[1]) or answer[0])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, text="", **kw: asked.append(text) or (text, True))
+
+    play, edit, box = make_box(ctl, tmp_path, "first", "Learning drums\nevery evening\nDay 1", "두 번째")
+    assert not box.load_btn.isEnabled() and not box.drop_btn.isEnabled()
+    box._save()
+    assert asked == ["Learning drums every evening"[:24]] and edit.template == asked[0]
+    assert box.saved.currentText() == asked[0] and box.load_btn.isEnabled()
+    kept, = Settings.load().templates
+    assert [q["text"] for q in kept["cues"]] == ["Learning drums\nevery evening\nDay 1", "두 번째"] and kept["play"] == "first"
+
+    asked.clear()                                       # 다음 판에서 불러오면 글, 크기, 자리는 그대로 날수만 하나 는다
+    play, edit, box = make_box(ctl, tmp_path, "second")
+    cues, seen = edit.subtitles, []
+    box.changed.connect(lambda: seen.append(1))
+    box.load_btn.click()
+    assert not asked and edit.subtitles is cues and seen        # 미리보기가 같은 목록을 본다
+    assert [(q.text, q.size) for q in cues] == [("Learning drums\nevery evening\nDay 2", 90), ("두 번째", 91)]
+    assert box.pick.count() == 2 and box.text.toPlainText() == cues[0].text
+    assert box.text.textCursor().selectedText() == "2"          # 바로 고쳐 적게
+    box.load_btn.click()
+    assert not asked and day(cues[0]) == 2                      # 또 눌러도 더 늘지 않는다
+
+    box.text.setPlainText(cues[0].text.replace("Day 2", "Day 7"))
+    play.edit = edit.saved(play)
+    play.save()
+    assert Edit.of(Play.load(play.dir)).template == "Learning drums every eve"
+    ctl.settings.used_template(edit.template, edit.subtitles, play.id)      # 그 판의 릴스를 만들었다
+    _, edit, box = make_box(ctl, tmp_path, "third")
+    box.load_btn.click()
+    assert day(edit.subtitles[0]) == 8
+
+    answer[0] = False                                   # 따로 적어 둔 글이 있으면 물어본다
+    _, edit, box = make_box(ctl, tmp_path, "fourth", "내가 새로 쓴 글")
+    box.load_btn.click()
+    assert len(asked) == 1 and edit.subtitles[0].text == "내가 새로 쓴 글" and not edit.template
+    answer[0] = True
+    box.load_btn.click()
+    assert day(edit.subtitles[0]) == 8
+    box._drop()
+    assert not ctl.settings.templates and not box.saved.isEnabled() and not Settings.load().templates
+    assert day(edit.subtitles[0]) == 8                  # 지금 편집하던 글은 남는다
+
+
+def test_templates_same_name_is_replaced_and_latest_comes_first(ctl, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    names = ["하나", "둘", "하나", " ", "셋"]
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: (names.pop(0), len(names) != 0))
+    _, edit, box = make_box(ctl, tmp_path, "first", "😀 Day 3")
+    for _ in range(5):
+        box._save()
+        edit.subtitles[0] = replace(edit.subtitles[0], text=edit.subtitles[0].text + "!")
+    assert [(t["name"], t["cues"][0]["text"]) for t in ctl.settings.templates] == [("하나", "😀 Day 3!!"), ("둘", "😀 Day 3!")]
+    edit.template = ""
+    box.saved.setCurrentText("둘")
+    monkeypatch.setattr("enso_reels.reel_controls.ask", lambda *a: True)
+    box.load_btn.click()
+    assert edit.template == "둘" and box.text.textCursor().selectedText() == "3"       # 그림 글자가 앞에 있어도
+    edit.subtitles[:] = [Subtitle()]
+    box.select(0)
+    box._save()
+    assert box.warning.text() == "자막을 먼저 적어 주세요."
+
+
+def test_template_follows_the_made_reel(ctl, app, tmp_path, monkeypatch):
+    p = fake_play(str(tmp_path), 3, "320x180")
+    ctl.settings.keep_template("매일", [Subtitle("Day 4 of osu")], "earlier")
+    monkeypatch.setattr(ctl, "make", lambda *a: None)
+    ed = editor.Editor(ctl, p)
+    try:
+        ed.subs.load_btn.click()
+        assert ed.canvas.subtitles is ed.edit.subtitles and ed.edit.subtitles[0].text == "Day 5 of osu"
+        ed.subs.text.setPlainText("Day 9 of osu")
+        ed._make()
+        kept, = Settings.load().templates
+        assert kept["play"] == p.id and kept["cues"][0]["text"] == "Day 9 of osu"
+    finally:
+        ed.close()
+        app.processEvents()
+
+
+def test_broken_saved_settings_are_ignored():
+    from enso_reels.settings import Settings as S
+    import os
+    from enso_reels import paths
+    os.makedirs(paths.config_dir(), exist_ok=True)
+    good = {"name": "a", "play": "", "cues": [{"text": "b"}]}
+    with open(os.path.join(paths.config_dir(), "settings.json"), "w", encoding="utf-8") as f:
+        json.dump({"templates": [good, 5, {"name": 3, "cues": []}, {"name": "x"}], "tags": {"그림": ["a", 5]}}, f)
+    assert S.load().templates == [good]
+    assert PostBox(Edit.of(Play(duration=4)), "", SimpleNamespace(settings=S.load())).groups["그림"].own == ["a"]
+
+
+# ------------------------------------------------------------ ENSO Reels Studio 에서 가져오기
+def tree(folder):
+    """파일마다 내용과 고친 때."""
+    return {str(f.relative_to(folder)): (f.read_bytes(), f.stat().st_mtime_ns) for f in Path(folder).rglob("*") if f.is_file()}
+
+
+@pytest.fixture
+def old(home):
+    """Studio 가 남긴 것: 녹화 여섯(하나는 저장되다 만 것)과 설정."""
+    from enso_reels import studio
+    root = Path(studio.root())
+    for i in range(6):
+        d = root / "recordings" / f"20270102_04000{i}_000"
+        d.mkdir(parents=True)
+        (d / "play.mkv").write_bytes(b"video %d" % i)
+        if i != 4:
+            Play(id=d.name, dir=str(d), duration=9, edit={"subtitles": [{"text": f"Day {i}"}]}).save()
+    (root / "config").mkdir()
+    (root / "config" / "settings.json").write_text(json.dumps({"layout": {"kind": "basic", "dim": 81, "accent": "#fe6c90"}, "keep": 3,
+                                                               "out_dir": "elsewhere"}), encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def kept(app, home):
+    from enso_reels.store import Store
+
+    def start():
+        c = Controller(Settings.load(), OfflineSource(), Store(), OfflineSource())
+        c.take_over()
+        made.append(c)
+        return c
+    made = []
+    yield start
+    for c in made:
+        c.shutdown()
+
+
+def test_recordings_and_look_come_over_from_studio(app, home, old, kept):
+    from enso_reels import paths
+    before = tree(old)
+    mine = Settings(layout={"kind": "fill", "dim": 70}, keep=4, out_dir="mine")
+    mine.save()
+    c = kept()
+    assert c.settings.layout["accent"] == "#fe6c90" and (c.settings.keep, c.settings.out_dir) == (4, "mine")
+    assert json.loads(Path(mine.path() + ".before-studio").read_text(encoding="utf-8"))["layout"] == mine.layout
+    assert wait(app, lambda: len(c.settings.studio) > 1)
+    plays = c.store.all()
+    assert [p.id[-5] for p in plays] == ["5", "3", "2", "1"]                # 남겨 둘 수만큼, 다 저장된 것만
+    assert Path(plays[0].video_path).read_bytes() == b"video 5" and Edit.of(plays[0]).subtitles[0].text == "Day 5"
+    assert tree(old) == before                                              # 그쪽 것은 그대로
+    assert not (Path(paths.recordings_dir()).parent / "incoming").exists()
+
+    c.store.delete(plays[1].dir)                                            # 지운 것을 다시 가져오지 않는다
+    c.settings.layout = {"dim": 10}
+    c.settings.save()
+    again = kept()
+    assert wait(app, lambda: "20270102_040000_000" in again.settings.studio)    # 자리가 나서 다음 것
+    assert [p.id[-5] for p in again.store.all()] == ["5", "2", "1", "0"] and again.settings.layout == {"dim": 10}
+
+
+def test_look_used_here_later_is_kept(app, home, old, kept):
+    from enso_reels.store import Store
+    Settings(layout={"dim": 55}).save()
+    folder = Path(Store().root) / "20270103_000000_000"
+    folder.mkdir(parents=True)
+    Play(id=folder.name, dir=str(folder), duration=9).save()
+    c = kept()
+    assert c.settings.layout == {"dim": 55} and not c.settings.studio
+    assert wait(app, lambda: len(c.store.all()) == 5)
+
+
+def test_studio_copy_that_fails_leaves_nothing_behind(app, home, old, kept, monkeypatch):
+    from enso_reels import controller, paths
+    monkeypatch.setattr(controller, "MIN_FREE", 1 << 60)
+    c = kept()
+    assert wait(app, lambda: sum("못 가져옴" in x for x in c.log_lines) == 5)
+    assert not c.store.all() and c.settings.studio == ["settings.json"]
+    assert not (Path(paths.recordings_dir()).parent / "incoming").exists()
+
+
+def test_nothing_to_take_over(app, home, kept):
+    c = kept()
+    app.processEvents()
+    assert not c.settings.studio and not c.store.all() and not c.log_lines

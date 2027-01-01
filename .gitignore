@@ -7,6 +7,7 @@ selftest.txt
 .venv/
 ffmpeg/
 tosu/
+cloudflared/
 *.ensz
 *.olz
 *.osz

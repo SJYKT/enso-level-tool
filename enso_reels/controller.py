@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import audio, finder, instagram, link, osu_web, paths
+from . import audio, finder, instagram, link, osu_web, paths, studio, tunnel
 from .lang import tr
 from .layout import PAGE, Layout
 from .leveldata import intro_for, level_video, osu_intro
@@ -184,6 +184,35 @@ class Controller(QObject):
                 pass
         threading.Thread(target=run, daemon=True).start()
 
+    def take_over(self) -> None:
+        """ENSO Reels Studio 에서 쓰던 모양과 녹화한 판을 한 번 베껴 온다. 쓰던 설정은 옆에 하나 남겨 둔다."""
+        look = studio.look(self.settings, self.store)
+        if look:
+            if os.path.isfile(self.settings.path()):
+                shutil.copyfile(self.settings.path(), self.settings.path() + ".before-studio")
+            self.settings.layout = look
+            self.settings.studio.append(studio.LOOK)
+            self.settings.save()
+            self.log("ENSO Reels Studio 에서 쓰던 모양을 가져옴")
+
+        def work():
+            taken = []
+            for name in studio.waiting(self.settings, self.store):
+                try:
+                    studio.copy(name, self.store, MIN_FREE)
+                    taken.append(name)
+                except OSError as e:
+                    self.log(f"ENSO Reels Studio 의 녹화를 못 가져옴: {name}: {e}")
+            return taken
+
+        def done(taken, _err):
+            if taken:
+                self.settings.studio += taken
+                self.settings.save()
+                self.log(f"ENSO Reels Studio 에서 녹화 {len(taken)}개를 가져옴")
+                self.plays_changed.emit()
+        self.aside(work, done)
+
     def apply_config(self) -> None:
         for src in self.sources.values():
             src.set_config(dp=self.settings.show_dp, texts=link.texts())
@@ -231,7 +260,7 @@ class Controller(QObject):
     # ------------------------------------------------------------ 녹화 방법 찾기
     def _copying_screen(self) -> bool:
         """gdigrab 은 화면을 그대로 베껴서, 녹화에서 빼 둔 작은 창도 검은 상자로 찍힌다. 그때는 녹화가 끝난 다음에 보인다."""
-        return (self.take is not None and self.take.recorder is not None
+        return (self.take is not None and self.take.recorder is not None and self.take.state != "failed"
                 and self.method is not None and self.method.capture == "gdi")
 
     def _target(self, game: str, d: dict | None = None) -> Target:
@@ -600,23 +629,38 @@ class Controller(QObject):
     def _publish(self, play, st, made, edit):
         """제작이 끝난 바로 그 MP4만 전송한다. 게시 실패와 로컬 제작 성공은 별개다."""
         stop = self._publishing[play.id] = threading.Event()
-        st.update(state="publishing", publication="MP4 저장 완료 · Instagram에 게시 중…")
+        st.update(state="publishing", publication="Instagram에 게시하는 중…", publication_detail="")
         diagnostic = instagram.Diagnostic()
+        last = [""]
+
+        def say(text: str, **kw) -> None:       # 작업 스레드에서 불린다
+            text = tr(text, **kw)
+            if text != last[0]:
+                last[0] = text
+                self._posted.emit(lambda: show(text))
+
+        def show(text: str) -> None:
+            if st["state"] == "publishing":
+                st["publication"] = text
+                self._make_state(play)
 
         def work():
             try:
-                return instagram.publish(made, edit.post, edit.publish_to, stop, diagnostic=diagnostic)
-            except Exception:  # aside는 예외를 통째로 기록한다. 게시 작업에서는 항상 고정된 문구만 돌려준다.
-                return instagram.UNKNOWN
+                return instagram.publish(made, edit.post, edit.publish_to, stop, diagnostic=diagnostic, say=say,
+                                         share=tunnel.share if self.settings.insta_link else None)
+            except Exception:  # noqa: BLE001      aside는 예외를 통째로 기록한다. 게시 작업에서는 항상 고정된 문구만 돌려준다.
+                return instagram.UNKNOWN if diagnostic.attempted else instagram.FAILED
 
         def done(message, error):
+            message = message or instagram.UNKNOWN
             self._publishing.pop(play.id, None)
-            st.update(state="done", publication=message or instagram.UNKNOWN)
-            # 상세 정보는 편집기에서만 보여 준다. 트레이 알림이나 기록에는 넣지 않는다.
-            if message not in (instagram.SUCCESS, instagram.CANCELLED):
+            st.update(state="done", publication=message)
+            if message not in (instagram.SUCCESS, instagram.CANCELLED) and diagnostic.last is not None:
                 st["publication_detail"] = diagnostic.text()
+            for line in (*diagnostic.trail, message):       # 토큰, 주소, 계정은 들어 있지 않다
+                self.log(f"인스타: {line}")
             self._make_state(play)
-            self.notify.emit("Instagram 자동 게시", st["publication"])
+            self.notify.emit("Instagram 자동 게시", message)
         self.aside(work, done)
 
     def _osu_in_front(self) -> bool:

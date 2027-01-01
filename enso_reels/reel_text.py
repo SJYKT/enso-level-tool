@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 
 # 날마다 세는 글: Day 62, Hari ke-62, 62일차, 62일째
 DAYS = re.compile(r"(?<![a-z])(?:day|hari(?:\s+ke)?)[\s#-]*(\d{1,5})(?!\d)|(?<!\d)(\d{1,5})(?=\s*\uc77c\s*[\ucc28\uc9f8])", re.I)
 COLOR = re.compile("#[a-fA-F0-9]{6}")
+MAX_TAGS = 5                     # 인스타그램은 2025년 12월부터 게시글 하나에 해시태그를 5개까지만 받는다
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,43 @@ def later(q: Subtitle, days: int) -> Subtitle:
     return replace(q, text=q.text[:a] + new + q.text[b:], marks=tuple((move(x), move(y), c) for x, y, c in q.marks))
 
 
+def day(q: Subtitle) -> int | None:
+    """글 안의 날수. 'Day 62' 면 62."""
+    m = DAYS.search(q.text)
+    return int(m[1] or m[2]) if m else None
+
+
+# ------------------------------------------------------------ 자막 템플릿
+def template(name: str, cues: list[Subtitle], play: str) -> dict:
+    """저장해 둘 자막 한 벌. play = 이것을 마지막으로 쓴 판."""
+    return {"name": name, "play": play, "cues": [asdict(replace(q, keep=False)) for q in cues if q.text.strip()]}
+
+
+def from_template(t: dict, play: str) -> list[Subtitle]:
+    """템플릿의 자막. 다음 판에 불러오면 'Day 3' 이 'Day 4' 가 된다."""
+    cues = [Subtitle.load(d) for d in t["cues"]]
+    return cues if t.get("play") == play else [later(q, 1) for q in cues]
+
+
+def used(t: dict, cues: list[Subtitle], play: str) -> dict:
+    """그 템플릿으로 play 의 릴스를 만들었다: 날수를 고쳐 적은 것에 맞춰서, 다음에는 거기서 이어 센다."""
+    now, old = [day(q) for q in cues], [Subtitle.load(d) for d in t["cues"]]
+    new = []
+    for i, q in enumerate(old):
+        n = now[i] if i < len(now) and now[i] is not None else next((x for x in now if x is not None), None)
+        new.append(later(q, n - day(q)) if n is not None and day(q) is not None else q)
+    return template(t["name"], new, play)
+
+
+def tag_list(text: str) -> list[str]:
+    """적은 글에서 태그 이름들. 같은 것은 한 번만."""
+    found: dict[str, str] = {}
+    for name in re.split(r"[\s,#]+", text):
+        if name:
+            found.setdefault(name.casefold(), name)
+    return list(found.values())
+
+
 @dataclass(frozen=True)
 class Post:
     title: str = ""
@@ -93,17 +131,24 @@ class Post:
 
     @property
     def tag_names(self) -> list[str]:
-        return [part for part in re.split(r"[\s,#]+", self.tags) if part]
+        return tag_list(self.tags)
 
     @property
     def caption(self) -> str:
         tags = " ".join("#" + part for part in self.tag_names)
         return "\n\n".join(s for s in (self.title.strip(), self.description.strip(), tags) if s)
 
+    @property
+    def hashtags(self) -> int:
+        """제목과 설명에 적은 것까지."""
+        return len(re.findall(r"#\w", self.caption))
+
     def error(self) -> str:
         text = self.caption
-        if len(text) > 2200 or len(re.findall(r"#\w", text)) > 30 or len(re.findall(r"@[\w.]", text)) > 20:
-            return "게시글은 2,200자, 해시태그 30개, 언급 20개까지 가능해요."
+        if self.hashtags > MAX_TAGS:
+            return "인스타는 해시태그를 5개까지만 받아요. 몇 개 빼 주세요."
+        if len(text) > 2200 or len(re.findall(r"@[\w.]", text)) > 20:
+            return "게시글은 2,200자, 언급 20개까지 가능해요."
         return ""
 
 

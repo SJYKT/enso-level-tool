@@ -116,6 +116,9 @@ jobs:
       - name: Download tosu (reads PP, accuracy and combo of osu! lazer)
         shell: pwsh
         run: .github/scripts/get_tosu.ps1
+      - name: Download cloudflared (a short public link when Instagram refuses a direct upload)
+        shell: pwsh
+        run: .github/scripts/get_cloudflared.ps1
       - name: Build
         run: >
           pyinstaller --noconfirm --windowed --name "ENSO Reels" --icon enso_reels/icon.ico
@@ -126,6 +129,8 @@ jobs:
           --add-data "enso_reels/bridge;enso_reels/bridge"
           --add-data "tosu/tosu.exe;enso_reels/bin"
           --add-data "tosu/TOSU_LICENSE.txt;."
+          --add-data "cloudflared/cloudflared.exe;enso_reels/bin"
+          --add-data "cloudflared/CLOUDFLARED_LICENSE.txt;."
           run_enso_reels.py
       - name: Smoke test (frozen exe renders a reel and opens its windows)
         shell: pwsh

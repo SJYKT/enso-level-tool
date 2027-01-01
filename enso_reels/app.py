@@ -95,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         win.sizeHint()                  # 글꼴을 지금 읽어 둔다. 안 그러면 첫 판을 저장할 때 멈춰서 F7 이 늦게 먹힌다
     osu.watch()
+    if not paths.integrated_root:
+        ctl.take_over()
     code = app.exec()
     server.close()
     return code
