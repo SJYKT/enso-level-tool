@@ -60,7 +60,7 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", w.DWORD), ("u", U)]
 
 
-VK = {"enter": 0x0D, "esc": 0x1B, "space": 0x20, "f7": 0x76, "down": 0x28, **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"}}
+VK = {"enter": 0x0D, "esc": 0x1B, "space": 0x20, "f7": 0x76, "shift": 0x10, "down": 0x28, **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"}}
 
 
 def key(name, down=None):

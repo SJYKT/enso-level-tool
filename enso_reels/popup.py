@@ -27,7 +27,8 @@ if WIN:
     _u.UnregisterHotKey.argtypes = (w.HWND, ctypes.c_int)
 
 DARK = "#0b0d16"
-KEYS = (("F7", 0x76), ("F11", 0x7A))        # osu! 가 안 쓰는 글쇠. 다른 프로그램이 F7 을 쓰고 있으면 F11
+# 글쇠. 여기서 가져와도 osu! 는 눌린 글쇠를 다 보니까 osu! 가 안 쓰는 것이어야 한다. 다른 프로그램이 F7 을 쓰고 있으면 뒤의 것 (4 = Shift)
+F7, KEYS = 0x76, (("F7", 0), ("Shift+F7", 4))
 AFTER_LEAVE, AFTER_DONE = 5000, 8000        # 결과 화면에서 나간 뒤, 다 만든 뒤에 이만큼 더 보인다 (ms)
 
 
@@ -155,7 +156,7 @@ class Popup(QWidget):
         _u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x13)                     # HWND_TOPMOST, NOSIZE | NOMOVE | NOACTIVATE
         if first:
             _u.SetWindowDisplayAffinity(hwnd, 0x11)                     # 화면에서 잘라 녹화하는 PC 에서도 안 찍히게
-            self.key = next((name for name, code in KEYS if _u.RegisterHotKey(hwnd, 1, 0x4000, code)), "")
+            self.key = next((name for name, mod in KEYS if _u.RegisterHotKey(hwnd, 1, 0x4000 | mod, F7)), "")
 
     def hideEvent(self, e) -> None:
         if WIN:

@@ -1,5 +1,5 @@
 """만들어진 exe 를 그대로 진짜 osu! lazer 와 같이 돌려 본다 (잠깐 쓰는 것). win_exe.py osu!.exe "ENSO Reels.exe" ffmpeg폴더
-LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켠다."""
+LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켜고, F7 은 다른 프로그램(여기)이 먼저 차지해 둔다."""
 import ctypes
 import os
 import subprocess
@@ -66,6 +66,8 @@ def play():
 
 def main():
     osz = t.prepare()
+    if LATE:
+        check("F7 을 먼저 차지함", u.RegisterHotKey(None, 99, 0x4000, 0x76))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "ENSO_REELS"))}
     app = None
     if not LATE:
@@ -96,15 +98,21 @@ def main():
     check("클리어", play(), t.screen_line())
     check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
     time.sleep(1.5)
-    w1 = windows(app.pid)
+    w1, before = windows(app.pid), windows(game.pid)
     check("작은 창이 보임", len(w1) == 1, w1)
     check("녹화와 사진에서는 빠짐", w1 and w1[0][3] == 0x11)
     check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
     shot("result", 480)
     check("저장", until(lambda: "저장:" in log(), 40), log()[-400:])
+    if LATE:
+        key("shift", True)
+        time.sleep(0.05)
     key("f7")
+    if LATE:
+        key("shift", False)
     check("릴스 완성", until(lambda: "릴스 완성" in log(), 150), log()[-500:])
     check("작은 창이 그대로", len(windows(app.pid)) == 1, windows(app.pid))
+    check("osu! 창도 그대로", windows(game.pid) == before, before, windows(game.pid))
     subprocess.run(["taskkill", "/pid", str(game.pid)], capture_output=True)
     if not until(lambda: game.poll() is not None, 20):
         game.kill()
