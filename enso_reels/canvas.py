@@ -1,14 +1,16 @@
 """릴스 화면 미리보기. 인포 창과 영상을 마우스로 옮기고 모서리를 끌어 크기를 바꾼다."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import backdrop, panel, rear
+from . import backdrop, osu_lane, panel, rear, subtitles
 from .lang import tr
 from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PHOTO, PLAY, W, Layout
-from .play import Edit, Play, rec_to_out
+from .play import FPS, Edit, Play, rec_to_out
 from .rolling import Rolling
 
 SNAP = 14               # 가운데·가장자리에 붙는 거리 (릴스 픽셀)
@@ -19,12 +21,17 @@ MIN_VIDEO, MAX_VIDEO = 480, 2200
 class Canvas(QWidget):
     edited = Signal()
     clicked = Signal()
+    subtitle_selected = Signal(int)
+    subtitle_changed = Signal(int)
 
     def __init__(self, play: Play, lay: Layout):
         super().__init__()
         self.play, self.lay = play, lay
         self.info = panel.Info.of(play, lay)
-        self.segments = Edit.of(play).segments(play)    # 릴스에 남는 구간
+        edit = Edit.of(play)
+        self.segments = edit.segments(play)
+        self.subtitles = edit.subtitles
+        self.tail_frame: int | None = None
         self.image = QImage()               # 지금 장면
         self.back: backdrop.Backdrop | None = None      # 뒤에 깔 배경
         self.under: dict[str, QImage] = {}              # 배경 그림: 사진, 영상의 지금 장면
@@ -58,6 +65,8 @@ class Canvas(QWidget):
 
     def set_back(self, back: backdrop.Backdrop | None) -> None:
         self.back = back
+        self._movie = None
+        self._parts.clear()
         self.under = {PHOTO: QImage(back.photo)} if back and back.photo else {}
         self.update()
 
@@ -84,9 +93,17 @@ class Canvas(QWidget):
     def aspect(self) -> float:
         return self.play.aspect
 
+    def _visible_subtitles(self):
+        if self.subtitles:
+            n = self.tail_frame if self.tail_frame is not None else subtitles.frame_at(self.segments, self.t)
+            for i, q in enumerate(self.subtitles):
+                if q.visible(n, FPS):
+                    yield i, subtitles.sprite(q)
+
     def rects(self) -> list[tuple[str, QRectF]]:
         """마우스로 잡을 수 있는 것들 (위에 있는 것부터)."""
-        out = [("panel", panel.panel_rect(self.info, self.lay))]
+        out = [(f"sub{i}", QRectF(r)) for i, (r, _) in self._visible_subtitles()][::-1]
+        out.append(("panel", panel.panel_rect(self.info, self.lay)))
         if self.lay.kind == BASIC:
             out.append(("video", QRectF(*self.lay.video_rect(self.aspect))))
         return out
@@ -125,13 +142,15 @@ class Canvas(QWidget):
     def _scene(self, w: float, h: float, src: QRectF) -> tuple[QImage, QRectF]:
         """지금 장면(src 부분)을 화면에 w x h 로 그릴 그림. 배경을 깔 때는 그 크기로 미리 섞는다."""
         img, lay, back = self.image, self.lay, self.back
-        gains = back.gains(lay.dim) if back is not None and lay.backdrop and self.t < back.until else {}
+        gains = back.gains(lay.dim) if back is not None and lay.backdrop and back.since <= self.t < back.until else {}
         if not gains or min(w, h) < 2:
             return img, src
         w, h = round(w), round(h)
         region = (src.x() / img.width(), src.y() / img.height(), src.width() / img.width(), src.height() / img.height())
         add = 0
         for kind, gain in gains.items():
+            if kind == MOVIE and not back.showing_movie(self.play, self.t):
+                kind = PHOTO
             pic = self.under.get(kind)
             if pic is None or pic.isNull():
                 return img, src
@@ -140,6 +159,10 @@ class Canvas(QWidget):
                 self._parts[kind] = (key, backdrop.cut(pic, back.part(kind, pic.width(), pic.height(), self.aspect, region),
                                                        w, h))
             add = add + backdrop.light(self._parts[kind][1], gain)
+        lane = osu_lane.bounds(back.lane, (w, h), region)
+        if lane:
+            x, y, width, height = lane
+            add[y:y + height, x:x + width] = 0
         out = backdrop.cut(img, src, w, h)
         backdrop.mix(out, add, back.shown)
         return out, QRectF(0, 0, w, h)
@@ -192,6 +215,8 @@ class Canvas(QWidget):
         p.drawPixmap(r, pm, QRectF(pm.rect()))
         if panel.stat_items(self.info, lay):
             self._numbers(p, s)
+        for _, (rect, picture) in self._visible_subtitles():
+            p.drawImage(rect, picture)
         if self.dark > 0:
             p.fillRect(full, QColor(0, 0, 0, int(255 * self.dark)))
         if self.guides:
@@ -203,6 +228,8 @@ class Canvas(QWidget):
         lay, info, full, w, h = self.lay, self.info, QRectF(0, 0, W, H), round(W * s), round(H * s)
         what, soft = rear.kind(lay, self.back), rear.sigma(lay.blur) * s
         img = {PLAY: scene, MOVIE: self.under.get(MOVIE)}.get(what)
+        if what == MOVIE and not self.back.showing_movie(self.play, self.t):
+            img = self.under.get(PHOTO, QImage())
         key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.panel[lay.kind]))
 
         def shade(q, k):                # 어둡기와 그림자
@@ -285,6 +312,12 @@ class Canvas(QWidget):
         if hit is None:
             return
         name, corner = hit
+        if name.startswith("sub"):
+            i = int(name[3:])
+            first = self.subtitles[i]
+            self._grab = (name, corner, pt, first)
+            self.subtitle_selected.emit(i)
+            return
         first = {"panel": lambda: list(self.lay.panel[self.lay.kind]), "video": lambda: list(self.lay.video),
                  "focus": lambda: self.lay.focus}[name]()
         self._grab = (name, corner, pt, first)
@@ -304,6 +337,23 @@ class Canvas(QWidget):
             return
         self._moved = True
         self._snapped = False
+        if name.startswith("sub"):
+            i = int(name[3:])
+            rect, _ = subtitles.sprite(first)
+            if corner is None:
+                x, y = rect.x() + rect.width() / 2 + d.x(), rect.y() + rect.height() / 2 + d.y()
+                if abs(x - W / 2) < SNAP:
+                    x, self._snapped = W / 2, True
+                new = replace(first, x=round(min(W, max(0, x))), y=round(min(H, max(0, y))))
+            else:
+                dx = d.x() if corner in (1, 2) else -d.x()
+                dy = d.y() if corner in (2, 3) else -d.y()
+                scale = 1 + 2 * (dx * rect.width() + dy * rect.height()) / (rect.width()**2 + rect.height()**2)
+                new = replace(first, size=min(200, max(20, round(first.size * scale))))
+            self.subtitles[i] = new
+            self.subtitle_changed.emit(i)
+            self.update()
+            return
         if name == "focus":
             x, _y, w, _h = self.lay.fill_crop(self.play.width, self.play.height)
             room = (self.play.width - w) * W / w if w else 0
@@ -319,9 +369,10 @@ class Canvas(QWidget):
     def mouseReleaseEvent(self, e) -> None:
         if e.button() != Qt.MouseButton.LeftButton:
             return
+        subtitle = self._grab and self._grab[0].startswith("sub")
         moved, self._grab, self._moved = self._moved, None, False
         self.update()
-        if not moved and QRectF(0, 0, W, H).contains(self._to_reel(e.position())):
+        if not moved and not subtitle and QRectF(0, 0, W, H).contains(self._to_reel(e.position())):
             self.clicked.emit()
 
     def leaveEvent(self, _e) -> None:

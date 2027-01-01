@@ -5,6 +5,23 @@ import os
 import sys
 
 
+def _bridge_port() -> int:
+    """Use the existing ENSO bridge without changing its EXE, script or options."""
+    import json
+    from . import link, paths
+    from .server import PORT
+
+    try:
+        with open(os.path.join(paths.game_user_dir(), link.CONFIG), encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        port = cfg.get("port") if isinstance(cfg, dict) else None
+        if type(port) is int and 1 <= port <= 65535:
+            return port
+    except (OSError, ValueError):
+        pass
+    return PORT
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if any(a.startswith("--link-") for a in argv):
@@ -13,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from . import APP_NAME, APP_TITLE, lang, link, single, startup
+    from . import APP_NAME, APP_TITLE, lang, link, paths, single, startup
     from .controller import Controller
     from .osu import OsuSource
     from .popup import Popup
@@ -25,8 +42,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("enso.reels")
-    if getattr(sys, "frozen", False):   # 게임이 켜 줬으면 현재 폴더가 게임 폴더라서, 붙잡고 있지 않게 옮긴다
+        app_id = "enso.reels." + paths.edition.lower() if paths.integrated_root else "enso.reels"
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    if getattr(sys, "frozen", False) and paths.integrated_root:
+        # Keep relative writes away from the executable and protected Documents folders.
+        os.makedirs(paths.integrated_root, exist_ok=True)
+        os.chdir(paths.integrated_root)
+    elif getattr(sys, "frozen", False):   # 게임이 켜 줬으면 현재 폴더가 게임 폴더라서, 붙잡고 있지 않게 옮긴다
         os.chdir(os.path.dirname(sys.executable))
     settings = Settings.load()
     lang.use(settings.lang)
@@ -35,7 +57,15 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName(lang.tr(APP_TITLE))
     app.setQuitOnLastWindowClosed(False)
     server = BridgeServer()
-    claimed = single.claim(server, settings, "--tray" in argv)
+    if paths.integrated_root:
+        # Do not ask another version to quit or move the game to another port.
+        if not server.listen(_bridge_port()):
+            error_box(lang.tr("ENSO Reels {edition} 연결 포트를 열 수 없습니다. 기존 ENSO Reels를 트레이에서 종료해 주세요.",
+                              edition=paths.edition))
+            return 1
+        claimed = single.GO
+    else:
+        claimed = single.claim(server, settings, "--tray" in argv)
     if claimed == single.SHOWN:
         return 0
     if claimed != single.GO:
@@ -48,10 +78,13 @@ def main(argv: list[str] | None = None) -> int:
     if found != settings.game_dir:
         settings.game_dir = found
         settings.save()
-    if link.refresh(settings) and not settings.linked:
+    if paths.integrated_root:
+        settings.linked = link.is_linked(settings.game_dir)
+    elif link.refresh(settings) and not settings.linked:
         settings.linked = True          # 0.4.0 까지는 안 적어 두었다
         settings.save()
-    startup.apply(settings.start_with_windows)
+    if not paths.integrated_root:
+        startup.apply(settings.start_with_windows)
     store = Store()
     store.clean()
     osu = OsuSource(Popup())

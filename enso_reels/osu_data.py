@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bisect
+import csv
 import math
 import os
 import re
@@ -85,8 +86,10 @@ class Run:
         if self.last is not None:
             d, s = self.last, self.samples[-1]
             out["mods"] = mods(d["play"]["mods"])
+            dim = ((d.get("settings") or {}).get("background") or {}).get("dim")
+            if isinstance(dim, (float, int)) and 0 <= dim <= 100:
+                out["back"] = {"kind": "photo", "amount": round(1 - dim / 100, 3)}
             out |= {"chart": chart(d, out["mods"]["speed"], unicode, name), "hits": judged(self.samples, self.notes),
-                    "back": {"kind": "photo", "amount": round(1 - d["settings"]["background"]["dim"] / 100, 3)},
                     "c": list(s.counts), "acc": floor2(s.acc), "max": s.best, "score": s.score, "dp": whole(s.pp)}
         out["song"], out["pauses"] = timeline(self.marks, self.samples, out["mods"]["speed"])
         return out
@@ -202,7 +205,7 @@ def mods(m: dict) -> dict:
 def chart(d: dict, rate: float, unicode: bool, named: dict) -> dict:
     """tosu 가 알려 준 파일(.osu, 사진, 음원)과 값 → 곡 정보. unicode = 게임에서 원래 언어의 제목으로 보는지."""
     b, where = d["beatmap"], d["directPath"]
-    files = [os.path.join(d["folders"]["songs"], where[k]) if where[k] else ""
+    files = [os.path.join(d["folders"]["songs"], where[k]) if where.get(k) else ""
              for k in ("beatmapFile", "beatmapBackground", "beatmapAudio")]
     out = {"title": b["title"], "source": b["artist"], "mapper": b["mapper"], "diff": b["version"]}
     if unicode:
@@ -212,6 +215,10 @@ def chart(d: dict, rate: float, unicode: bool, named: dict) -> dict:
     out |= {"stars": b["stats"]["stars"]["total"], "notes": b["stats"]["objects"]["total"],
             "bpm": b["stats"]["bpm"]["common"] / rate, "length": max(0, time["lastObject"] - time["firstObject"]) / 1000 / rate,
             "mode": d["play"]["mode"]["number"], "bg": files[1], "song": files[2], "colors": [], "preview": 0.0}
+    if out["mode"] == MANIA:
+        keys = (b["stats"].get("cs") or {}).get("converted")
+        if isinstance(keys, (int, float)) and 1 <= keys <= 18:
+            out["keys"] = round(keys)
     try:
         with open(files[0], encoding="utf-8", errors="replace") as f:
             m = parse_osu(f.read())
@@ -219,6 +226,20 @@ def chart(d: dict, rate: float, unicode: bool, named: dict) -> dict:
         return out
     out |= {"bpm": usual_bpm(m) or out["bpm"], "colors": combo_colors(m),
             "preview": (0.4 * time["lastObject"] if m.preview_time is None else m.preview_time) / 1000}     # 안 정한 맵은 게임도 40% 쯤
+    for line in m.sections.get("Events", []):
+        # 파일 이름 안에 쉼표가 있어도 하나로 읽는다. 시작 시각은 배속을 적용하기 전의 곡 위치다.
+        try:
+            row = next(csv.reader([line], skipinitialspace=True))
+            if len(row) < 3 or not row[2].strip():
+                continue
+            if row[0].strip() in ("Background", "0") and "photo_name" not in out:
+                out.update(osu_file=files[0], photo_name=row[2].strip())
+            elif row[0].strip() in ("Video", "1") and "video_name" not in out:
+                offset = float(row[1]) / 1000
+                if math.isfinite(offset):
+                    out.update(osu_file=files[0], video_name=row[2].strip(), video_offset=offset)
+        except (csv.Error, ValueError):
+            continue
     return out
 
 

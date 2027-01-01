@@ -2,19 +2,22 @@
 from __future__ import annotations
 
 import copy
+import math
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout,
-                               QProgressBar, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox,
+                               QGridLayout, QHBoxLayout, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea,
+                               QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import APP_TITLE, backdrop, panel
 from .canvas import Canvas
 from .controller import Controller, open_path
 from .lang import tr, tr_error
 from .layout import BASIC, ITEMS, KINDS, Layout
-from .play import LATENCY, OSU, Edit, Play, out_to_rec, rec_to_out, total
+from .play import FPS, OSU, Edit, Play, out_to_rec, total
 from .player import Player
+from .reel_controls import PostBox, SubtitleBox
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
 from .ui import BackdropBox, Elided, RearBox, Swatch, app_icon, button, card, clock_text, label, say, slider
@@ -40,6 +43,7 @@ class Editor(QWidget):
         self.player = Player(play.video_path, self)
         self.movie: Player | None = None            # 뒤에 깔 맵 영상
         self.canvas = Canvas(play, self.lay)
+        self.canvas.subtitles = self.edit.subtitles
         self.line = Timeline(play, self.edit)
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 14)
@@ -56,10 +60,14 @@ class Editor(QWidget):
 
         self.player.frame.connect(self.canvas.set_frame)
         self.player.moved.connect(self._on_moved)
-        self.player.playing_changed.connect(lambda on: self.play_btn.setText("❚❚" if on else "▶"))
+        self.player.playing_changed.connect(self._playing_changed)
         self.player.failed.connect(lambda m: ctl.log(f"미리보기: {m}"))
         self.canvas.clicked.connect(self.player.toggle)
         self.canvas.edited.connect(self._look_changed)
+        self.canvas.subtitle_selected.connect(self._select_subtitle)
+        self.canvas.subtitle_changed.connect(self.subs.select)
+        self.subs.changed.connect(self.canvas.update)
+        self.post.changed.connect(lambda: self._make_state(self.play.id))
         self.line.seek.connect(self._scrub)
         self.line.changed.connect(self._cut_changed)
         self.line.selection_changed.connect(self._selection)
@@ -111,9 +119,8 @@ class Editor(QWidget):
             v.addWidget(head)
             v.addWidget(part)
             part.changed.connect(self._look_changed)
-            if part is self.back and self.play.game == OSU:         # osu! 에서 보인 배경 그대로다
-                head.hide()
-                part.hide()
+            if part is self.back and self.play.game == OSU:
+                part.setEnabled(False)           # 배경과 dim을 확인한 뒤에 켠다
 
         v.addWidget(label("강조색", "h2"))
         v.addLayout(self._accents())
@@ -158,18 +165,45 @@ class Editor(QWidget):
         v.addWidget(button("처음 모양으로", self._reset_look, "flat"), 0, Qt.AlignmentFlag.AlignLeft)
         v.addStretch(1)
 
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setWidget(box)
+        self.subs = SubtitleBox(self.edit.subtitles, self.player.output_time, self._seek_subtitle)
+        self.subs.guides.setChecked(self.guides.isChecked())
+        self.subs.guides.toggled.connect(self.guides.setChecked)
+        self.guides.toggled.connect(self.subs.guides.setChecked)
+        self.post = PostBox(self.edit, self.play.intro)
         side = QWidget()
-        side.setFixedWidth(312)
+        side.setFixedWidth(326)
         out = QVBoxLayout(side)
         out.setContentsMargins(0, 0, 0, 0)
         out.setSpacing(10)
-        out.addWidget(area, 1)
+        self.tabs, self.pages = QButtonGroup(self), QStackedWidget()
+        tabs = QHBoxLayout()
+        for i, (title, content) in enumerate((("디자인", box), ("자막", self.subs), ("게시", self.post))):
+            tab = button(title)
+            tab.setCheckable(True)
+            self.tabs.addButton(tab, i)
+            tab.setChecked(i == 0)
+            tabs.addWidget(tab, 1)
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            area.setWidget(content)
+            self.pages.addWidget(area)
+        self.tabs.idClicked.connect(self._tab)
+        out.addLayout(tabs)
+        out.addWidget(self.pages, 1)
         out.addWidget(self._maker())
         return side
+
+    def _tab(self, index):
+        self.tabs.button(index).setChecked(True)
+        self.pages.setCurrentIndex(index)
+        if index == 1:
+            self.cover.setChecked(False)
+
+    def _select_subtitle(self, index):
+        self.player.pause()
+        self._tab(1)
+        self.subs.select(index)
 
     def _accents(self) -> QGridLayout:
         """강조색: 직접 고르기, 그 아래 맵 배경에서 뽑은 색과 맵 노트 색."""
@@ -203,6 +237,8 @@ class Editor(QWidget):
         v.setSpacing(8)
         self.length = label("")
         v.addWidget(self.length)
+        self.pub_status = label("", "muted", True)
+        v.addWidget(self.pub_status)
         self.make_btn = button("", self._make, "primary")
         v.addWidget(self.make_btn)
         self.bar = QProgressBar()
@@ -213,7 +249,7 @@ class Editor(QWidget):
         row = QHBoxLayout(self.after)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(button("폴더 열기", lambda: open_path(self.play.made)), 1)
-        row.addWidget(button("글 복사", lambda: QGuiApplication.clipboard().setText(self.play.intro)), 1)
+        row.addWidget(button("글 복사", lambda: QGuiApplication.clipboard().setText(self.edit.post.caption or self.play.intro)), 1)
         v.addWidget(self.after)
         return box
 
@@ -258,8 +294,10 @@ class Editor(QWidget):
         self.resize(min(int(g.width() * 0.95), max(880, int((h - 170) * 9 / 16) + 312 + 220)), h)
 
     def _keys(self) -> None:
+        self.shortcuts = []
+
         def key(seq, fn):
-            QShortcut(QKeySequence(seq), self, fn)
+            self.shortcuts.append(QShortcut(QKeySequence(seq), self, fn))
         key(Qt.Key.Key_Space, self.player.toggle)
         key(Qt.Key.Key_Left, lambda: self._nudge(-1))
         key(Qt.Key.Key_Right, lambda: self._nudge(1))
@@ -267,6 +305,12 @@ class Editor(QWidget):
         key("Shift+Right", lambda: self._nudge(1 / 60))
         key(Qt.Key.Key_Delete, self.line.cut_selection)
         key(Qt.Key.Key_Escape, lambda: self.line.set_selection(None))
+        QApplication.instance().focusChanged.connect(self._focus_changed)
+
+    def _focus_changed(self, _previous, current):
+        typing = isinstance(current, (QLineEdit, QPlainTextEdit, QAbstractSpinBox)) and self.isAncestorOf(current)
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(not typing)
 
     def refresh_texts(self) -> None:
         """그때그때 달라지는 글 (언어를 바꿨을 때도)."""
@@ -286,13 +330,26 @@ class Editor(QWidget):
         self.player.pause()
         self.player.seek(t)
 
+    def _seek_subtitle(self, seconds):
+        self.player.pause()
+        # 두 프레임 사이로 정한 시작 시각은 실제로 자막이 보이는 첫 장으로 올린다.
+        self.player.seek_output(math.ceil(seconds * FPS - 1e-7) / FPS)
+
+    def _playing_changed(self, on: bool) -> None:
+        self.play_btn.setText("❚❚" if on else "▶")
+        # 일시정지하면 moved가 더 오지 않으므로 맵 영상도 여기에서 멈춘다.
+        self._follow(self.player.t)
+
     def _on_moved(self, t: float) -> None:
         self.line.set_time(t, follow=self.player.playing)
         segs = self.player.segments
-        self.clock.setText(f"{clock_text(rec_to_out(segs, t))} / {clock_text(total(segs) + self.edit.hold)}")
+        pos, length = self.player.output_time(), total(segs) + self.edit.hold
+        self.clock.setText(f"{clock_text(pos)} / {clock_text(length)}")
         self._follow(t)
-        dark = self.player.fade_at(t) if self.player.playing else 0.0
-        if dark != self.canvas.dark:
+        dark = self.player.fade_at(t, video=True)
+        tail = min(round(pos * FPS), round(length * FPS) - 1) if self.player.held is not None else None
+        if dark != self.canvas.dark or self.canvas.tail_frame != tail:
+            self.canvas.tail_frame = tail
             self.canvas.dark = dark
             self.canvas.update()
 
@@ -300,6 +357,8 @@ class Editor(QWidget):
         if back is None or self._closed:
             return
         self.canvas.set_back(back)
+        if self.play.game == OSU:
+            self.back.setEnabled(back.fits)
         if back.movie:
             self.movie = Player(back.movie, self, sound=False, rate=self.play.rate)
             self.movie.set_segments([(0.0, back.length)])
@@ -312,11 +371,14 @@ class Editor(QWidget):
         if self.movie is None:
             return
         m = self.movie
-        pos, end = self.play.t_to_song(t - LATENCY), max(0.0, self.canvas.back.length - 0.1)
-        want, run = min(max(0.0, pos), end), self.player.playing and 0 <= pos < end
+        pos = backdrop.movie_position(self.play, t)
+        end = max(0.0, self.canvas.back.length - (0.001 if self.play.game == OSU else 0.1))
+        want, run = min(max(0.0, pos), end), self.player.playing and self.player.held is None and 0 <= pos < end
+        if not m.playing and want >= self.canvas.back.length - 0.05:
+            run = False     # Player.play()가 끝에서 처음으로 돌리는 구간은 직접 옮긴다
         if run and m.playing:
-            if abs(m.t - want) > 0.15 and not m.seeking:
-                m.seek(min(end, want + m.lag))          # 옮기는 동안 플레이가 앞서 가는 만큼 더
+            if abs(m.t - want) > (0.06 if self.play.game == OSU else 0.15) and not m.seeking:
+                m.seek(min(end, want + m.lag * self.play.rate))     # 옮기는 동안 플레이가 앞서 가는 만큼 더
         elif abs(m.t - want) > 0.001:
             m.seek(want)
         if run != m.playing:
@@ -326,9 +388,11 @@ class Editor(QWidget):
     def _cut_changed(self) -> None:
         self.edit.fit_hold(self.play)
         segs = self._segments()
-        self.player.set_segments(segs)
+        self.player.set_segments(segs, self.edit.hold)
         self.canvas.set_segments(segs)
         n = total(segs) + self.edit.hold
+        self.subs.check(n)
+        self.post.check(n)
         text = tr("릴스 길이 {t}", t=clock_text(n))
         if n > MAX_SECONDS:
             text += tr("  (15분까지만 올릴 수 있어요)")
@@ -368,7 +432,7 @@ class Editor(QWidget):
         self._scrub(self.edit.start)
 
     def _got_wave(self, wave, err) -> None:
-        if err is None and wave is not None:
+        if not self._closed and err is None and wave is not None:
             self.line.wave = wave
             self.line.update()
 
@@ -409,6 +473,7 @@ class Editor(QWidget):
         lay.volume = self.edit.volume = self.player.volume = self.volume.value() / 100
         lay.fade_in = self.edit.fade_in = self.player.fade_in = round(self.fade_in.value(), 2)
         lay.fade_out = self.edit.fade_out = self.player.fade_out = round(self.fade_out.value(), 2)
+        self.canvas.dark = self.player.fade_at(self.player.t, video=True)
         self.volume_text.setText(f"{self.volume.value()}%")
         self.canvas.refresh()
         self.accent_btn.setIcon(_swatch(self.canvas.info.accent))
@@ -446,20 +511,29 @@ class Editor(QWidget):
     def _remember(self) -> None:
         self.ctl.settings.layout = self.lay.to_dict()
         self.ctl.settings.save()
-        auto = Edit.auto(self.play)
-        e = self.edit
-        same = not e.cuts and abs(e.start - auto.start) < 0.01 and abs(e.end - auto.end) < 0.01
-        self.play.edit = {} if same else {"start": e.start, "end": e.end, "cuts": e.cuts}
+        self.play.edit = self.edit.saved(self.play)
         self.play.save()
 
     def _make(self) -> None:
         st = self.ctl.jobs.get(self.play.id)
-        if st and st["state"] in ("wait", "work"):
+        if st and st["state"] in ("wait", "work", "publishing"):
             self.ctl.cancel_make(self.play.id)
             return
         self.player.pause()
+        n = total(self._segments()) + self.edit.hold
+        if not self.subs.check(n):
+            self._tab(1)
+            self.pages.currentWidget().ensureWidgetVisible(self.subs.warning)
+            return
+        if not self.post.check(n):
+            self._tab(2)
+            self.pages.currentWidget().ensureWidgetVisible(self.post.warning)
+            return
         self._remember()
-        self.ctl.make(self.play, copy.deepcopy(self.edit), copy.deepcopy(self.lay))
+        snapshot = copy.deepcopy(self.edit)
+        snapshot.publish_to = self.post.account()
+        self.post.send.setChecked(False)
+        self.ctl.make(self.play, snapshot, copy.deepcopy(self.lay))
 
     def _make_state(self, play_id: str) -> None:
         if play_id != self.play.id:
@@ -467,11 +541,21 @@ class Editor(QWidget):
         st = self.ctl.jobs.get(play_id)
         state = st["state"] if st else ""
         working = state in ("wait", "work")
+        self.post.check(total(self._segments()) + self.edit.hold)
+        self.post.setEnabled(not working and state != "publishing")
+        message = (st or {}).get("publication", "")
+        self.pub_status.setVisible(bool(message))
+        detail = (st or {}).get("publication_detail", "")
+        self.pub_status.setText(tr(message) + ("\n" + detail if detail else ""))
         self.bar.setVisible(working)
-        self.after.setVisible(state == "done")
+        self.after.setVisible(state in ("done", "publishing"))
         if working:
             self.bar.setValue(int(st["p"] * 100))
             self.make_btn.setText(tr("만드는 중… {n}%  (누르면 취소)", n=int(st["p"] * 100)))
+        elif state == "publishing":
+            self.make_btn.setText(tr("게시 중단 요청"))
+        elif self.post.send.isChecked():
+            self.make_btn.setText(tr("릴스 제작 후 Instagram에 게시"))
         else:
             self.make_btn.setText(tr({"done": "다시 제작", "fail": "다시 만들기"}.get(state, "릴스로 제작")))
         self.make_btn.setToolTip(tr_error(st["error"]) if state == "fail" else "")

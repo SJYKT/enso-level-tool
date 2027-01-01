@@ -1082,8 +1082,9 @@ def test_preview_looks_like_the_reel(app, tmp_path, shown, look):
     cv.image, cv.t = grab_frame(p, 1 + at), 1 + at
     if p.movie:
         cv.under[MOVIE] = grab_frame(Play(video=p.path(p.movie)), int(p.t_to_song(1 + at - LATENCY) * 30) / 30)
-    a, b = (backdrop.pixels(x.convertToFormat(QImage.Format.Format_RGB32))[..., :3].astype(int)
-            for x in (reel, cv.grab().toImage()))
+    # pixels()는 QImage의 메모리를 빌린다. 배열을 복사할 때까지 원본을 살려 둔다.
+    frames = [x.convertToFormat(QImage.Format.Format_RGB32) for x in (reel, cv.grab().toImage())]
+    a, b = (backdrop.pixels(x)[..., :3].astype(int) for x in frames)
     assert a.shape == b.shape
     off = np.abs(a - b).max(axis=2)
     x, y, w, h = (v // 2 for v in panel.stats_box(cv.info, lay))

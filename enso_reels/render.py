@@ -16,7 +16,7 @@ from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
-from . import audio, backdrop, panel, rear
+from . import audio, backdrop, panel, rear, subtitles
 from .backdrop import Backdrop
 from .lang import tr
 from .layout import BASIC, MOVIE, PHOTO, PLAY, H, W, Layout
@@ -193,6 +193,22 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
         g.add(f"[{k}:v]scale={yuv}yuva420p,setsar=1,loop=-1:1:0,fps={FPS}[color];[{a}:v]setsar=1[ink];"
               f"[color][ink]alphamerge[num];[{last}][num]overlay={n.x}:{n.y}:eof_action=repeat[numbered]")
         last = "numbered"
+    # 사용자 글은 PNG 안에만 넣는다. 필터 문법으로 해석하지 않는다.
+    for i, q in enumerate(edit.subtitles):
+        if not q.text.strip() or q.start >= length:
+            continue
+        first, stop = q.frames(FPS)
+        if stop is not None and stop <= first:
+            raise RuntimeError("자막 종료를 시작보다 늦게 설정해 주세요.")
+        rect, img = subtitles.sprite(q)
+        path = os.path.join(tmp, f"sub{i}.png")
+        if not img.save(path):
+            raise RuntimeError("자막을 그리지 못했어요.")
+        k = g.input(path)
+        when = f"gte(n,{first})" + (f"*lt(n,{stop})" if stop is not None else "")
+        g.add(f"[{k}:v]scale={yuv}yuva420p,setsar=1[sub{i}];"
+              f"[{last}][sub{i}]overlay={rect.x()}:{rect.y()}:eof_action=repeat:enable='{when}'[text{i}]")
+        last = f"text{i}"
     sound = g.input(wav)
     fades = ""
     if edit.fade_in > 0:
@@ -205,7 +221,11 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
             *g.args, "-filter_complex", g.script(), "-map", "[v]", "-map", f"{sound}:a",
             *enc, "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{length:.6f}",
+            "-c:a", "aac", "-b:a", "128k" if edit.publish_to else "192k", "-ar", "48000", "-t", f"{length:.6f}",
+            # 편집 목록 없이 AAC 준비 패킷을 넣으면 첫 영상 프레임이 1024/48000초 길어진다.
+            # 음수 시각의 준비 패킷만 버리고 실제 음성 패킷은 그대로 둔다.
+            *(["-bf", "0", "-flags:v", "+cgop", "-use_editlist", "0",
+               "-bsf:a", "noise=amount=0:drop='lt(pts,0)'"] if edit.publish_to else []),
             "-movflags", "+faststart", out]
 
 
@@ -255,7 +275,7 @@ class Job:
             errs = []
             for look, b in looks:
                 images = _write_images(tmp, play, look, segs, b)
-                for name, enc in encoders(length, self.prefer):
+                for name, enc in encoders(length, "" if edit.publish_to else self.prefer):
                     code, err = self._encode(_command(play, look, edit, segs, tmp, images, wav, done, enc, b), length,
                                              images.numbers)
                     if code == 0 and os.path.isfile(done) and os.path.getsize(done) <= MAX_BYTES:
@@ -277,7 +297,7 @@ class Job:
             cover.save(cover_path, "JPG", 94)
             intro = os.path.join(folder, tr(INTRO_NAME))
             with open(intro, "w", encoding="utf-8") as f:
-                f.write(play.intro + "\n")
+                f.write((edit.post.caption or play.intro) + "\n")
             self._step(1.0)
             return Made(folder, video, cover_path, intro, length, note)
         finally:

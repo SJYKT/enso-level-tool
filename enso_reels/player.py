@@ -7,7 +7,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
-from .play import rec_to_out, total
+from .play import FPS, out_to_rec, rec_to_out, total
 
 SEEK_GAP = 0.045            # 막대를 끌 때 이보다 자주는 옮기지 않는다
 
@@ -24,6 +24,9 @@ class Player(QObject):
         self.volume, self.fade_in, self.fade_out = 1.0, 0.0, 0.0
         self.t = 0.0
         self.playing = False
+        self.hold = 0.0
+        self.held: float | None = None     # 결과 화면의 마지막 프레임에서 흐른 릴스 시간
+        self._hold_start = 0.0
         self._want: float | None = None         # 옮겨 달라고 한 곳 (아직 안 보냄)
         self._sent = 0.0
         self.lag = 0.0                          # 옮기는 데 걸린 시간
@@ -50,10 +53,30 @@ class Player(QObject):
         self._p.setSource(QUrl())
 
     # ------------------------------------------------------------
-    def set_segments(self, segments) -> None:
+    def set_segments(self, segments, hold=0.0) -> None:
+        if self.held is not None and (segments != self.segments or hold != self.hold):
+            self.pause()
+            self.held = None
         self.segments = list(segments)
+        self.hold = hold
+
+    def output_time(self) -> float:
+        return total(self.segments) + self.held if self.held is not None else rec_to_out(self.segments, self.t)
+
+    def seek_output(self, seconds: float) -> None:
+        tail = seconds - total(self.segments)
+        if self.segments and self.hold > 0 and tail >= 0:
+            self._p.pause()
+            start, end = self.segments[-1]
+            self.seek(max(start, end - 1 / FPS))
+            self.held = min(self.hold, tail)
+            self._hold_start = time.perf_counter() - self.held
+            self.moved.emit(self.t)
+        else:
+            self.seek(out_to_rec(self.segments, seconds))
 
     def seek(self, t: float) -> None:
+        self.held = None
         self.t = max(0.0, t)
         self._want = self.t
         self.moved.emit(self.t)
@@ -82,12 +105,15 @@ class Player(QObject):
     def play(self) -> None:
         if not self.segments:
             return
-        if self.t >= self.segments[-1][1] - 0.05:
+        if self.held is not None and self.held < self.hold:
+            self._hold_start = time.perf_counter() - self.held
+        elif self.t >= self.segments[-1][1] - 0.05:
             self.seek(self.segments[0][0])
         else:
             self._skip(self.t)
         self.playing = True
-        self._p.play()
+        if self.held is None:
+            self._p.play()
         self._timer.start()
         self.playing_changed.emit(True)
 
@@ -128,18 +154,27 @@ class Player(QObject):
             if self._want is None:
                 self._timer.stop()
             return
+        if self.held is not None:
+            self.held = min(self.hold, time.perf_counter() - self._hold_start)
+            self.moved.emit(self.t)
+            if self.held >= self.hold:
+                self.pause()
+            return
         if self._want is None and self._jump is None:
             t = self._p.position() / 1000
             # 옮긴 곳보다 조금 앞을 알려 줄 때가 있다 (1000분의 1초로 반올림, 그 장면이 시작한 때). 그대로 믿으면
             # 구간의 처음이 아직 빼는 곳으로 보여서 처음으로 끝없이 되돌아간다.
             self.t = self._from if self._from - 0.5 < t < self._from else t
+        at_end = self._p.playbackState() == QMediaPlayer.PlaybackState.StoppedState
         if self.segments and self._jump is None:
+            if self.hold and (self.t >= self.segments[-1][1] or at_end):
+                self.seek_output(total(self.segments))
+                return
             if self.t >= self.segments[-1][1]:
                 self.pause()
                 self.seek(self.segments[-1][1])
                 return
             self._skip(self.t)
-        at_end = self._p.playbackState() == QMediaPlayer.PlaybackState.StoppedState
         if at_end:              # 영상 끝까지 갔다
             self.playing = False
             self._p.pause()
@@ -149,12 +184,17 @@ class Player(QObject):
             self._out.setVolume(max(0.0, min(1.0, self.volume * (1 - self.fade_at(self.t)))))
         self.moved.emit(self.t)
 
-    def fade_at(self, t: float) -> float:
+    def fade_at(self, t: float, video=False) -> float:
         """그 순간 화면을 얼마나 어둡게 할지 (0 = 그대로, 1 = 검정)."""
         if not self.segments:
             return 0.0
         o, length = rec_to_out(self.segments, t), total(self.segments)
+        if video:              # 영상은 마지막 정지 구간까지, 소리는 정지 직전까지 흐려진다
+            if self.held is not None:
+                o = length + self.held
+            length += self.hold
         a = 1 - o / self.fade_in if self.fade_in > 0 and o < self.fade_in else 0.0
         left = length - o
-        b = 1 - left / self.fade_out if self.fade_out > 0 and left < self.fade_out else 0.0
+        fade_out = min(length, self.fade_out)
+        b = 1 - left / fade_out if fade_out > 0 and left < fade_out else 0.0
         return max(0.0, min(1.0, max(a, b)))

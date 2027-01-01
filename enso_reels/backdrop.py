@@ -3,7 +3,7 @@
     릴스 = 녹화 + (1 - a) × (새 배경 × 밝기 - 녹화에 보이던 배경 × 그 밝기)
     a = 배경 위에 그려진 것(노트, 글자)의 진하기 = (max(r, g, b) - 보이던 밝기) / (1 - 보이던 밝기)
 
-진짜 게임이 배경을 켜고 그린 같은 장면과 비교해서 고른 식이다. 릴스(ffmpeg)는 lay(), 편집 창 미리보기는 mix() 가 만든다."""
+ENSO에서 배경을 켜고 그린 장면과 비교해서 고른 식이다. 릴스(ffmpeg)는 lay(), 편집 창 미리보기는 mix() 가 만든다."""
 from __future__ import annotations
 
 import math
@@ -16,6 +16,7 @@ from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
+from . import osu_lane
 from .layout import MOVIE, PHOTO
 from .leveldata import level_video
 from .play import FPS, LATENCY, OSU, Play
@@ -34,6 +35,9 @@ class Backdrop:
     length: float = 0.0                 # 영상 길이 (초)
     shown: float = 0.0                  # 녹화에 이미 보이는 밝기 (까맣게 가리고 쳤으면 0)
     shown_kind: str = ""
+    osu: bool = False
+    lane: tuple | None = None
+    since: float = 0.0
     until: float = math.inf             # 녹화 시간으로 이때부터는 클리어 화면이라 그대로 둔다
 
     def gains(self, dim: int) -> dict[str, float]:
@@ -45,12 +49,15 @@ class Backdrop:
             out[self.shown_kind] = out.get(self.shown_kind, 0.0) - self.shown
         return {k: v for k, v in sorted(out.items(), key=lambda x: x[1]) if abs(v) > 0.002}
 
+    def showing_movie(self, play: Play, t: float) -> bool:
+        return bool(self.movie) and (not self.osu or 0 <= movie_position(play, t) < self.length)
+
     def part(self, kind: str, width: float, height: float, aspect: float, region=WHOLE) -> QRectF:
         """배경 그림(width x height)에서 게임 화면의 region(0~1)에 보이는 곳."""
         w, h = width, height
         if not (kind == MOVIE and self.shown_kind == MOVIE):    # 게임은 영상을 화면에 맞춰 늘인다. 이미 보이면 그대로 맞춘다
             w, h = min(w, h * aspect), min(h, w / aspect)
-        if kind == PHOTO:
+        if kind == PHOTO and not self.osu:
             w, h = w / ZOOM, h / ZOOM
         x, y, rw, rh = region
         return QRectF((width - w) / 2 + x * w, (height - h) / 2 + y * h, rw * w, rh * h)
@@ -59,18 +66,35 @@ class Backdrop:
 # ------------------------------------------------------------ 살펴보기
 def look(play: Play) -> Backdrop:
     """녹화 하나에 깔 배경을 찾는다. (ffmpeg 를 몇 번 불러서 느리다)"""
-    out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "")
-    if play.game == OSU:                            # 맵 사진이 osu! 에서 정한 어둡기로 이미 보인다. 그대로 둔다
-        out.fits, out.shown = False, float(play.back.get("amount") or 0)
-        return out
-    for path in (play.path(play.movie), level_video(play.chart)):
+    out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "", osu=play.game == OSU)
+    if out.osu and out.photo and QImage(out.photo).isNull():
+        out.photo = ""
+    for path in (play.path(play.movie), "" if out.osu else level_video(play.chart)):
         if path and os.path.isfile(path) and play.song and not out.movie:
             try:
                 p = media.probe(path)
             except RuntimeError:                    # 망가진 영상이면 사진으로
                 continue
-            if p.has_video and p.width and p.height:
+            if p.has_video and p.width and p.height and p.duration_ms > 0:
                 out.movie, out.size, out.length = path, (p.width, p.height), p.duration_ms / 1000
+    if out.osu:
+        # 밝기를 알 수 없거나 이미 배경이 보이는 판은 덧칠하지 않는다. 뒷배경은 별도로 쓸 수 있다.
+        out.shown = float(play.back.get("amount") or 0)
+        out.fits = play.back.get("amount") == 0 and bool(out.photo or out.movie)
+        if out.fits:
+            out.since = max(0.0, play.song[0][0]) if play.song else 0.0
+            out.until = _result_screen(play) if play.clear is not None else math.inf
+            mode = play.chart.get("mode")
+            if mode in (osu_lane.TAIKO, osu_lane.MANIA):
+                a, b = play.auto_range()
+                b = min(b, out.until)
+                frames = []
+                for fraction in (0.2, 0.5, 0.8):
+                    frame = _gray(play.video_path, a + (b - a) * fraction, 0.08, size=(320, 180))
+                    if len(frame):
+                        frames.append(frame[0].reshape(180, 320))
+                out.lane = osu_lane.lane(mode, play.aspect, play.chart.get("keys") or 0, frames)
+        return out
     out.until = _result_screen(play)
     out.shown_kind = play.back.get("kind") or ""
     if play.back:
@@ -86,12 +110,13 @@ def look(play: Play) -> Backdrop:
     return out
 
 
-def _gray(path: str, t: float, seconds: float, more: str = "") -> np.ndarray:
+def _gray(path: str, t: float, seconds: float, more: str = "", size=(64, 36)) -> np.ndarray:
     """녹화의 작은 흑백 장면들."""
+    w, h = size
     r = media._run([media._bin("ffmpeg"), "-v", "error", "-ss", f"{max(0.0, t):.4f}", "-t", f"{seconds:.4f}", "-i", path,
-                    "-an", "-vf", f"scale=64:36:flags=area:out_range=pc,format=gray{more}", "-f", "rawvideo", "-"])
-    n = len(r.stdout) // (64 * 36)
-    return np.frombuffer(r.stdout, np.uint8, n * 64 * 36).reshape(n, -1).astype(np.int16)
+                    "-an", "-vf", f"scale={w}:{h}:flags=area:out_range=pc,format=gray{more}", "-f", "rawvideo", "-"])
+    pixels = w * h
+    return np.frombuffer(r.stdout, np.uint8, len(r.stdout) // pixels * pixels).reshape(-1, pixels).astype(np.int16)
 
 
 def _result_screen(play: Play) -> float:
@@ -127,8 +152,8 @@ def lay(g, back: Backdrop, play: Play, dim: int, segs, counts, rec: str, size, r
     """[rec] 뒤에 배경을 까는 필터를 g 에 더하고 결과 이름을 돌려준다.
     size = rec 의 크기, region = 게임 화면에서 rec 에 보이는 곳 (0~1)."""
     gains = back.gains(dim)
-    last = _frames_until(segs, counts, back.until)
-    if not gains or not last:
+    first, last = (_frames_until(segs, counts, t, back.osu) for t in (back.since, back.until))
+    if not gains or last <= first:
         return rec
     w, h = size
     n = len(gains)
@@ -138,12 +163,13 @@ def lay(g, back: Backdrop, play: Play, dim: int, segs, counts, rec: str, size, r
     g.add(f"color=c=black:s={w}x{h}:r={FPS},trim=end_frame=1,format=yuv420p,lutyuv=y=0,loop=-1:1:0,split={n}"
           + "".join(f"[bz{i}]" for i in range(n)))
     for i, (kind, gain) in enumerate(gains.items()):
+        light = _light(abs(gain), osu_lane.bounds(back.lane, size, region))
         if kind == MOVIE:
             movie(g, back, play, segs, counts, back.part(MOVIE, *back.size, play.aspect, region), size, f"bg{i}",
-                  "," + _light(abs(gain)))
+                  "," + light, region)
         else:
-            _photo(g, back, play, abs(gain), size, region, tmp, f"bg{i}")
-        off = f",lutyuv=y=0:u=128:v=128:enable='gte(n,{last})'" if last < sum(counts) else ""
+            _photo(g, back, play, light, size, region, tmp, f"bg{i}")
+        off = f",lutyuv=y=0:u=128:v=128:enable='lt(n,{first})+gte(n,{last})'" if first or last < sum(counts) else ""
         luma, chroma = ("addition", "grainmerge") if gain > 0 else ("subtract", "grainextract")
         g.add(f"[bg{i}]setsar=1{off}[bh{i}]")
         g.add(f"[bh{i}][bz{i}][ba{i}]maskedmerge[bw{i}]")
@@ -159,35 +185,52 @@ def _mask(shown: float) -> str:
     return f + (f",lut=y='clip((val-{255 * shown:.3f})/{1 - shown:.5f}+0.5,0,255)'" if shown else "")
 
 
-def _light(gain: float) -> str:
+def _light(gain: float, lane=None) -> str:
     """그림을 gain 만큼 어둡게. 밝기는 16 이 아니라 0 부터라서 그대로 더할 수 있다."""
-    return (f"format=yuv420p,lutyuv=y='max(0,(val-16)*{gain:.4f}+0.5)':u='128+(val-128)*{gain:.4f}+0.5'"
+    block = ""
+    if lane:
+        x, y, w, h = lane
+        block = f"drawbox=x={x}:y={y}:w={w}:h={h}:color=black:t=fill,"
+    return (f"format=yuv420p,{block}lutyuv=y='max(0,(val-16)*{gain:.4f}+0.5)':u='128+(val-128)*{gain:.4f}+0.5'"
             f":v='128+(val-128)*{gain:.4f}+0.5'")
 
 
-def _photo(g, back: Backdrop, play: Play, gain: float, size, region, tmp: str, out: str) -> None:
+def _photo(g, back: Backdrop, play: Play, light: str, size, region, tmp: str, out: str) -> None:
     img = QImage(back.photo)
     path = os.path.join(tmp, "photo.png")
     cut(img, back.part(PHOTO, img.width(), img.height(), play.aspect, region), *size).save(path)
     k = g.input(path)
-    g.add(f"[{k}:v]scale=out_color_matrix=bt709:out_range=tv,{_light(gain)},loop=-1:1:0,fps={FPS}[{out}]")
+    g.add(f"[{k}:v]scale=out_color_matrix=bt709:out_range=tv,{light},loop=-1:1:0,fps={FPS}[{out}]")
 
 
-def movie(g, back: Backdrop, play: Play, segs, counts, part: QRectF, size, out: str, look: str = "") -> None:
+def movie(g, back: Backdrop, play: Play, segs, counts, part: QRectF, size, out: str, look: str = "", region=None) -> None:
     """맵 영상의 part 를 size 크기로, 릴스의 장면마다 곡 위치에 맞춰서 [out] 으로. look = 장면마다 더 할 필터."""
     old = os.path.splitext(back.movie)[1].lower() in (".ogv", ".ogg") or back.size[1] < 720
     names = []
-    for i, (pos, frames) in enumerate(pieces(play, segs, counts)):
+    for i, (pos, frames) in enumerate(pieces(play, segs, counts, back.length)):
+        names.append(f"[{out}p{i}]")
+        if pos is None:             # osu! 영상이 없는 구간에는 사진. 뒷배경도 같은 시각에 바뀐다.
+            if back.photo:
+                k = g.input(back.photo)
+                img = QImage(back.photo)
+                area = back.part(PHOTO, img.width(), img.height(), play.aspect if region else size[0] / size[1],
+                                 region or WHOLE)
+                src = (f"[{k}:v]crop={area.width():.0f}:{area.height():.0f}:{area.x():.0f}:{area.y():.0f},"
+                       f"scale={size[0]}:{size[1]}:out_color_matrix=bt709:out_range=tv,trim=end_frame=1,loop=-1:1:0")
+            else:
+                src = f"color=black:s={size[0]}x{size[1]}:r={FPS}"
+            g.add(f"{src},format=yuv420p{look},setsar=1,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS{names[-1]}")
+            continue
         wait = min(frames, round(max(0.0, -pos) / play.rate * FPS))         # 곡이 시작하기 전에는 첫 장면
         at = min(max(0.0, pos), max(0.0, back.length - 0.2))                # 영상이 먼저 끝나면 마지막 장면
         k = g.input("-noautorotate", "-ss", f"{at:.6f}", "-t", f"{(frames - wait) / FPS * play.rate + 1:.6f}", back.movie)
-        g.add(f"[{k}:v]settb=AVTB,setpts=PTS/{play.rate:.6f},"
+        skip = max(0.0, pos - at) if back.osu else 0.0
+        g.add(f"[{k}:v]settb=AVTB,setpts=(PTS-{skip:.6f}/TB)/{play.rate:.6f},"
               f"crop={part.width():.0f}:{part.height():.0f}:{part.x():.0f}:{part.y():.0f},"
               f"scale={size[0]}:{size[1]}:flags=bilinear:in_color_matrix={'bt601' if old else 'bt709'}"
               f":out_color_matrix=bt709:out_range=tv,format=yuv420p{look},setsar=1,fps={FPS}:start_time=0,"
               f"tpad=start={wait}:start_mode=clone:stop=-1:stop_mode=clone,trim=end_frame={frames},"
               f"setpts=PTS-STARTPTS[{out}p{i}]")
-        names.append(f"[{out}p{i}]")
     g.add(f"{''.join(names)}{join(len(names))}[{out}]")
 
 
@@ -196,11 +239,39 @@ def join(n: int) -> str:
     return f"concat=n={n}:v=1:a=0,settb=1/{FPS},setpts=N" if n > 1 else "null"
 
 
-def pieces(play: Play, segs, counts) -> list[tuple[float, int]]:
+def movie_position(play: Play, t: float) -> float:
+    """녹화 시각 → 맵 영상 시각. 파일 시작 오프셋은 곡과 같은 시간 단위다."""
+    pos = play.t_to_song(round(t - LATENCY, 9))
+    return round(pos - play.chart.get("video_offset", 0.0), 9) if play.game == OSU else pos
+
+
+def pieces(play: Play, segs, counts, length=math.inf) -> list[tuple[float | None, int]]:
     """릴스 순서대로 (영상 위치, 장수). 일시정지처럼 영상이 이어지는 곳은 하나로 합친다."""
-    out: list[tuple[float, int]] = []
+    out: list[tuple[float | None, int]] = []
     for (a, _b), n in zip(segs, counts):
-        pos = play.t_to_song(a - LATENCY)
+        if play.game == OSU:
+            # 인트로 건너뛰기도 한 구간 안에 들어갈 수 있다. 프레임 경계를 기준으로 나눠 장수를 보존한다.
+            breaks = {0, n}
+            for t, _ in play.song[1:]:
+                i = math.ceil((t + LATENCY - a) * FPS - 1e-7)
+                if 0 < i < n:
+                    breaks.add(i)
+            edges = sorted(breaks)
+            for begin, end in zip(edges, edges[1:]):
+                pos = movie_position(play, a + begin / FPS)
+                count = end - begin
+                before = min(count, max(0, math.ceil(-pos * FPS / play.rate - 1e-6)))
+                after = count
+                if math.isfinite(length):
+                    after = min(count, max(before, math.ceil((length - pos) * FPS / play.rate - 1e-6)))
+                if before:
+                    out.append((None, before))
+                if after > before:
+                    out.append((max(0, pos + before * play.rate / FPS), after - before))
+                if count > after:
+                    out.append((None, count - after))
+            continue
+        pos = movie_position(play, a)
         if out and abs(out[-1][0] + out[-1][1] / FPS * play.rate - pos) < 0.06:
             out[-1] = (out[-1][0], out[-1][1] + n)
         else:
@@ -208,12 +279,15 @@ def pieces(play: Play, segs, counts) -> list[tuple[float, int]]:
     return out
 
 
-def _frames_until(segs, counts, t: float) -> int:
+def _frames_until(segs, counts, t: float, osu: bool = False) -> int:
     """릴스에서 녹화 시간 t 보다 앞에 있는 장수."""
     n = 0
     for (a, b), c in zip(segs, counts):
         if t < b:
-            return n + min(c, max(0, math.floor((t - a) * FPS + 0.1)))
+            # osu!의 미리보기는 합성 시작을 포함하고 끝은 제외한다. 경계 직전 장까지 세어 준다.
+            at = (t - a) * FPS
+            frames = math.ceil(at - 1e-7) if osu else math.floor(at + 0.1)
+            return n + min(c, max(0, frames))
         n += c
     return n
 

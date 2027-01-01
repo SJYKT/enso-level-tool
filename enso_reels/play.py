@@ -9,6 +9,7 @@ import os
 from dataclasses import asdict, dataclass, field
 
 from .lang import tr
+from .reel_text import Post, Subtitle
 
 FILE = "play.json"
 VIDEO = "play.mkv"
@@ -85,6 +86,10 @@ class Play:
     @property
     def cover_path(self) -> str:
         return self.path(self.cover)
+
+    @property
+    def caption(self) -> str:
+        return Post.load(self.edit.get("post")).caption or self.intro
 
     # ------------------------------------------------------------ 곡 정보
     @property
@@ -200,6 +205,9 @@ class Edit:
     fade_in: float = 0.0
     fade_out: float = 0.8
     hold: float = HOLD                             # 마지막 화면을 이만큼 더 보여 준다
+    subtitles: list[Subtitle] = field(default_factory=list)
+    post: Post = field(default_factory=Post)
+    publish_to: str = ""       # 편집기에서 이번 제작에만 전달한다. 저장하거나 복원하지 않는다.
 
     @classmethod
     def auto(cls, play: Play, **kw) -> "Edit":
@@ -213,7 +221,20 @@ class Edit:
         if old.get("end"):
             e.start, e.end = float(old["start"]), float(old["end"])
             e.cuts = [list(c) for c in old.get("cuts") or []]
+        if isinstance(old.get("subtitles"), list):
+            e.subtitles = [Subtitle.load(q) for q in old["subtitles"] if isinstance(q, dict)]
+        e.post = Post.load(old.get("post"))
         return e.fit_hold(play)
+
+    def saved(self, play: Play) -> dict:
+        auto = Edit.auto(play)
+        same = not self.cuts and abs(self.start - auto.start) < 0.01 and abs(self.end - auto.end) < 0.01
+        out = {} if same else {"start": self.start, "end": self.end, "cuts": [list(c) for c in self.cuts]}
+        if any(q.text.strip() for q in self.subtitles):
+            out["subtitles"] = [asdict(q) for q in self.subtitles if q.text.strip()]
+        if self.post.caption:
+            out["post"] = asdict(self.post)
+        return out
 
     def fit_hold(self, play: Play) -> "Edit":
         """클리어 화면에서 끝날 때만 마지막 화면을 멈춰서 조금 더 보여 준다."""

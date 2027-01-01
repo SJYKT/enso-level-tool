@@ -4,12 +4,18 @@ from __future__ import annotations
 import os
 import sys
 
+# Set only by the separate launcher, before settings or recordings are opened.
+integrated_root = ""
+edition = "Integrated"
+
 
 def _base(env: str, fallback: str) -> str:
     return os.environ.get(env) or os.path.expanduser(fallback)
 
 
 def config_dir() -> str:
+    if integrated_root:
+        return os.path.join(integrated_root, "config")
     if sys.platform == "win32":
         return os.path.join(_base("APPDATA", "~"), "ENSO Reels")
     return os.path.join(_base("XDG_CONFIG_HOME", "~/.config"), "ENSO Reels")
@@ -17,6 +23,8 @@ def config_dir() -> str:
 
 def recordings_dir() -> str:
     """최근에 클리어한 판의 녹화 (자동으로 지워지는 곳)."""
+    if integrated_root:
+        return os.path.join(integrated_root, "recordings")
     if sys.platform == "win32":
         return os.path.join(_base("LOCALAPPDATA", "~"), "ENSO Reels", "recordings")
     return os.path.join(_base("XDG_CACHE_HOME", "~/.cache"), "ENSO Reels", "recordings")
@@ -35,6 +43,8 @@ def osu_dir() -> str:
 
 
 def default_out_dir() -> str:
+    if integrated_root:
+        return os.path.join(integrated_root, "Exports")
     videos = os.path.join(os.path.expanduser("~"), "Videos")
     return os.path.join(videos if os.path.isdir(videos) else os.path.expanduser("~"), "ENSO 릴스")
 

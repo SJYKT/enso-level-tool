@@ -143,7 +143,7 @@ class PlayRow(QWidget):
         self.main.setToolTip(tr_error(st["error"]) if state == "fail" else "")
 
     def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(self.play.intro)
+        QGuiApplication.clipboard().setText(self.play.caption)
         self.copy.setText(tr("복사됨"))
         QTimer.singleShot(1200, self, lambda: self.copy.setText(tr("글 복사")))
 
@@ -166,7 +166,10 @@ class MainWindow(QWidget):
         self._todo = ""                            # 연결 버튼이 할 일
         self._restarting, self._warned = False, 0
         self.setObjectName("root")
-        say(self, APP_TITLE, "setWindowTitle")
+        if paths.integrated_root:
+            self.setWindowTitle(f"ENSO Reels {paths.edition}")
+        else:
+            say(self, APP_TITLE, "setWindowTitle")
         self.setWindowIcon(app_icon())
         self.resize(600, 640)
         self.setMinimumSize(460, 380)
@@ -175,6 +178,8 @@ class MainWindow(QWidget):
         v.setSpacing(12)
         top = QHBoxLayout()
         top.addWidget(label(APP_TITLE, "h1"))
+        if paths.integrated_root:
+            top.addWidget(label(paths.edition, "muted"))
         top.addStretch(1)
         top.addWidget(button("설정", self.open_settings))
         v.addLayout(top)
@@ -261,15 +266,17 @@ class MainWindow(QWidget):
                 self._use(self.game.folder)
             st = connection.look(self.ctl.settings.game_dir, self.game, self.ctl.server.waited)
             kind, text = st.kind, tr(st.text)
-        self._todo = st.do
-        self.connect_btn.setVisible(bool(st.do))
-        if st.do:
+        self._todo = "" if paths.integrated_root else st.do
+        if paths.integrated_root and st.do == LINK:
+            text = tr("기존 ENSO Reels에서 게임 연결을 먼저 설정해 주세요.")
+        self.connect_btn.setVisible(bool(self._todo))
+        if self._todo:
             self.connect_btn.setText(tr(connection.BUTTONS[st.do]))
         self.enso.say(kind, text, st.stuck)
         osu = self.ctl.status(OSU)
         self.osu.say(*osu, osu[0] == "error")
         rec = "rec" in (kind, osu[0])
-        tip = f"{tr(APP_TITLE)}\n" + re.sub(r" \d+:\d\d$", "", text if on or osu[0] == "off" else osu[1])
+        tip = f"{self.windowTitle()}\n" + re.sub(r" \d+:\d\d$", "", text if on or osu[0] == "off" else osu[1])
         if (rec, tip) != self._in_tray:     # 작업 표시줄이 바쁘면 여기서 기다리게 되니까 바뀐 때만 (녹화한 시간은 안 보인다)
             self._in_tray = rec, tip
             self.tray.setIcon(app_icon(rec))
@@ -469,6 +476,9 @@ class SettingsDialog(QDialog):
         self.dp = self._check(v, "게임 화면에 실시간 DP 보이기", self.s.show_dp)
         self.auto = self._check(v, "ENSO 를 켜면 이 프로그램도 같이 켜기", self.s.start_with_game)
         self.boot = self._check(v, "윈도우를 켜면 이 프로그램도 같이 켜기", self.s.start_with_windows)
+        if paths.integrated_root:
+            self.auto.hide()
+            self.boot.hide()
         self.folder = self._check(v, "릴스를 다 만들면 폴더 열기", self.s.open_folder)
         self.level = self._check(v, "소리 크기를 다른 릴스와 비슷하게 맞추기", self.s.level_sound)
         self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게", self.s.screen_capture)
@@ -497,8 +507,11 @@ class SettingsDialog(QDialog):
         self.where = label("", wrap=True)
         row.addWidget(self.where, 1)
         self.link_btn = button("", self._toggle_link)
-        row.addWidget(self.link_btn)
-        row.addWidget(button("폴더 바꾸기", self._pick_game))
+        if paths.integrated_root:
+            self.link_btn.hide()
+        else:
+            row.addWidget(self.link_btn)
+            row.addWidget(button("폴더 바꾸기", self._pick_game))
         v.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(button("녹화 방법 다시 찾기", self._find, "flat"))
@@ -575,8 +588,9 @@ class SettingsDialog(QDialog):
         if other:
             self.win.ctl.find_again()
         self.win.ctl.apply_config()
-        link.refresh(s)
-        startup.apply(s.start_with_windows)
+        if not paths.integrated_root:
+            link.refresh(s)
+            startup.apply(s.start_with_windows)
         super().accept()
         if s.lang != before:
             self.win.change_language()

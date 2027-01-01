@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import audio, finder, link, paths
+from . import audio, finder, instagram, link, paths
 from .lang import tr
 from .layout import Layout
 from .leveldata import intro_for, level_video, osu_intro
 from .osu import OsuSource
+from .osu_files import backgrounds
 from .play import ENSO, OSU, OSU_RESULT_SECONDS, RESULT_SECONDS, Edit, Play
 from .recorder import Method, Recorded, Recorder, Target, find_method, method_by_name
 from .render import Cancelled, Job, Made
@@ -66,11 +67,22 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
     if take.left is not None:                       # 넘어가는 화면이 릴스의 마지막 장면이 되지 않게
         p.duration = min(p.duration, at(take.left) - 0.1)
     p.result = take.result
-    bg = take.chart.get("bg") or ""
+    p.back = take.back
+    if p.game == OSU:
+        bg, video = backgrounds(p.chart)
+        if video:
+            p.movie = _keep_video(video, take.folder, p.chart["video_name"])
+    else:
+        bg = take.chart.get("bg") or ""
+        p.movie = _keep_video(level_video(take.chart), take.folder)
     if bg and os.path.isfile(bg):
-        p.cover = "cover" + _picture_type(bg)
-        shutil.copyfile(bg, os.path.join(take.folder, p.cover))
-    p.movie, p.back = _keep_video(level_video(take.chart), take.folder), take.back
+        try:
+            cover = "cover" + _picture_type(bg)
+            shutil.copyfile(bg, os.path.join(take.folder, cover))
+            p.cover = cover
+        except OSError:
+            if p.game != OSU:  # osu!에서 맵이 교체되더라도 녹화는 보관한다
+                raise
     p.intro = intro_for(take.chart, handle) if p.game == ENSO else osu_intro(p)
     p.save()
     if not p.has_audio:
@@ -86,17 +98,20 @@ def _picture_type(path: str) -> str:
         return ".png" if f.read(4) == b"\x89PNG" else ".jpg"
 
 
-def _keep_video(video: str, folder: str) -> str:
+def _keep_video(video: str, folder: str, osu_name: str = "") -> str:
     """맵을 지우거나 고쳐도 릴스를 만들 수 있게 배경 영상을 녹화와 같이 둔다. 파일 이름을 돌려준다."""
     if not video:
         return ""
-    name = "movie" + os.path.splitext(video)[1].lower()
+    name = "movie" + os.path.splitext(osu_name or video)[1].lower()
     path = os.path.join(folder, name)
     try:
-        try:
-            os.link(video, path)            # 같은 드라이브면 공간을 더 안 쓴다
-        except OSError:
-            shutil.copyfile(video, path)
+        if not osu_name:                    # osu!의 해시 저장소에는 하드 링크도 만들지 않는다
+            try:
+                os.link(video, path)
+                return name
+            except OSError:
+                pass
+        shutil.copyfile(video, path)
     except OSError:
         return ""
     return name
@@ -119,6 +134,8 @@ class Controller(QObject):
         self.jobs: dict[str, dict] = {}         # id → {"p", "state", "error", "folder"}
         self._queue: list[tuple[Play, Layout, Edit | None]] = []
         self._job: Job | None = None
+        self._publishing: dict[str, threading.Event] = {}
+        self._closing = False
         self._finding, self._then = False, None
         self.busy: set[str] = set()             # 편집 창이 열어 둔 녹화 폴더
         self.log_lines: list[str] = []
@@ -476,7 +493,7 @@ class Controller(QObject):
     # ------------------------------------------------------------ 릴스 만들기
     def make(self, play: Play, edit: Edit | None = None, layout: Layout | None = None) -> None:
         cur = self.jobs.get(play.id)
-        if cur and cur["state"] in ("wait", "work"):
+        if self._closing or cur and cur["state"] in ("wait", "work", "publishing"):
             return
         self.jobs[play.id] = {"p": 0.0, "state": "wait", "error": "", "folder": ""}
         self._queue.append((play, layout or Layout.from_dict(self.settings.layout), edit))
@@ -484,15 +501,19 @@ class Controller(QObject):
         self._next()
 
     def cancel_make(self, play_id: str) -> None:
+        if play_id in self._publishing:
+            self._publishing[play_id].set()
+            return
         self._queue = [q for q in self._queue if q[0].id != play_id]
         if self._job is not None and self._job.play.id == play_id:
+            self.jobs[play_id]["cancelled"] = True
             self._job.cancel()
         elif play_id in self.jobs:
             self.jobs.pop(play_id)
             self.make_changed.emit(play_id)
 
     def _next(self) -> None:
-        if self._job is not None or not self._queue:
+        if self._closing or self._job is not None or not self._queue:
             return
         play, layout, edit = self._queue.pop(0)
         st = self.jobs[play.id]
@@ -526,12 +547,36 @@ class Controller(QObject):
                 self.log(f"릴스 완성 {made.seconds:.0f}초짜리, {time.perf_counter() - began:.0f}초 걸림: {made.folder}")
                 if made.note:
                     self.log(made.note)
+                if edit and edit.publish_to and not self._closing and not st.get("cancelled"):
+                    self._publish(play, st, made, edit)
                 if self.settings.open_folder and not self._osu_in_front():
                     open_path(made.folder)
                 self.plays_changed.emit()
             self._make_state(play)
             self._next()
         self.aside(job.run, done)
+
+    def _publish(self, play, st, made, edit):
+        """제작이 끝난 바로 그 MP4만 전송한다. 게시 실패와 로컬 제작 성공은 별개다."""
+        stop = self._publishing[play.id] = threading.Event()
+        st.update(state="publishing", publication="MP4 저장 완료 · Instagram에 게시 중…")
+        diagnostic = instagram.Diagnostic()
+
+        def work():
+            try:
+                return instagram.publish(made, edit.post, edit.publish_to, stop, diagnostic=diagnostic)
+            except Exception:  # aside는 예외를 통째로 기록한다. 게시 작업에서는 항상 고정된 문구만 돌려준다.
+                return instagram.UNKNOWN
+
+        def done(message, error):
+            self._publishing.pop(play.id, None)
+            st.update(state="done", publication=message or instagram.UNKNOWN)
+            # 상세 정보는 편집기에서만 보여 준다. 트레이 알림이나 기록에는 넣지 않는다.
+            if message not in (instagram.SUCCESS, instagram.CANCELLED):
+                st["publication_detail"] = diagnostic.text()
+            self._make_state(play)
+            self.notify.emit("Instagram 자동 게시", st["publication"])
+        self.aside(work, done)
 
     def _osu_in_front(self) -> bool:
         """전체 화면 osu! 는 다른 창이 앞으로 나오면 내려가 버린다. 그동안은 결과 화면의 작은 창에서 연다."""
@@ -551,7 +596,7 @@ class Controller(QObject):
         st = self.jobs.get(play.id)
         if st is None:
             self._tell_game("", "")
-        elif st["state"] == "done":
+        elif st["state"] in ("done", "publishing"):
             self._tell_game("done", "릴스 완성 · 폴더 열기", "open")
         elif st["state"] == "fail":
             self._tell_game("fail", "만들지 못했어요 · 다시 하기", "make")
@@ -563,6 +608,9 @@ class Controller(QObject):
 
     # ------------------------------------------------------------ 끝내기
     def shutdown(self) -> None:
+        self._closing = True
+        for stop in self._publishing.values():
+            stop.set()
         if self._job is not None:
             self._job.cancel()
         take, self.take = self.take, None
