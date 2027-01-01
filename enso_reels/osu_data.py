@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from enso_tool.osu import OsuMap, parse_osu
 
+from . import osu_web
+
 LOG_LAG = 0.05          # osu! 가 기록에 적고 우리가 읽기까지
 MANIA = 3
 
@@ -86,11 +88,13 @@ class Run:
         if self.last is not None:
             d, s = self.last, self.samples[-1]
             out["mods"] = mods(d["play"]["mods"])
-            dim = ((d.get("settings") or {}).get("background") or {}).get("dim")
+            bg = (d.get("settings") or {}).get("background") or {}
+            dim, blur = bg.get("dim"), bg.get("blur")
             if isinstance(dim, (float, int)) and 0 <= dim <= 100:
-                out["back"] = {"kind": "photo", "amount": round(1 - dim / 100, 3)}
+                out["back"] = {"kind": "photo", "amount": round(1 - dim / 100, 3), "movie": bg.get("video") is not False,
+                               "blur": round(blur / 100, 3) if isinstance(blur, (float, int)) and 0 <= blur <= 100 else 0.0}
             out |= {"chart": chart(d, out["mods"]["speed"], unicode, name), "hits": judged(self.samples, self.notes),
-                    "c": list(s.counts), "acc": floor2(s.acc), "max": s.best, "score": s.score, "dp": whole(s.pp)}
+                    "player": osu_web.of_tosu(d.get("profile")), "c": list(s.counts), "acc": floor2(s.acc), "max": s.best, "score": s.score, "dp": whole(s.pp)}
         out["song"], out["pauses"] = timeline(self.marks, self.samples, out["mods"]["speed"])
         return out
 
@@ -214,7 +218,10 @@ def chart(d: dict, rate: float, unicode: bool, named: dict) -> dict:
     time = b["time"]
     out |= {"stars": b["stats"]["stars"]["total"], "notes": b["stats"]["objects"]["total"],
             "bpm": b["stats"]["bpm"]["common"] / rate, "length": max(0, time["lastObject"] - time["firstObject"]) / 1000 / rate,
-            "mode": d["play"]["mode"]["number"], "bg": files[1], "song": files[2], "colors": [], "preview": 0.0}
+            "mode": d["play"]["mode"]["number"], "bg": files[1], "song": files[2], "colors": [], "preview": 0.0, "stats": values(b)}
+    for key in ("id", "set"):
+        if isinstance(b.get(key), int) and b[key] > 0:                  # 누리집에 있는 맵
+            out[key] = b[key]
     if out["mode"] == MANIA:
         keys = (b["stats"].get("cs") or {}).get("converted")
         if isinstance(keys, (int, float)) and 1 <= keys <= 18:
@@ -241,6 +248,21 @@ def chart(d: dict, rate: float, unicode: bool, named: dict) -> dict:
         except (csv.Error, ValueError):
             continue
     return out
+
+
+def values(b: dict) -> dict:
+    """맵의 난이도 값 (모드를 넣은 것)과 노트 수. 릴스의 비트맵 카드에 쓴다."""
+    s, out = b["stats"], {}
+    for key in ("cs", "ar", "od", "hp"):
+        v = (s.get(key) or {}).get("converted")
+        if isinstance(v, (int, float)) and math.isfinite(v):
+            out[key] = round(v, 2)
+    objects = s.get("objects") or {}
+    out |= {k: objects[k] for k in ("circles", "sliders") if isinstance(objects.get(k), int)}
+    if out.get("cs") and not out["cs"] % 1:
+        out["keys"] = int(out["cs"])                                    # mania 는 키 수가 여기에 온다
+    status = str((b.get("status") or {}).get("name") or "").lower()
+    return out | ({"status": status} if status else {})
 
 
 def usual_bpm(m: OsuMap) -> float:

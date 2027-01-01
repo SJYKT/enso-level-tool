@@ -8,6 +8,10 @@
   소스는 https://code.qt.io 와 https://download.qt.io 에서 받을 수 있어요. (ENSO 릴스에만 들어 있어요)
 - **Pretendard JP** (https://github.com/orioncactus/pretendard, SIL OFL 1.1) — ENSO 릴스의 글꼴.
   라이선스 전문은 `enso_reels/fonts/Pretendard_LICENSE.txt`.
+- **Quicksand** (https://github.com/andrew-paglinawan/QuicksandFamily, SIL OFL 1.1) — osu! 릴스의 프로필·비트맵 카드 글꼴.
+  라이선스 전문은 `enso_reels/fonts/Quicksand_LICENSE.txt`.
+- **Twemoji** (https://github.com/jdecked/twemoji, 그림은 CC BY 4.0) — osu! 프로필 카드의 국기. 크기만 줄였어요.
+  라이선스 전문은 `enso_reels/fonts/flags.zip` 안에 있어요.
 - **tosu** (https://github.com/tosuapp/tosu, LGPL v3) — ENSO 릴스가 osu! lazer 의 PP·정확도·콤보를 읽을 때 따로 켜는 프로그램.
   4.27.0 을 고치지 않고 그대로 넣었어요. 라이선스는 `TOSU_LICENSE.txt` 와 `FFMPEG_LICENSE.txt`(GPL v3 전문),
   소스는 https://github.com/tosuapp/tosu/tree/v4.27.0 에서 받을 수 있어요. (ENSO 릴스에만 들어 있어요)

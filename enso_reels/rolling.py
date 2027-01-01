@@ -1,6 +1,7 @@
 """인포 창의 DP · 정확도 · 콤보: 값이 바뀌면 자리마다 슬롯머신처럼 굴러가다 걸린다. 올라가면 위에서, 내려가면 아래에서 나온다.
 
-릴스와 편집 창 미리보기가 같은 그림을 쓴다. 아무 시간이나 바로 그릴 수 있게, 굴러간 만큼을 '값이 바뀐 것마다 용수철 하나'의 합으로 센다."""
+릴스와 편집 창 미리보기가 같은 그림을 쓴다. 아무 시간이나 바로 그릴 수 있게, 굴러간 만큼을 '값이 바뀐 것마다 용수철 하나'의 합으로 센다.
+osu! 의 PP 만은 굴러가지 않고 게임의 카운터처럼 새 값까지 센다. 거의 모든 노트에서 바뀌어서, 굴리면 잠시도 안 멈추고 읽을 수가 없다."""
 from __future__ import annotations
 
 import bisect
@@ -13,7 +14,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from . import panel
 from .layout import Layout
 from .panel import Info
-from .play import FPS, Play, Stat, rec_to_out, stat_changes
+from .play import FPS, OSU, Play, Stat, rec_to_out, stat_changes
 
 SPEED = 14.0, 34.0                  # 굴러가는 빠르기: 느긋할 때, 바로 또 바뀔 때
 BOUNCE = 0.06                       # 걸릴 때 이만큼(숫자 한 칸 = 1) 지나쳤다 돌아온다
@@ -21,6 +22,7 @@ LEFT_FIRST = 0.13                   # 왼쪽 자리일수록 이만큼씩 빨리
 SETTLE = 0.7                        # 바뀌고 이만큼(초) 지나면 다 멈춰 있다
 SHUTTER = 0.5                       # 빨리 구를 때 번지는 정도 (한 장 시간 가운데 찍히는 만큼)
 ROW, PITCH, FADE = 62.0, 56.0, 9.0  # 보이는 창 높이, 위아래 숫자 간격, 창 가장자리가 흐려지는 폭 (인포 창 기준 크기)
+COUNT = 0.5                         # osu! 의 PP 가 새 값까지 세는 시간 (초)
 TOP = 13                            # 숫자 띠의 맨 위 숫자 (…, 13, 12, … 0, -1, … 의 1의 자리)
 CELLS = 18
 
@@ -29,8 +31,25 @@ def _value(k: str, s: Stat) -> int:
     return s.dp if k == "dp" else s.combo if k == "combo" else int(f"{s.acc:.2f}".replace(".", ""))
 
 
+class Count:
+    """게임의 PP 카운터: 바뀔 때마다 그때 보이던 수에서 새 값으로 COUNT 초 동안, 끝으로 갈수록 천천히 세어 간다."""
+
+    def __init__(self, times: list[float], values: list[int]):
+        self.times, self.values, self.starts = times, values, list(values[:1])
+        for i in range(1, len(values)):
+            self.starts.append(self._at(times[i], i - 1))
+
+    def _at(self, t: float, i: int) -> float:
+        left = 1 - min(1.0, max(0.0, (t - self.times[i]) / COUNT))
+        return self.values[i] + (self.starts[i] - self.values[i]) * left * left
+
+    def at(self, t: float) -> float:
+        return self._at(t, max(0, bisect.bisect_right(self.times, t) - 1))
+
+
 class Rolling:
     """릴스 한 편의 숫자 줄. x, y 는 릴스 화면에서 놓을 곳, color 는 색, draw(t) 는 릴스 시간 t 의 진하기."""
+    rgba = False
 
     def __init__(self, info: Info, layout: Layout, play: Play, segs):
         self.x, self.y, w, h = panel.stats_box(info, layout)
@@ -39,10 +58,13 @@ class Rolling:
         self.clear = rec_to_out(segs, play.clear) - 1e-6 if cleared else math.inf
         self.times = [t for t, _ in changes]
         self.fields: list[_Field] = []
+        self.count = None
         turns, shown, speed = [], [], []
         for k, x, width in panel.stat_columns(info, layout):
             values = np.array([_value(k, s) for _, s in changes])
             f = _Field(k, info, layout, x, width, values, sum(len(t) for t in turns))
+            if k == "dp" and play.game == OSU:
+                self.count = f, Count(self.times, [int(v) for v in values])
             digits = values // 10 ** np.arange(f.places)[:, None]           # 자리마다 (1의 자리부터)
             step = np.diff(digits % 10, axis=1)
             up = np.diff(values) > 0
@@ -62,6 +84,10 @@ class Rolling:
         p.end()
         self.alpha = np.zeros((h, w), np.uint8)
         self.last = None
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.color.width(), self.color.height()
 
     def _speed(self, values: np.ndarray) -> np.ndarray:
         """값이 바뀐 차례마다: 다음에 또 바뀌기 전에 걸리게."""
@@ -94,6 +120,11 @@ class Rolling:
             at += go
             move += fast * self.speed[i]
             see += (self.shown[i] - self.shown[i - 1]) * (1 - (1 + 1.4 * ago) * np.exp(-1.4 * ago))
+        if self.count:
+            f, count = self.count
+            n, places = slice(f.first, f.first + f.places), 10 ** np.arange(f.places)
+            value = round(count.at(t))
+            at[n], move[n], see[n] = value // places % 10, 0, (value >= places) | (places == 1)
         return at, move, np.clip(see, 0, 1)
 
     def image(self, t: float) -> QImage:

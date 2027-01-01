@@ -68,10 +68,14 @@ def test_only_known_black_osu_recordings_are_changed(app, tmp_path):
     p = recording(tmp_path)
     back = backdrop.look(p)
     assert back.gains(70) == {PHOTO: pytest.approx(0.3)} and not back.gains(100)
-    assert back.part(PHOTO, 640, 360, p.aspect).getRect() == pytest.approx((0, 0, 640, 360))
+    zoom = (1 + 100 / (768 * 16 / 9)) * 1.002             # 게임이 마우스를 따라 움직일 자리만큼 키운다 (진짜 dim 70 화면과 견준 값)
+    assert back.part(PHOTO, 640, 360, p.aspect).getRect() == pytest.approx(
+        (320 - 320 / zoom, 180 - 180 / zoom, 640 / zoom, 360 / zoom))
     assert back.until == pytest.approx(p.clear, abs=1 / FPS)
-    for p.back in ({}, {"kind": "photo"}, {"amount": 0.3}):
+    for p.back in ({}, {"kind": "photo"}, {"amount": 1}):
         assert not backdrop.look(p).fits
+    for p.back, more in (({"amount": 0.3}, {}), ({"amount": 0.5}, {}), ({"amount": 0.1}, {PHOTO: pytest.approx(0.2)})):
+        assert backdrop.look(p).gains(70) == more           # 모자란 만큼만 더하고, 더 밝게 친 판은 그대로
     p.back = {"amount": 0}
     p.movie = "movie.mp4"
     (tmp_path / p.movie).write_bytes(b"bad")

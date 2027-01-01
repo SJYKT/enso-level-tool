@@ -55,6 +55,12 @@ TEXTS = {
     "화면에서 글자를 끌어 옮기고 모서리로 크기를 바꿔요.": ("Drag text to move it or drag a corner to resize.", "Seret teks untuk memindahkannya atau sudutnya untuk mengubah ukuran."),
     "글자 크기": ("Font size", "Ukuran teks"),
     "글자색": ("Text color", "Warna teks"),
+    "글자를 끌어서 고르고 색을 누르면 그 글자만 바뀌어요.": (
+        "Select words, then press a color to change only those.", "Pilih kata, lalu tekan warna untuk mengubah kata itu saja."),
+    "Day 1 넣기": ("Add “Day 1”", "Tambah “Day 1”"),
+    "Day 1 of playing OSU! … 글을 넣어요": ("Adds the text “Day 1 of playing OSU! …”", "Menambah teks “Day 1 of playing OSU! …”"),
+    "다음 osu! 릴스에도 넣기 (Day 수는 날마다 +1)": (
+        "Also in my next osu! reels (Day +1 daily)", "Juga di reel osu! berikutnya (Day +1)"),
     "마지막 줄 강조": ("Highlight last line", "Sorot baris akhir"),
     "외곽선 색": ("Outline color", "Warna garis"),
     "외곽선 두께": ("Outline width", "Tebal garis"),
@@ -256,6 +262,21 @@ TEXTS = {
     "기본": ("Standard", "Standar"),
     "꽉 채우기": ("Fill screen", "Penuhi layar"),
     "인포 창에 보일 것": ("Shown in the info panel", "Isi panel info"),
+    "osu! 프로필": ("osu! profile", "Profil osu!"),
+    "osu! 아이디": ("osu! username", "Nama pengguna osu!"),
+    "새로 받기": ("Refresh", "Muat ulang"),
+    "프로필과 비트맵 정보를 osu! 사이트에서 다시 받아요": (
+        "Gets the profile and beatmap info from the osu! website again", "Mengambil ulang profil dan info beatmap dari situs osu!"),
+    "osu! 사이트에서 받는 중이에요": ("Getting it from the osu! website", "Mengambil dari situs osu!"),
+    "osu! 사이트에서 못 받았어요. 아이디와 인터넷을 확인해 주세요.": (
+        "Couldn't get it from the osu! website. Check the username and your internet.",
+        "Gagal mengambil dari situs osu!. Periksa nama pengguna dan internetmu."),
+    "osu! 아이디를 적고 새로 받기를 누르면 프로필이 나와요": (
+        "Type your osu! username and press Refresh to show your profile", "Ketik nama pengguna osu! lalu tekan Muat ulang untuk menampilkan profil"),
+    "보일 것": ("Shown", "Tampilkan"),
+    "프로필": ("Profile", "Profil"),
+    "비트맵": ("Beatmap", "Beatmap"),
+    "PP 카운터": ("PP counter", "Penghitung PP"),
     "커버": ("Cover", "Sampul"),
     "제목": ("Title", "Judul"),
     "아티스트": ("Artist", "Artis"),

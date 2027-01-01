@@ -157,7 +157,7 @@ def test_chart_comes_from_the_map_file(game):
         f.write("ShowUnicode = True\n")
     game.play("hddt")
     c = game.last("clear")
-    assert c["mods"] == {"name": "HDDT", "speed": 1.5, "pitch": False} and c["back"] == {"kind": "photo", "amount": 0.3}
+    assert c["mods"] == {"name": "HDDT", "speed": 1.5, "pitch": False} and c["back"] == {"kind": "photo", "amount": 0.3, "movie": True, "blur": 0.0}
     k = c["chart"]
     assert (k["title"], k["source"], k["mapper"], k["diff"]) == ("두 번째 시험", "아무개", "tester", "Insane [x]")
     assert (k["bpm"], k["stars"], k["preview"], k["colors"]) == (120.0, 6.63, 12.0, ["#ff783c", "#3cc8ff"])

@@ -1,4 +1,4 @@
-"""릴스 화면 미리보기. 인포 창과 영상을 마우스로 옮기고 모서리를 끌어 크기를 바꾼다."""
+"""릴스 화면 미리보기. 인포 창과 영상(osu! 배치에서는 덩어리와 PP 카운터)을 마우스로 옮기고 모서리를 끌어 크기를 바꾼다."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -7,15 +7,16 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import backdrop, osu_lane, panel, rear, subtitles
+from . import backdrop, counter, osu_cards, panel, rear, subtitles
 from .lang import tr
-from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PHOTO, PLAY, W, Layout
+from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PAGE, PHOTO, PLAY, W, Layout
 from .play import FPS, Edit, Play, rec_to_out
 from .rolling import Rolling
 
 SNAP = 14               # 가운데·가장자리에 붙는 거리 (릴스 픽셀)
 KEEP = 90               # 화면 밖으로 끌어도 이만큼은 남긴다
 MIN_VIDEO, MAX_VIDEO = 480, 2200
+MIN_TYPE, MAX_TYPE = 0.018, 0.12        # PP 카운터의 글자 크기 (영상 너비의 몇 배)
 
 
 class Canvas(QWidget):
@@ -103,10 +104,19 @@ class Canvas(QWidget):
     def rects(self) -> list[tuple[str, QRectF]]:
         """마우스로 잡을 수 있는 것들 (위에 있는 것부터)."""
         out = [(f"sub{i}", QRectF(r)) for i, (r, _) in self._visible_subtitles()][::-1]
+        if self.lay.kind == PAGE:
+            if self._counts():
+                out.append(("counter", counter.box(self.info, self.lay, self.play)))
+            out.append(("stack", panel.stack_rect(self.info, self.lay, self.aspect)))
+            return out
         out.append(("panel", panel.panel_rect(self.info, self.lay)))
         if self.lay.kind == BASIC:
             out.append(("video", QRectF(*self.lay.video_rect(self.aspect))))
         return out
+
+    def _counts(self) -> bool:
+        """osu! 배치의 PP 카운터가 보이는지."""
+        return self.lay.kind == PAGE and self.info.stats and self.lay.shows("counter")
 
     def _hit(self, pt: QPointF):
         """(무엇, 모서리 번호 또는 None)."""
@@ -156,13 +166,9 @@ class Canvas(QWidget):
                 return img, src
             key = (pic.cacheKey(), w, h, region)
             if self._parts.get(kind, (None,))[0] != key:
-                self._parts[kind] = (key, backdrop.cut(pic, back.part(kind, pic.width(), pic.height(), self.aspect, region),
-                                                       w, h))
+                self._parts[kind] = (key, back.picture(pic, kind, self.aspect, region, w, h))
             add = add + backdrop.light(self._parts[kind][1], gain)
-        lane = osu_lane.bounds(back.lane, (w, h), region)
-        if lane:
-            x, y, width, height = lane
-            add[y:y + height, x:x + width] = 0
+        add = back.hide(add, region)
         out = backdrop.cut(img, src, w, h)
         backdrop.mix(out, add, back.shown)
         return out, QRectF(0, 0, w, h)
@@ -190,8 +196,8 @@ class Canvas(QWidget):
         if self._movie is not None:
             self.under[MOVIE], self._movie = self._movie.toImage(), None
         img = self.image
-        if lay.kind == BASIC:
-            r = QRectF(*lay.video_rect(self.aspect))
+        if lay.kind != FILL:
+            r = QRectF(*lay.video_rect(self.aspect, self.info.cards))
             scene = (img, QRectF()) if img.isNull() else self._scene(r.width() * s, r.height() * s, QRectF(img.rect()))
             self._behind(p, s, scene[0])
             p.fillRect(r, QColor("black"))
@@ -201,19 +207,11 @@ class Canvas(QWidget):
             p.fillRect(full, QColor("black"))
             if not img.isNull():
                 p.drawImage(full, *self._scene(W * s, H * s, QRectF(*lay.fill_crop(img.width(), img.height()))))
-        if not panel.apart(self.info, lay, self.aspect):
-            panel.draw_panel_shadow(p, self.info, lay)
-        r = panel.panel_rect(self.info, lay)
-        key = (s, lay.panel[lay.kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(),
-               self.info.pill.name(), lay.kind)
-
-        def draw(q):
-            q.scale(s, s)
-            q.translate(-r.x(), -r.y())
-            panel.draw_panel(q, self.info, lay)
-        pm = self._pic("panel", key, r.width() * s, r.height() * s, draw)
-        p.drawPixmap(r, pm, QRectF(pm.rect()))
-        if panel.stat_items(self.info, lay):
+        if lay.kind == PAGE:
+            self._cards(p, s)
+        else:
+            self._panel(p, s)
+        if panel.stat_items(self.info, lay) or self._counts():
             self._numbers(p, s)
         for _, (rect, picture) in self._visible_subtitles():
             p.drawImage(rect, picture)
@@ -223,6 +221,34 @@ class Canvas(QWidget):
             self._covered(p, k)
         self._handles(p, k)
 
+    def _panel(self, p: QPainter, s: float) -> None:
+        lay, r = self.lay, panel.panel_rect(self.info, self.lay)
+        if not panel.apart(self.info, lay, self.aspect):
+            panel.draw_panel_shadow(p, self.info, lay)
+        key = (s, lay.panel[lay.kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(),
+               self.info.pill.name(), lay.kind)
+
+        def draw(q):
+            q.scale(s, s)
+            q.translate(-r.x(), -r.y())
+            panel.draw_panel(q, self.info, lay)
+        pm = self._pic("panel", key, r.width() * s, r.height() * s, draw)
+        p.drawPixmap(r, pm, QRectF(pm.rect()))
+
+    def _cards(self, p: QPainter, s: float) -> None:
+        """osu! 프로필과 비트맵."""
+        info, lay, parts = self.info, self.lay, self.lay.parts(self.aspect, self.info.cards)
+        for name in info.cards:
+            r = QRectF(*parts[name])
+
+            def draw(q, name=name, r=r):
+                q.scale(s, s)
+                q.translate(-r.x(), -r.y())
+                osu_cards.draw_card(q, name, info, lay, self.aspect)
+            key = (s, r.width(), info.cards, repr(info.player if name == "profile" else info.page))
+            pm = self._pic(name, key, r.width() * s, r.height() * s, draw)
+            p.drawPixmap(r, pm, QRectF(pm.rect()))
+
     def _behind(self, p: QPainter, s: float, scene: QImage) -> None:
         """영상과 인포 창 뒤. scene = 지금 플레이 화면."""
         lay, info, full, w, h = self.lay, self.info, QRectF(0, 0, W, H), round(W * s), round(H * s)
@@ -230,7 +256,8 @@ class Canvas(QWidget):
         img = {PLAY: scene, MOVIE: self.under.get(MOVIE)}.get(what)
         if what == MOVIE and not self.back.showing_movie(self.play, self.t):
             img = self.under.get(PHOTO, QImage())
-        key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.panel[lay.kind]))
+        key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.stack), info.cards, lay.kind,
+               tuple(lay.panel.get(lay.kind) or ()))
 
         def shade(q, k):                # 어둡기와 그림자
             q.scale(k, k)
@@ -252,12 +279,12 @@ class Canvas(QWidget):
             p.drawImage(full, img)
 
     def _numbers(self, p: QPainter, s: float) -> None:
-        """구르는 숫자. 릴스에서 뺀 곳에서는 그때의 값 그대로."""
+        """구르는 숫자나 PP 카운터. 릴스에서 뺀 곳에서는 그때의 값 그대로."""
         segs = self.segments
         if not any(a <= self.t < b for a, b in segs):
             segs = [(self.t, self.t + 1)]
         if self._rolling is None or self._rolling[0] != segs:
-            self._rolling = segs, Rolling(self.info, self.lay, self.play, segs)
+            self._rolling = segs, (counter.Counter if self.lay.kind == PAGE else Rolling)(self.info, self.lay, self.play, segs)
         n = self._rolling[1]
         img = n.image(rec_to_out(segs, self.t))
         r = QRectF(n.x, n.y, img.width(), img.height())
@@ -318,8 +345,7 @@ class Canvas(QWidget):
             self._grab = (name, corner, pt, first)
             self.subtitle_selected.emit(i)
             return
-        first = {"panel": lambda: list(self.lay.panel[self.lay.kind]), "video": lambda: list(self.lay.video),
-                 "focus": lambda: self.lay.focus}[name]()
+        first = self.lay.focus if name == "focus" else list(self.lay.counter if name == "counter" else self._box(name))
         self._grab = (name, corner, pt, first)
 
     def mouseMoveEvent(self, e) -> None:
@@ -359,6 +385,8 @@ class Canvas(QWidget):
             room = (self.play.width - w) * W / w if w else 0
             if room > 0:
                 self.lay.focus = min(1.0, max(0.0, first - d.x() / room))
+        elif name == "counter":
+            self._count_moved(corner, first, d)
         elif corner is None:
             self._move(name, first, d)
         else:
@@ -389,10 +417,18 @@ class Canvas(QWidget):
         return Qt.CursorShape.SizeHorCursor if name == "focus" else Qt.CursorShape.SizeAllCursor
 
     def _box(self, name: str) -> list:
+        if name == "stack":
+            if not self.lay.stack:              # 가운데에 저절로 놓이던 것을 처음 잡았다
+                r = panel.stack_rect(self.info, self.lay, self.aspect)
+                self.lay.stack = [round(r.x()), round(r.y()), round(r.width())]
+            return self.lay.stack
         return self.lay.panel[self.lay.kind] if name == "panel" else self.lay.video
 
     def _ratio(self, name: str) -> float:
         """높이 / 너비."""
+        if name == "stack":
+            r = panel.stack_rect(self.info, self.lay, self.aspect)
+            return r.height() / r.width()
         return panel.unit_height(self.info, self.lay) / panel.UNIT if name == "panel" else 1 / self.aspect
 
     def _move(self, name: str, first: list, d: QPointF) -> None:
@@ -413,11 +449,26 @@ class Canvas(QWidget):
         dx = d.x() if corner in (1, 2) else -d.x()
         dy = d.y() if corner in (2, 3) else -d.y()
         new = round(min(hi, max(lo, w + (dx if abs(dx) > abs(dy) / q else dy / q))))
-        if name == "video" and abs(new - W) < SNAP * 2:
+        if name != "panel" and abs(new - W) < SNAP * 2:
             new = W
         box = self._box(name)
         box[2] = new
         box[0] = x if corner in (1, 2) else round(x + w - new)
         box[1] = y if corner in (2, 3) else round(y + (w - new) * q)
-        if name == "video" and new == W and abs(box[0]) < SNAP * 2:
+        if name != "panel" and new == W and abs(box[0]) < SNAP * 2:
             box[0] = 0
+
+    def _count_moved(self, corner: int | None, first: list, d: QPointF) -> None:
+        """PP 카운터는 영상 안의 자리로 적어 둔다 (영상을 옮기거나 키우면 따라가게)."""
+        _x, _y, vw, vh = self.lay.video_rect(self.aspect, self.info.cards)
+        x, y, size = first
+        if corner is None:
+            self.lay.counter = [min(0.94, max(-0.02, x + d.x() / vw)), min(0.94, max(-0.02, y + d.y() / vh)), size]
+            return
+        self.lay.counter = list(first)
+        r = counter.box(self.info, self.lay, self.play)
+        dx, dy = d.x() if corner in (1, 2) else -d.x(), d.y() if corner in (2, 3) else -d.y()
+        k = 1 + (dx * r.width() + dy * r.height()) / (r.width() ** 2 + r.height() ** 2)
+        k = min(MAX_TYPE, max(MIN_TYPE, size * k)) / size
+        self.lay.counter = [x + (r.width() * (1 - k) / vw if corner in (0, 3) else 0),
+                            y + (r.height() * (1 - k) / vh if corner in (0, 1) else 0), size * k]

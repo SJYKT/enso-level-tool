@@ -228,6 +228,7 @@ class MainWindow(QWidget):
         self.tray.show()
 
         ctl.plays_changed.connect(self.reload)
+        ctl.page_changed.connect(lambda _id: self.reload())         # 새로 적힌 것을 읽어 온다
         ctl.status_changed.connect(self.refresh_status)
         ctl.make_changed.connect(lambda i: i in self.rows and self.rows[i].refresh())
         ctl.notify.connect(lambda a, b: self.tray.showMessage(tr(a), tr_error(b), app_icon()))

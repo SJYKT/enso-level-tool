@@ -1,11 +1,16 @@
 """사용자 설정. 릴스 배치와 인포 창 모양도 여기에 기억해서 다음 릴스에 그대로 쓴다."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from dataclasses import asdict, dataclass, field
+from datetime import date
 
+from .layout import BASIC, KINDS, OSU_KINDS, PAGE, Layout
 from .paths import config_dir, default_out_dir
+from .play import OSU, Play
+from .reel_text import Subtitle, later
 
 
 @dataclass
@@ -23,7 +28,10 @@ class Settings:
     screen_capture: bool = False       # 창 대신 화면에서 잘라 녹화 (Windows 10 의 노란 테두리를 피할 때)
     keep: int = 5                      # 남겨 둘 녹화 수
     handle: str = ""                   # 소개 글 @아이디 (비면 레벨 도구에 저장한 것)
-    layout: dict = field(default_factory=dict)     # layout.Layout
+    layout: dict = field(default_factory=dict)     # layout.Layout. 두 게임이 같이 쓰고, 배치의 종류만 osu! 는 따로
+    osu_kind: str = PAGE
+    osu_user: dict = field(default_factory=dict)   # 마지막으로 본 osu! 계정 (id name). 누가 쳤는지 안 적힌 녹화에 쓴다
+    osu_texts: list = field(default_factory=list)  # 다음 osu! 릴스에도 넣을 글자 (reel_text.Subtitle) 와 그 날짜
     encoder: dict = field(default_factory=dict)    # 이 PC 에서 되는 녹화 방법 (recorder 가 찾아서 기억)
 
     @staticmethod
@@ -49,6 +57,37 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(asdict(self), f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path())
+
+    def look(self, game: str) -> Layout:
+        """그 게임의 릴스 모양."""
+        lay = Layout.from_dict(copy.deepcopy(self.layout))
+        if game == OSU:
+            lay.kind = self.osu_kind if self.osu_kind in OSU_KINDS else PAGE
+        elif lay.kind not in KINDS:
+            lay.kind = BASIC
+        return lay
+
+    def keep_look(self, game: str, lay: Layout) -> None:
+        d = lay.to_dict()
+        if game == OSU:
+            self.osu_kind, d["kind"] = lay.kind, self.look("").kind
+        self.layout = d
+
+    def texts(self, play: Play) -> list[Subtitle]:
+        """새 osu! 릴스에 처음부터 넣어 둘 글자. 'Day 62' 같은 날수는 그 판을 친 날에 맞춘다."""
+        out = []
+        for d in self.osu_texts if play.game == OSU else []:
+            q = Subtitle.load(d)
+            try:
+                days = (date.fromisoformat(play.created[:10]) - date.fromisoformat(d["date"])).days
+            except (KeyError, TypeError, ValueError):
+                days = 0
+            if q.text.strip():
+                out.append(later(q, days))
+        return out
+
+    def keep_texts(self, play: Play, cues: list[Subtitle]) -> None:
+        self.osu_texts = [{"date": play.created[:10], **asdict(q)} for q in cues if q.keep and q.text.strip()]
 
     def intro_handle(self) -> str:
         if self.handle.strip():

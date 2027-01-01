@@ -1,11 +1,13 @@
 """릴스 화면 배치 (1080x1920). 편집 창에서 바꾸면 설정에 저장돼 다음 릴스에도 쓰인다."""
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 
 W, H = 1080, 1920                   # 릴스에 얹는 것은 다 짝수 자리에 둔다 (영상은 색을 두 화소씩 묶어서, 홀수면 한 화소 밀린다)
-BASIC, FILL = "basic", "fill"
+BASIC, FILL, PAGE = "basic", "fill", "page"
 KINDS = {BASIC: "기본", FILL: "꽉 채우기"}
+OSU_KINDS = {PAGE: "osu! 프로필", **KINDS}          # 위에 프로필, 가운데 플레이, 아래에 비트맵: ENSO 에는 없는 것들이라 osu! 에만
 PHOTO, MOVIE, PLAY = "photo", "movie", "play"
 REARS = {PHOTO: "사진", MOVIE: "맵 영상", PLAY: "플레이 영상"}
 
@@ -17,6 +19,12 @@ ITEMS = [("cover", "커버"), ("title", "제목"), ("artist", "아티스트"), (
          ("diff", "난이도와 별"), ("dp", "DP"), ("acc", "정확도"), ("combo", "콤보")]
 
 MIN_PANEL, MAX_PANEL = 420, 1080
+PAGE_ITEMS = [("profile", "프로필"), ("map", "비트맵"), ("counter", "PP 카운터")]      # osu! 배치에서 켜고 끄는 것
+CARDS = {"profile": 400 / 984, "map": 370 / 984}           # 그 카드의 높이 / 너비 (osu_cards)
+
+
+def _even(v: float) -> int:
+    return int(round(v / 2)) * 2
 
 
 def _panels():
@@ -28,6 +36,8 @@ class Layout:
     kind: str = BASIC
     panel: dict = field(default_factory=_panels)
     video: list = field(default_factory=lambda: [0, 656, W])   # 기본 배치의 플레이 영상: x, y, 너비
+    stack: list = field(default_factory=list)                  # osu! 배치의 덩어리: x, y, 너비 (비면 화면 가운데에 꽉 차게)
+    counter: list = field(default_factory=lambda: [0.016, 0.19, 0.037])    # 그 안의 PP 카운터: 영상 너비·높이의 몇 배 자리, 글자 크기
     focus: float = 0.5                                         # 꽉 채우기에서 보여 줄 곳 (0 왼쪽 ~ 1 오른쪽)
     backdrop: bool = True                                      # 플레이 뒤에 맵 영상(없으면 사진) 깔기
     dim: int = 70                                              # 그 배경의 어둡기 % (100 = 까맣게)
@@ -49,15 +59,17 @@ class Layout:
         for k, v in (d or {}).items():
             if k in cls.__dataclass_fields__ and isinstance(v, type(getattr(out, k))):
                 setattr(out, k, v)
-        if out.kind not in KINDS:
+        if out.kind not in OSU_KINDS:
             out.kind = BASIC
         if out.rear not in REARS:
             out.rear = PHOTO
         for k, v in _panels().items():
             if len(out.panel.get(k) or []) != 3:
                 out.panel[k] = v
-        if len(out.video) != 3:
-            out.video = cls().video
+        for k, sizes in (("video", (3,)), ("stack", (0, 3)), ("counter", (3,))):
+            v = getattr(out, k)
+            if len(v) not in sizes or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in v):
+                setattr(out, k, getattr(cls(), k))
         for k in ("dim", "blur", "shadow"):
             setattr(out, k, min(100, max(0, getattr(out, k))))
         return out
@@ -68,11 +80,26 @@ class Layout:
     def shows(self, item: str) -> bool:
         return item not in self.hide
 
-    def video_rect(self, aspect: float) -> tuple[int, int, int, int]:
-        """기본 배치에서 플레이 영상이 놓이는 곳."""
-        x, y, w = (int(round(v / 2)) * 2 for v in self.video)
+    def parts(self, aspect: float, cards=tuple(CARDS)) -> dict[str, tuple[int, int, int, int]]:
+        """osu! 배치에서 프로필·영상·비트맵이 놓이는 곳. 셋이 한 덩어리로 붙어 있다. cards = 보일 카드."""
+        ratio = {"profile": CARDS["profile"], "video": 1 / aspect, "map": CARDS["map"]}
+        names = [n for n in ratio if n == "video" or n in cards]
+        w = max(2, _even(self.stack[2] if self.stack else W))
+        high = {n: max(2, _even(w * ratio[n])) for n in names}
+        x, y = self.stack[:2] if self.stack else ((W - w) / 2, (H - sum(high.values())) / 2)
+        x, y, out = _even(x), _even(y), {}
+        for n in names:
+            out[n] = (x, y, w, high[n])
+            y += high[n]
+        return out
+
+    def video_rect(self, aspect: float, cards=tuple(CARDS)) -> tuple[int, int, int, int]:
+        """플레이 영상이 놓이는 곳 (꽉 채우기 말고)."""
+        if self.kind == PAGE:
+            return self.parts(aspect, cards)["video"]
+        x, y, w = map(_even, self.video)
         w = max(2, w)
-        return x, y, w, max(2, int(round(w / aspect / 2)) * 2)
+        return x, y, w, max(2, _even(w / aspect))
 
     def fill_crop(self, width: int, height: int) -> tuple[int, int, int, int]:
         """꽉 채우기에서 원본 영상의 어디를 쓸지: x, y, w, h (원본 픽셀)."""

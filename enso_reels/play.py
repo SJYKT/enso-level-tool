@@ -6,11 +6,13 @@ from __future__ import annotations
 import bisect
 import json
 import os
+import threading
 from dataclasses import asdict, dataclass, field
 
 from .lang import tr
 from .reel_text import Post, Subtitle
 
+_saving = threading.Lock()
 FILE = "play.json"
 VIDEO = "play.mkv"
 ENSO, OSU = "enso", "osu"       # 어느 게임의 플레이인지
@@ -56,17 +58,20 @@ class Play:
     movie: str = ""                                     # 맵의 배경 영상 (폴더 안 파일 이름, 없으면 "")
     back: dict = field(default_factory=dict)            # 녹화할 때 보이던 배경: kind amount sway (모르면 빈 칸)
     made: str = ""                                      # 만든 릴스 폴더
+    player: dict = field(default_factory=dict)          # osu! 를 친 계정의 프로필 (osu_web)
+    page: dict = field(default_factory=dict)            # osu! 누리집에 있는 그 맵의 정보 (osu_web)
     edit: dict = field(default_factory=dict)            # 편집 창에서 마지막으로 자른 모양 (start end cuts)
     dir: str = ""
 
     # ------------------------------------------------------------ 저장
     def save(self) -> None:
-        d = asdict(self)
-        d.pop("dir")
-        tmp = os.path.join(self.dir, FILE + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp, os.path.join(self.dir, FILE))
+        with _saving:                   # 누리집에서 받은 것은 다른 스레드에서 적는다
+            d = asdict(self)
+            d.pop("dir")
+            tmp = os.path.join(self.dir, FILE + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+            os.replace(tmp, os.path.join(self.dir, FILE))
 
     @classmethod
     def load(cls, folder: str) -> "Play":
@@ -206,6 +211,7 @@ class Edit:
     fade_out: float = 0.8
     hold: float = HOLD                             # 마지막 화면을 이만큼 더 보여 준다
     subtitles: list[Subtitle] = field(default_factory=list)
+    given: bool = False                            # 글자가 지난 릴스에서 저절로 따라왔는지 (Settings.texts)
     post: Post = field(default_factory=Post)
     publish_to: str = ""       # 편집기에서 이번 제작에만 전달한다. 저장하거나 복원하지 않는다.
 
@@ -215,14 +221,16 @@ class Edit:
         return cls(start=a, end=b, **kw).fit_hold(play)
 
     @classmethod
-    def of(cls, play: Play, **kw) -> "Edit":
-        """편집 창에서 잘라 둔 것이 있으면 그대로, 없으면 자동."""
+    def of(cls, play: Play, texts=(), **kw) -> "Edit":
+        """편집 창에서 잘라 둔 것이 있으면 그대로, 없으면 자동. texts = 글자를 아직 안 고른 판에 넣을 것."""
         e, old = cls.auto(play, **kw), play.edit
         if old.get("end"):
             e.start, e.end = float(old["start"]), float(old["end"])
             e.cuts = [list(c) for c in old.get("cuts") or []]
         if isinstance(old.get("subtitles"), list):
             e.subtitles = [Subtitle.load(q) for q in old["subtitles"] if isinstance(q, dict)]
+        elif texts:
+            e.subtitles, e.given = list(texts), True
         e.post = Post.load(old.get("post"))
         return e.fit_hold(play)
 
@@ -232,6 +240,8 @@ class Edit:
         out = {} if same else {"start": self.start, "end": self.end, "cuts": [list(c) for c in self.cuts]}
         if any(q.text.strip() for q in self.subtitles):
             out["subtitles"] = [asdict(q) for q in self.subtitles if q.text.strip()]
+        elif self.given:
+            out["subtitles"] = []                  # 따라온 글자를 이 판에서는 지웠다
         if self.post.caption:
             out["post"] = asdict(self.post)
         return out

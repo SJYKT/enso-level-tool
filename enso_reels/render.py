@@ -9,17 +9,19 @@ import subprocess
 import sys
 import tempfile
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import partial
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QRectF
 from PySide6.QtGui import QImage, QPainter
 
 from enso_tool import media
 
-from . import audio, backdrop, panel, rear, subtitles
+from . import audio, backdrop, osu_cards, panel, rear, subtitles
 from .backdrop import Backdrop
+from .counter import Counter
 from .lang import tr
-from .layout import BASIC, MOVIE, PHOTO, PLAY, H, W, Layout
+from .layout import FILL, MOVIE, PAGE, PHOTO, PLAY, H, W, Layout
 from .paths import win_safe
 from .play import FPS, Edit, Play, frame_counts, total
 from .recorder import write_wav
@@ -74,25 +76,31 @@ def encoders(seconds: float, prefer: str = "") -> list[tuple[str, list[str]]]:
 @dataclass
 class _Images:
     rear: str                       # 뒷배경: PHOTO 면 bg.png, MOVIE PLAY 면 움직이는 화면, "" 면 없음 (꽉 채우기)
-    panel: tuple | None = None      # panel.png 를 놓을 곳 x, y (bg.png 에 이미 그렸으면 None)
-    numbers: Rolling | None = None
+    over: list = field(default_factory=list)        # 영상 위에 얹을 그림 (파일, x, y). 인포 창이나 카드를 bg.png 에 이미 그렸으면 없다
+    numbers: Rolling | Counter | None = None
 
 
 def _write_images(tmp: str, play: Play, layout: Layout, segs, back: Backdrop | None) -> _Images:
-    """배경과 인포 창 그림을 만들고, 움직이는 숫자를 준비한다."""
+    """배경과 인포 창(또는 osu! 카드) 그림을 만들고, 움직이는 숫자를 준비한다."""
     info = panel.Info.of(play, layout)
     out = _Images(rear.kind(layout, back))
-    box = panel.panel_rect(info, layout)
+    if layout.kind == PAGE:
+        parts = layout.parts(play.aspect, info.cards)
+        pieces = [(QRectF(*parts[k]), partial(osu_cards.draw_card, name=k, info=info, layout=layout, aspect=play.aspect))
+                  for k in info.cards]
+    else:
+        pieces = [(panel.panel_rect(info, layout), partial(panel.draw_panel, info=info, layout=layout))]
     apart = panel.apart(info, layout, play.aspect)
     if out.rear == PHOTO:
         bg = rear.photo(info.cover, info.accent, W, H, rear.sigma(layout.blur))
         p = QPainter(bg)
         panel.draw_behind(p, info, layout, play.aspect, PHOTO)
         if apart:                   # 영상과 안 겹치면 배경에 미리 그려 두는 게 훨씬 빠르다
-            panel.draw_panel(p, info, layout)
+            for _, draw in pieces:
+                draw(p)
         p.end()
         bg.save(os.path.join(tmp, "bg.png"))
-    if out.rear != PHOTO or not apart:
+    for i, (box, draw) in enumerate(pieces if out.rear != PHOTO or not apart else []):
         if not apart:               # 그림자까지
             box = box.adjusted(*(rear.SPREAD * 3 * k for k in (-1, -1, 1, 1)))
         spot = box.toAlignedRect().adjusted(-1, -1, 1, 1)
@@ -103,13 +111,16 @@ def _write_images(tmp: str, play: Play, layout: Layout, segs, back: Backdrop | N
             p.translate(-spot.x(), -spot.y())
             if not apart:
                 panel.draw_panel_shadow(p, info, layout)
-            panel.draw_panel(p, info, layout)
+            draw(p)
             p.end()
-            img.save(os.path.join(tmp, "panel.png"))
-            out.panel = (spot.x(), spot.y())
+            path = os.path.join(tmp, f"over{i}.png")
+            img.save(path)
+            out.over.append((path, spot.x(), spot.y()))
     if panel.stat_items(info, layout):
         out.numbers = Rolling(info, layout, play, segs)
         out.numbers.color.save(os.path.join(tmp, "numbers.png"))
+    elif layout.kind == PAGE and info.stats and layout.shows("counter"):
+        out.numbers = Counter(info, layout, play, segs)
     return out
 
 
@@ -152,8 +163,9 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
         g.add(f"[{k}:v]setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={n},setpts=PTS-STARTPTS[s{k}]")
     joined = "".join(f"[s{i}]" for i in range(len(segs))) + backdrop.join(len(segs))
     yuv = "out_color_matrix=bt709:out_range=tv,format="
-    if layout.kind == BASIC:
-        x, y, w, h = layout.video_rect(play.aspect)
+    info = panel.Info.of(play, layout)
+    if layout.kind != FILL:
+        x, y, w, h = layout.video_rect(play.aspect, info.cards)
         region, big = backdrop.WHOLE, ""
         g.add(f"{joined},scale={w}:{h}:flags=bicubic:{yuv}yuv420p,setsar=1[rec]")
     else:                           # 배경은 키우기 전에 깔아야 빠르다
@@ -169,7 +181,6 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
         g.add(f"[{last}]split[{last}a][{last}b]")
         last += "a"
     if images.rear in (MOVIE, PLAY):
-        info = panel.Info.of(play, layout)
         rear.lay(g, images.rear, layout, lambda p: panel.draw_behind(p, info, layout, play.aspect, images.rear), tmp,
                  back, play, segs, counts, last[:-1] + "b", (w, h), "rear0")
         g.add(f"[rear0]{longer}[rear]")
@@ -181,17 +192,21 @@ def _command(play: Play, layout: Layout, edit: Edit, segs, tmp: str, images: _Im
     if images.rear:
         g.add(f"[rear][play]overlay={x}:{y}:eof_action=repeat[both]")
         last = "both"
-    if images.panel:
-        k = g.input(os.path.join(tmp, "panel.png"))
-        g.add(f"[{k}:v]scale={yuv}yuva420p[pic];[{last}][pic]overlay={images.panel[0]}:{images.panel[1]}[paneled]")
-        last = "paneled"
-    if images.numbers:              # 진하기만 장면마다 그려서 넣어 준다 (_feed)
+    for i, (path, px, py) in enumerate(images.over):
+        k = g.input(path)
+        g.add(f"[{k}:v]scale={yuv}yuva420p[pic{i}];[{last}][pic{i}]overlay={px}:{py}[over{i}]")
+        last = f"over{i}"
+    if images.numbers:              # 장면마다 그려서 넣어 준다 (_feed). 인포 창의 숫자는 진하기만
         n = images.numbers
-        k = g.input(os.path.join(tmp, "numbers.png"))
-        a = g.input("-f", "rawvideo", "-pixel_format", "gray", "-video_size", f"{n.color.width()}x{n.color.height()}",
+        a = g.input("-f", "rawvideo", "-pixel_format", "rgba" if n.rgba else "gray", "-video_size", "{}x{}".format(*n.size),
                     "-framerate", str(FPS), "pipe:0")
-        g.add(f"[{k}:v]scale={yuv}yuva420p,setsar=1,loop=-1:1:0,fps={FPS}[color];[{a}:v]setsar=1[ink];"
-              f"[color][ink]alphamerge[num];[{last}][num]overlay={n.x}:{n.y}:eof_action=repeat[numbered]")
+        if n.rgba:
+            g.add(f"[{a}:v]scale={yuv}yuva420p,setsar=1[num]")
+        else:
+            k = g.input(os.path.join(tmp, "numbers.png"))
+            g.add(f"[{k}:v]scale={yuv}yuva420p,setsar=1,loop=-1:1:0,fps={FPS}[color];[{a}:v]setsar=1[ink];"
+                  "[color][ink]alphamerge[num]")
+        g.add(f"[{last}][num]overlay={n.x}:{n.y}:eof_action=repeat[numbered]")
         last = "numbered"
     # 사용자 글은 PNG 안에만 넣는다. 필터 문법으로 해석하지 않는다.
     for i, q in enumerate(edit.subtitles):
@@ -304,14 +319,14 @@ class Job:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _backdrop(self) -> tuple[Backdrop | None, str]:
-        if not self.layout.backdrop and (self.layout.kind != BASIC or self.layout.rear == PHOTO):
+        if not self.layout.backdrop and (self.layout.kind == FILL or self.layout.rear == PHOTO):
             return None, ""                 # 볼 일이 없다
         try:
             return backdrop.look(self.play), ""
         except Exception as e:  # noqa: BLE001  (배경 때문에 릴스까지 못 만들면 안 됨)
             return None, f"배경을 못 읽음: {e}"
 
-    def _encode(self, args: list[str], length: float, numbers: Rolling | None = None) -> tuple[int, str]:
+    def _encode(self, args: list[str], length: float, numbers: Rolling | Counter | None = None) -> tuple[int, str]:
         self._p = subprocess.Popen(args, stdin=subprocess.PIPE if numbers else subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=media._NO_WINDOW | _LOW)
         err: list[bytes] = []
@@ -339,7 +354,7 @@ class Job:
         return path
 
 
-def _feed(pipe, numbers: Rolling, frames: int) -> None:
+def _feed(pipe, numbers: Rolling | Counter, frames: int) -> None:
     """구르는 숫자를 릴스 한 장마다 하나씩 ffmpeg 에 넣는다."""
     try:
         with pipe:

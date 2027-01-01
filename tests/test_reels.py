@@ -1373,7 +1373,7 @@ def korean(path) -> set[str]:
 
 def test_every_text_is_translated():
     here = os.path.dirname(lang.__file__)
-    quiet = {"lang.py", "recorder.py", "wasapi.py", "selftest.py", "report.py"}      # 번역표와, 기록에만 남는 글
+    quiet = {"lang.py", "recorder.py", "wasapi.py", "selftest.py", "report.py", "osu_web.py"}       # 번역표와, 기록에만 남는 글
     used = set().union(*(korean(os.path.join(here, f)) for f in os.listdir(here)
                          if f.endswith(".py") and f not in quiet)) - {"배경을 깔지 못함: ", "배경을 못 읽음: ",
                                                                     "tosu 가 들어 있지 않음", "비어 있는 통로가 없음"}

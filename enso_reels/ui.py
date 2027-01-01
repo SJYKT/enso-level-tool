@@ -37,7 +37,7 @@ QScrollBar::handle:vertical {{ background: #394058; border-radius: 5px; min-heig
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; height: 0; }}
 QProgressBar {{ background: #242838; border: none; border-radius: 5px; height: 10px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{ background: #171a24; border: 1px solid #373d54;
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{ background: #171a24; border: 1px solid #373d54;
   border-radius: 7px; padding: 6px 8px; selection-background-color: #45609f; }}
 QComboBox QAbstractItemView {{ background: #171a24; border: 1px solid #373d54; selection-background-color: #33447a; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}

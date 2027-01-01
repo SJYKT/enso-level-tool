@@ -5,7 +5,7 @@ import math
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QTextLayout, QTextOption
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTextLayout, QTextOption
 
 from . import panel
 from .layout import H, W
@@ -24,11 +24,13 @@ def frame_at(segs, t: float) -> int:
 
 
 def _lines(text, font, width):
-    option = QTextOption()
+    """보이는 줄마다 text 의 몇 번째 글자부터 어디까지인지."""
+    option, at = QTextOption(), 0
     option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-    for paragraph in text.expandtabs(4).split("\n"):
+    for paragraph in text.split("\n"):
         if not paragraph:
-            yield ""
+            yield at, at
+            at += 1
             continue
         # Qt에서 글자 위치는 UTF-16 단위다. 이모지 다음 줄의 첫 글자도 보존한다.
         raw = paragraph.encode("utf-16-le")
@@ -38,25 +40,52 @@ def _lines(text, font, width):
         while (line := layout.createLine()).isValid():
             line.setLineWidth(width)
             a = line.textStart() * 2
-            yield raw[a:a + line.textLength() * 2].decode("utf-16-le")
+            first = at + len(raw[:a].decode("utf-16-le"))
+            yield first, first + len(raw[a:a + line.textLength() * 2].decode("utf-16-le"))
         layout.endLayout()
+        at += len(paragraph) + 1
+
+
+def _inks(text: str, marks: tuple) -> tuple[str, list[str]]:
+    """글자마다 따로 칠한 색 (없으면 ""). 탭은 빈칸 네 개로 바꾼다."""
+    inks = [""] * len(text)
+    for a, b, color in marks:
+        inks[a:b] = [color] * (min(b, len(text)) - a)
+    wide = [4 if c == "\t" else 1 for c in text]
+    return text.replace("\t", "    "), [ink for ink, n in zip(inks, wide) for _ in range(n)]
+
+
+def _runs(inks: list[str]):
+    """같은 색으로 이어진 곳마다 (부터, 까지, 색)."""
+    a = 0
+    for i in range(1, len(inks) + 1):
+        if i == len(inks) or inks[i] != inks[a]:
+            yield a, i, inks[a]
+            a = i
 
 
 @lru_cache(maxsize=12)
-def _image(text: str, size: int, color: str, outline: int, edge: str, shadow: bool, accent: str) -> QImage:
+def _image(text: str, size: int, color: str, outline: int, edge: str, shadow: bool, accent: str, marks: tuple) -> QImage:
     font = panel.font(size)
+    metrics, (text, inks) = QFontMetricsF(font), _inks(text, marks)
     offset = max(3, round(size * 0.08)) if shadow else 0
     pad = outline + offset + 4
     path = QPainterPath()
     path.setFillRule(Qt.FillRule.WindingFill)
-    last = None
-    for i, line in enumerate(_lines(text, font, W - 2 * (pad + 26))):
-        row = QPainterPath()
-        row.addText(QPointF(), font, line)
-        row = row.translated(-row.boundingRect().center().x(), i * size * 1.22)
-        if i and line.strip():
-            last = row
-        path.addPath(row)
+    fills: list[tuple[int, str, QPainterPath]] = []         # 줄 번호, 따로 칠한 색, 글자
+    last = 0
+    for i, (a, b) in enumerate(_lines(text, font, W - 2 * (pad + 26))):
+        line, row, runs = text[a:b], QPainterPath(), []
+        for x, y, ink in _runs(inks[a:b]) if line else ():
+            run = QPainterPath()
+            run.addText(QPointF(metrics.horizontalAdvance(line[:x]), 0), font, line[x:y])
+            row.addPath(run)
+            runs.append((ink, run))
+        shift = -row.boundingRect().center().x(), i * size * 1.22
+        path.addPath(row.translated(*shift))
+        fills += [(i, ink, run.translated(*shift)) for ink, run in runs]
+        if line.strip():
+            last = i
     rect = path.boundingRect()
     scale = min(1.0, (W - 2 * pad) / max(1, rect.width()), (H - 2 * pad) / max(1, rect.height()))
     w, h = (math.ceil(v * scale / 2) * 2 + 2 * pad for v in (rect.width(), rect.height()))
@@ -81,9 +110,8 @@ def _image(text: str, size: int, color: str, outline: int, edge: str, shadow: bo
             p.fillPath(path, black)
             p.restore()
         stroke(QColor(edge))
-        p.fillPath(path, QColor(color))
-        if accent and last is not None:
-            p.fillPath(last, QColor(accent))
+        for i, ink, run in fills:
+            p.fillPath(run, QColor(ink or (accent if last and i == last else "") or color))
     finally:
         p.end()
     return img
@@ -91,7 +119,7 @@ def _image(text: str, size: int, color: str, outline: int, edge: str, shadow: bo
 
 def sprite(q: Subtitle) -> tuple[QRect, QImage]:
     """화면 안에 머물고 색 채널과 어긋나지 않게 짝수 화소로 정렬한다."""
-    img = _image(q.text, q.size, q.color, q.outline, q.edge, q.shadow, q.accent)
+    img = _image(q.text, q.size, q.color, q.outline, q.edge, q.shadow, q.accent, q.marks)
     x = min(W - img.width(), max(0, (q.x - img.width() // 2) // 2 * 2))
     y = min(H - img.height(), max(0, (q.y - img.height() // 2) // 2 * 2))
     return QRect(x, y, img.width(), img.height()), img

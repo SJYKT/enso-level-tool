@@ -8,8 +8,8 @@ from functools import lru_cache
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
-from . import colors, rear
-from .layout import BASIC, H, W, Layout
+from . import colors, osu_web, rear
+from .layout import BASIC, CARDS, PAGE, H, W, Layout
 from .paths import data_file
 from .play import OSU, Play
 
@@ -17,6 +17,7 @@ UNIT = 950.0            # 인포 창을 그리는 기준 너비 (실제 너비�
 PAD = 28.0
 ART = 190.0
 STATS_H = 92.0
+ROUND = 18.0            # osu! 배치의 덩어리 모서리 (꽉 찬 너비일 때)
 
 _family = ""
 
@@ -58,6 +59,10 @@ class Info:
     cover: QImage = field(default_factory=QImage)
     stats: bool = True
     points: str = "DP"
+    cards: tuple = ()                   # osu! 배치에서 보일 카드
+    player: dict = field(default_factory=dict)
+    page: dict = field(default_factory=dict)
+    folder: str = ""
 
     @classmethod
     def of(cls, play: Play, layout: Layout | None = None) -> "Info":
@@ -72,6 +77,9 @@ class Info:
         info.accent = info.pill = accent_of(play, layout.accent if layout is not None else "")
         if layout is not None and layout.star_color and info.stars:
             info.pill = colors.star_color(float(c["stars"]), play.game == OSU)
+        if layout is not None and layout.kind == PAGE:
+            info.player, info.page, info.folder = play.player, osu_web.card(play), play.dir
+            info.cards = tuple(k for k in CARDS if layout.shows(k) and (k != "profile" or play.player.get("name")))     # 누구인지 모르면 뺀다
         return info
 
 
@@ -191,7 +199,7 @@ STAT_COLS = {"dp": 0.85, "acc": 1.2, "combo": 1.0}         # 숫자 칸 너비 �
 
 
 def stat_items(info: Info, layout: Layout) -> list[str]:
-    return [k for k in STAT_COLS if layout.shows(k)] if info.stats else []
+    return [k for k in STAT_COLS if layout.shows(k)] if info.stats and layout.kind != PAGE else []
 
 
 def _rows(info: Info, layout: Layout) -> list[tuple[str, float]]:
@@ -226,9 +234,15 @@ def panel_rect(info: Info, layout: Layout) -> QRectF:
 
 
 def apart(info: Info, layout: Layout, aspect: float) -> bool:
-    """인포 창이 플레이 영상과 안 겹치는지. 겹치면 인포 창의 그림자가 영상 위로 진다."""
-    return layout.kind == BASIC and not panel_rect(info, layout).adjusted(-1, -1, 1, 1).intersects(
+    """인포 창이 플레이 영상과 안 겹치는지. 겹치면 인포 창의 그림자가 영상 위로 진다. osu! 의 카드들은 늘 안 겹친다."""
+    return layout.kind == PAGE or layout.kind == BASIC and not panel_rect(info, layout).adjusted(-1, -1, 1, 1).intersects(
         QRectF(*layout.video_rect(aspect)))
+
+
+def stack_rect(info: Info, layout: Layout, aspect: float) -> QRectF:
+    """osu! 배치의 덩어리 전체."""
+    parts = list(layout.parts(aspect, info.cards).values())
+    return QRectF(*parts[0]).united(QRectF(*parts[-1]))
 
 
 def _stats_rect(info: Info, layout: Layout) -> QRectF:
@@ -262,6 +276,9 @@ def value_top(info: Info, layout: Layout) -> float:
 def draw_behind(p: QPainter, info: Info, layout: Layout, aspect: float, what: str) -> None:
     """뒷배경(what) 바로 위: 어둡기와 그림자. 영상과 인포 창은 그다음에 올린다."""
     rear.draw_shade(p, rear.DARK[what])
+    if layout.kind == PAGE:
+        rear.draw_shadow(p, stack_rect(info, layout, aspect), ROUND * layout.parts(aspect)["video"][2] / W, layout.shadow / 100)
+        return
     rear.draw_shadow(p, QRectF(*layout.video_rect(aspect)), 0, layout.shadow / 100)
     if apart(info, layout, aspect):
         draw_panel_shadow(p, info, layout)

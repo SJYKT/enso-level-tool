@@ -3,21 +3,23 @@ from __future__ import annotations
 
 import copy
 import math
+from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox, QColorDialog, QDoubleSpinBox,
                                QGridLayout, QHBoxLayout, QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea,
-                               QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+                               QSpinBox, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
-from . import APP_TITLE, backdrop, panel
+from . import APP_TITLE, backdrop, osu_web, panel
 from .canvas import Canvas
 from .controller import Controller, open_path
 from .lang import tr, tr_error
-from .layout import BASIC, ITEMS, KINDS, Layout
+from .layout import FILL, ITEMS, KINDS, OSU_KINDS, PAGE, PAGE_ITEMS, H, Layout
 from .play import FPS, OSU, Edit, Play, out_to_rec, total
 from .player import Player
 from .reel_controls import PostBox, SubtitleBox
+from .reel_text import SAMPLE, Subtitle
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
 from .ui import BackdropBox, Elided, RearBox, Swatch, app_icon, button, card, clock_text, label, say, slider
@@ -32,8 +34,8 @@ class Editor(QWidget):
     def __init__(self, ctl: Controller, play: Play):
         super().__init__()
         self.ctl, self.play = ctl, play
-        self.lay = Layout.from_dict(copy.deepcopy(ctl.settings.layout))
-        self.edit = Edit.of(play)
+        self.lay = ctl.settings.look(play.game)
+        self.edit = Edit.of(play, ctl.settings.texts(play))
         self._loading = self._closed = False
         ctl.busy.add(play.dir)
         self.setObjectName("root")
@@ -72,11 +74,14 @@ class Editor(QWidget):
         self.line.changed.connect(self._cut_changed)
         self.line.selection_changed.connect(self._selection)
         ctl.make_changed.connect(self._make_state)
+        ctl.page_changed.connect(self._page_changed)
         ctl.aside(lambda: envelope(play.video_path if play.has_audio else play.chart.get("song") or ""),
                     self._got_wave)
         ctl.aside(lambda: backdrop.look(play), self._got_back)
+        self._texts = list(self.edit.subtitles)
         self.refresh_texts()
         self._look_changed()
+        self._fill_page()
         self.player.seek(self.edit.start)
 
     # ------------------------------------------------------------ 화면 만들기
@@ -89,7 +94,7 @@ class Editor(QWidget):
         v.addWidget(label("배치", "h2"))
         row = QHBoxLayout()
         self.kinds = QButtonGroup(self)
-        for k, name in KINDS.items():
+        for k, name in (OSU_KINDS if self.play.game == OSU else KINDS).items():
             b = button(name)
             b.setCheckable(True)
             b.setChecked(k == self.lay.kind)
@@ -99,19 +104,25 @@ class Editor(QWidget):
         self.kinds.buttonClicked.connect(self._set_kind)
         v.addLayout(row)
 
-        v.addWidget(label("인포 창에 보일 것", "h2"))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(7)
         self.items: dict[str, QCheckBox] = {}
-        shown = [x for x in ITEMS if self.play.has_stats or x[0] not in STATS]
-        for i, (k, name) in enumerate(shown):
-            c = say(QCheckBox(), self.play.points if k == "dp" else name)
-            c.setChecked(self.lay.shows(k))
-            c.toggled.connect(lambda on, k=k: self._show_item(k, on))
-            self.items[k] = c
-            grid.addWidget(c, i // 2, i % 2)
-        v.addLayout(grid)
+        self.of_page, self.of_panel = [], []            # osu! 프로필 배치에서만, 인포 창이 있는 배치에서만 보이는 칸들
+        if self.play.game == OSU:
+            part = self._part(v, self.of_page)
+            part.addWidget(label("osu! 아이디", "h2"))
+            row = QHBoxLayout()
+            self.user = QLineEdit()
+            self.user.returnPressed.connect(self._fetch)
+            self.fetch_btn = button("새로 받기", self._fetch, tip="프로필과 비트맵 정보를 osu! 사이트에서 다시 받아요")
+            row.addWidget(self.user, 1)
+            row.addWidget(self.fetch_btn)
+            part.addLayout(row)
+            self.page_state = label("", "muted", True)
+            part.addWidget(self.page_state)
+            part.addWidget(label("보일 것", "h2"))
+            part.addLayout(self._checks([x for x in PAGE_ITEMS if self.play.has_stats or x[0] != "counter"]))
+        part = self._part(v, self.of_panel)
+        part.addWidget(label("인포 창에 보일 것", "h2"))
+        part.addLayout(self._checks([x for x in ITEMS if self.play.has_stats or x[0] not in STATS]))
 
         self.back, self.rear = BackdropBox(self.lay), RearBox(self.lay)
         for name, part in (("플레이 배경", self.back), ("뒷배경", self.rear)):
@@ -122,21 +133,22 @@ class Editor(QWidget):
             if part is self.back and self.play.game == OSU:
                 part.setEnabled(False)           # 배경과 dim을 확인한 뒤에 켠다
 
-        v.addWidget(label("강조색", "h2"))
-        v.addLayout(self._accents())
+        part = self._part(v, self.of_panel)
+        part.addWidget(label("강조색", "h2"))
+        part.addLayout(self._accents())
         self.star = say(QCheckBox(), "난이도 표시는 난이도 색으로")
         self.star.setChecked(self.lay.star_color)
         self.star.toggled.connect(self._look_changed)
-        v.addWidget(self.star)
+        part.addWidget(self.star)
 
-        v.addWidget(label("인포 창 바탕", "h2"))
+        part.addWidget(label("인포 창 바탕", "h2"))
         row = QHBoxLayout()
         self.panel_btn = button(" 색", self._pick_panel)
         row.addWidget(self.panel_btn)
         row.addWidget(label("진하기", "muted"))
         self.alpha = slider(0, 100, int(self.lay.panel_alpha * 100), self._look_changed)
         row.addWidget(self.alpha, 1)
-        v.addLayout(row)
+        part.addLayout(row)
 
         v.addWidget(label("소리와 페이드", "h2"))
         row = QHBoxLayout()
@@ -165,7 +177,8 @@ class Editor(QWidget):
         v.addWidget(button("처음 모양으로", self._reset_look, "flat"), 0, Qt.AlignmentFlag.AlignLeft)
         v.addStretch(1)
 
-        self.subs = SubtitleBox(self.edit.subtitles, self.player.output_time, self._seek_subtitle)
+        self.subs = SubtitleBox(self.edit.subtitles, self.player.output_time, self._seek_subtitle,
+                                self._sample if self.play.game == OSU else None)
         self.subs.guides.setChecked(self.guides.isChecked())
         self.subs.guides.toggled.connect(self.guides.setChecked)
         self.guides.toggled.connect(self.subs.guides.setChecked)
@@ -193,6 +206,29 @@ class Editor(QWidget):
         out.addWidget(self.pages, 1)
         out.addWidget(self._maker())
         return side
+
+    @staticmethod
+    def _part(v: QVBoxLayout, group: list) -> QVBoxLayout:
+        """배치에 따라 숨기는 칸."""
+        box = QWidget()
+        inner = QVBoxLayout(box)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(v.spacing())
+        v.addWidget(box)
+        group.append(box)
+        return inner
+
+    def _checks(self, items) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(7)
+        for i, (k, name) in enumerate(items):
+            c = say(QCheckBox(), self.play.points if k == "dp" else name)
+            c.setChecked(self.lay.shows(k))
+            c.toggled.connect(lambda on, k=k: self._show_item(k, on))
+            self.items[k] = c
+            grid.addWidget(c, i // 2, i % 2)
+        return grid
 
     def _tab(self, index):
         self.tabs.button(index).setChecked(True)
@@ -308,7 +344,7 @@ class Editor(QWidget):
         QApplication.instance().focusChanged.connect(self._focus_changed)
 
     def _focus_changed(self, _previous, current):
-        typing = isinstance(current, (QLineEdit, QPlainTextEdit, QAbstractSpinBox)) and self.isAncestorOf(current)
+        typing = isinstance(current, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox)) and self.isAncestorOf(current)
         for shortcut in self.shortcuts:
             shortcut.setEnabled(not typing)
 
@@ -441,6 +477,7 @@ class Editor(QWidget):
         self.lay.kind = b.kind
         self.cover.setChecked(False)
         self._look_changed()
+        self._fill_page()
 
     def _show_item(self, k: str, on: bool) -> None:
         self.lay.hide = [x for x in self.lay.hide if x != k] + ([] if on else [k])
@@ -467,7 +504,11 @@ class Editor(QWidget):
         lay = self.lay
         self.back.store(lay)
         self.rear.store(lay)
-        self.rear.seen(lay.kind == BASIC)
+        self.rear.seen(lay.kind != FILL)
+        for w in self.of_page:
+            w.setVisible(lay.kind == PAGE)
+        for w in self.of_panel:
+            w.setVisible(lay.kind != PAGE)
         lay.star_color = self.star.isChecked()
         lay.panel_alpha = self.alpha.value() / 100
         lay.volume = self.edit.volume = self.player.volume = self.volume.value() / 100
@@ -503,14 +544,67 @@ class Editor(QWidget):
         self.lay.hide = []
         self._look_changed()
 
+    # ------------------------------------------------------------ osu! 프로필과 비트맵
+    def _fill_page(self) -> None:
+        """아직 안 받은 것이 있으면 받는다."""
+        if self.lay.kind == PAGE:
+            self._name_player()
+            if any(osu_web.missing(self.play)):
+                self._get_page()
+
+    def _fetch(self) -> None:
+        """적은 아이디의 프로필과 이 맵의 정보를 새로 받는다."""
+        name = self.user.text().strip().removeprefix("@")
+        known = (u for u in (self.play.player, self.ctl.settings.osu_user) if u.get("id") and u.get("name", "").lower() == name.lower())
+        if name and self.fetch_btn.isEnabled():
+            self._get_page({k: v for k, v in next(known, {"name": name}).items() if k in ("id", "name")})
+
+    def _get_page(self, user: dict | None = None) -> None:
+        self.fetch_btn.setEnabled(False)
+        self._say_page("osu! 사이트에서 받는 중이에요")
+        self.ctl.complete(self.play, user, self._got_page)
+
+    def _got_page(self, errors: list[str]) -> None:
+        if not self._closed:
+            self.fetch_btn.setEnabled(True)
+            self._name_player()
+            if errors:
+                self._say_page("osu! 사이트에서 못 받았어요. 아이디와 인터넷을 확인해 주세요.")
+
+    def _say_page(self, text: str) -> None:
+        self.page_state.setText(tr(text))
+        self.page_state.setVisible(bool(text))
+
+    def _name_player(self) -> None:
+        name = self.play.player.get("name") or ""
+        if not self.user.hasFocus():
+            self.user.setText(name or self.ctl.settings.osu_user.get("name", ""))
+        self._say_page("" if name else "osu! 아이디를 적고 새로 받기를 누르면 프로필이 나와요")
+
+    def _page_changed(self, play_id: str) -> None:
+        if play_id == self.play.id and not self._closed:
+            osu_web.adopt(self.play)
+            self.canvas.refresh()
+
+    def _sample(self) -> Subtitle:
+        """본보기 글: 영상 바로 아래에, 비트맵 카드 위로 겹치게."""
+        if self.lay.kind != PAGE:
+            return SAMPLE
+        _x, y, _w, h = self.lay.video_rect(self.play.aspect, self.canvas.info.cards)
+        return replace(SAMPLE, y=min(H, max(0, y + h + 96)))
+
     def _view(self) -> None:
         self.canvas.guides, self.canvas.cover = self.guides.isChecked(), self.cover.isChecked()
         self.canvas.update()
 
     # ------------------------------------------------------------ 만들기
     def _remember(self) -> None:
-        self.ctl.settings.layout = self.lay.to_dict()
-        self.ctl.settings.save()
+        s, texts = self.ctl.settings, self.edit.subtitles
+        s.keep_look(self.play.game, self.lay)
+        if texts != self._texts and (self.subs.stopped or any(q.keep and q.text.strip() for q in texts)):
+            s.keep_texts(self.play, texts)
+            self._texts = list(texts)
+        s.save()
         self.play.edit = self.edit.saved(self.play)
         self.play.save()
 
@@ -568,6 +662,7 @@ class Editor(QWidget):
         self._remember()
         self.ctl.busy.discard(self.play.dir)
         self.ctl.make_changed.disconnect(self._make_state)
+        self.ctl.page_changed.disconnect(self._page_changed)
         self.closed.emit()
         super().closeEvent(e)
 

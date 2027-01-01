@@ -1,4 +1,4 @@
-"""기본 배치에서 영상과 인포 창 뒤에 깔리는 화면: 사진·맵 영상·방금 플레이한 영상을 화면 가득 키워 흐리고, 어둡게 한 다음 그림자를 넣는다."""
+"""영상과 인포 창(또는 osu! 카드) 뒤에 깔리는 화면: 사진·맵 영상·방금 플레이한 영상을 화면 가득 키워 흐리고, 어둡게 한 다음 그림자를 넣는다."""
 from __future__ import annotations
 
 import os
@@ -9,7 +9,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
 
 from .backdrop import Backdrop, cut, movie
-from .layout import BASIC, MOVIE, PHOTO, PLAY, H, W, Layout
+from .layout import FILL, MOVIE, PHOTO, PLAY, H, W, Layout
 
 DARK = {PHOTO: 0.46, MOVIE: 0.46, PLAY: 0.0}        # 인포 창과 영상이 도드라지게 이만큼 어둡게 (플레이 영상은 gain)
 SPREAD, GROW = 30.0, 12.0                           # 그림자가 번지는 폭, 번지기 전에 더 큰 만큼 (릴스 화소)
@@ -18,7 +18,7 @@ SHADE = "shade.png"
 
 def kind(layout: Layout, back: Backdrop | None) -> str:
     """실제로 깔 것 ("" = 뒤가 안 보이는 배치). 맵 영상이 없으면 사진."""
-    if layout.kind != BASIC:
+    if layout.kind == FILL:
         return ""
     return PHOTO if layout.rear == MOVIE and not (back and back.movie) else layout.rear
 
@@ -27,7 +27,7 @@ def gain(layout: Layout, back: Backdrop | None) -> float:
     """플레이 영상을 뒤에 깔 때의 밝기: 맵 배경이 어둡게 보이는 판은 밝히고, 환하게 보이는 판은 어둡게."""
     if back is None:
         return 1.0
-    seen = 1 - layout.dim / 100 if layout.backdrop and back.fits else back.shown
+    seen = back.shown + (sum(back.gains(layout.dim).values()) if layout.backdrop else 0)
     return min(1.5, 0.45 / max(0.01, seen))
 
 

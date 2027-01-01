@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import audio, finder, instagram, link, paths
+from . import audio, finder, instagram, link, osu_web, paths
 from .lang import tr
-from .layout import Layout
+from .layout import PAGE, Layout
 from .leveldata import intro_for, level_video, osu_intro
 from .osu import OsuSource
 from .osu_files import backgrounds
@@ -45,6 +45,7 @@ class Take:
     left: float | None = None                      # 결과 화면에서 나간 때 (osu!)
     result: dict = field(default_factory=dict)
     back: dict = field(default_factory=dict)       # 게임에 보이는 배경
+    player: dict = field(default_factory=dict)     # 로그인한 계정 (osu!)
     state: str = "rec"          # rec → saving → saved | failed
     error: str = ""
     want_make: bool = False
@@ -68,6 +69,7 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
         p.duration = min(p.duration, at(take.left) - 0.1)
     p.result = take.result
     p.back = take.back
+    p.player = take.player
     if p.game == OSU:
         bg, video = backgrounds(p.chart)
         if video:
@@ -121,6 +123,7 @@ class Controller(QObject):
     plays_changed = Signal()
     status_changed = Signal()
     make_changed = Signal(str)                  # 만드는 중인 녹화 id
+    page_changed = Signal(str)                  # osu! 프로필이나 비트맵 정보를 받은 녹화 id
     notify = Signal(str, str)                   # 제목, 내용 (작업 표시줄 알림)
     _posted = Signal(object)                    # 다른 스레드 → 화면 스레드
 
@@ -371,6 +374,7 @@ class Controller(QObject):
             take.chart, take.mods, take.back, take.hits, take.song, take.pauses = (
                 d[k] for k in ("chart", "mods", "back", "hits", "song", "pauses"))
             take.rate = take.mods["speed"]
+            take.player = d.get("player") or {}
             self.log(f"클리어: PP {d.get('dp')}, 판정 {len(take.hits)}번, 구간 {len(take.song)}개")
         else:
             self.log(f"클리어: DP {d.get('dp')} (실시간 마지막 {d.get('live')})")
@@ -460,6 +464,8 @@ class Controller(QObject):
                 if take.black:
                     self._was_black()
                 self.store.prune(self.settings.keep, self._in_use() | {take.folder})
+                if play.game == OSU:
+                    self.complete(play)
                 if take.want_make:
                     self.make(play)
             take.recorder = None
@@ -496,7 +502,7 @@ class Controller(QObject):
         if self._closing or cur and cur["state"] in ("wait", "work", "publishing"):
             return
         self.jobs[play.id] = {"p": 0.0, "state": "wait", "error": "", "folder": ""}
-        self._queue.append((play, layout or Layout.from_dict(self.settings.layout), edit))
+        self._queue.append((play, layout or self.settings.look(play.game), edit))
         self._make_state(play)
         self._next()
 
@@ -526,6 +532,7 @@ class Controller(QObject):
                 last[0] = n
                 self._posted.emit(lambda: self._progress(play, x))
 
+        edit = edit or Edit.of(play, self.settings.texts(play), volume=layout.volume, fade_in=layout.fade_in, fade_out=layout.fade_out)
         job = self._job = Job(play, layout, edit, out_dir=self.settings.out_dir, level=self.settings.level_sound,
                               prefer=self.settings.encoder.get("name", ""), progress=progress)
         self._make_state(play)
@@ -543,6 +550,7 @@ class Controller(QObject):
                 st.update(state="done", p=1.0, folder=made.folder)
                 play.made = made.folder
                 if os.path.isdir(play.dir):
+                    osu_web.adopt(play)         # 만드는 동안 받은 것을 지우지 않게
                     play.save()
                 self.log(f"릴스 완성 {made.seconds:.0f}초짜리, {time.perf_counter() - began:.0f}초 걸림: {made.folder}")
                 if made.note:
@@ -554,7 +562,33 @@ class Controller(QObject):
                 self.plays_changed.emit()
             self._make_state(play)
             self._next()
-        self.aside(job.run, done)
+
+        def work():
+            if layout.kind == PAGE:             # 방금 친 판이면 아직 받는 중일 수 있다
+                self._note_page(osu_web.complete(play, self.settings.osu_user))
+            return job.run()
+        self.aside(work, done)
+
+    # ------------------------------------------------------------ osu! 누리집
+    def complete(self, play: Play, user: dict | None = None, done=None) -> None:
+        """osu! 프로필과 비트맵 정보를 받아 둔다. user 를 주면 그 계정으로 처음부터 다시."""
+        def work():
+            return osu_web.complete(play, user or self.settings.osu_user, again=bool(user))
+
+        def then(errors, err):
+            self._note_page(errors or ([str(err)] if err else []))
+            who = {k: play.player[k] for k in ("id", "name") if k in play.player}
+            if who and not err and who != self.settings.osu_user:
+                self.settings.osu_user = who
+                self.settings.save()
+            self.page_changed.emit(play.id)
+            if done is not None:
+                done(errors or ([str(err)] if err else []))
+        self.aside(work, then)
+
+    def _note_page(self, errors: list[str]) -> None:
+        for e in errors:
+            self.log(f"osu! 누리집에서 못 받음: {e}")
 
     def _publish(self, play, st, made, edit):
         """제작이 끝난 바로 그 MP4만 전송한다. 게시 실패와 로컬 제작 성공은 별개다."""

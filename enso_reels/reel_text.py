@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
+
+# 날마다 세는 글: Day 62, Hari ke-62, 62일차, 62일째
+DAYS = re.compile(r"(?<![a-z])(?:day|hari(?:\s+ke)?)[\s#-]*(\d{1,5})(?!\d)|(?<!\d)(\d{1,5})(?=\s*\uc77c\s*[\ucc28\uc9f8])", re.I)
+COLOR = re.compile("#[a-fA-F0-9]{6}")
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,8 @@ class Subtitle:
     start: float = 0
     end: float = 0               # 0이면 마지막 정지 장면까지
     accent: str = ""             # 여러 줄인 경우 마지막 줄 강조색
+    marks: tuple = ()            # 따로 칠한 글자: ((몇 번째 글자부터, 어디까지, "#색"), ...) 겹치지 않게 차례로
+    keep: bool = False           # 다음 osu! 릴스에도 넣기
 
     def frames(self, fps: int) -> tuple[int, int | None]:
         def first(t):
@@ -41,13 +47,36 @@ class Subtitle:
 
         def color(key):
             value = data.get(key)
-            return value if isinstance(value, str) and re.fullmatch("#[a-fA-F0-9]{6}", value) else getattr(cls, key)
+            return value if isinstance(value, str) and COLOR.fullmatch(value) else getattr(cls, key)
 
-        return cls(text=data.get("text") if isinstance(data.get("text"), str) else "",
+        text, marks, at = data.get("text") if isinstance(data.get("text"), str) else "", [], 0
+        for mark in data.get("marks") if isinstance(data.get("marks"), (list, tuple)) else ():
+            if isinstance(mark, (list, tuple)) and len(mark) == 3 and all(type(v) is int for v in mark[:2]) \
+                    and isinstance(mark[2], str) and COLOR.fullmatch(mark[2]) and at <= mark[0] < min(mark[1], len(text)):
+                at = min(mark[1], len(text))
+                marks.append((mark[0], at, mark[2]))
+        return cls(text=text, marks=tuple(marks), keep=data.get("keep") is True,
                    x=round(number("x", 1080)), y=round(number("y", 1920)), size=round(number("size", 200, 20)),
                    outline=round(number("outline", 24)), color=color("color"), edge=color("edge"),
                    shadow=data.get("shadow") is not False, start=number("start", 900), end=number("end", 900),
                    accent=color("accent"))
+
+
+SAMPLE = Subtitle("Day 1 of playing OSU! till\nI become a 4 digit!", size=76, outline=0, keep=True,
+                  marks=((0, 5, "#7be9ff"), (17, 21, "#ff8fd0"), (29, 46, "#7be9ff")))
+
+
+def later(q: Subtitle, days: int) -> Subtitle:
+    """days 일 뒤의 글: 'Day 62' 나 '62일차' 의 수를 그만큼 올린다. 칠한 색은 글자를 따라간다."""
+    m = DAYS.search(q.text)
+    if not m or not days:
+        return q
+    a, b = m.span(1 if m[1] else 2)
+    new = str(max(1, int(q.text[a:b]) + days))
+
+    def move(i: int) -> int:
+        return i if i <= a else i + len(new) - (b - a) if i >= b else min(i, a + len(new))
+    return replace(q, text=q.text[:a] + new + q.text[b:], marks=tuple((move(x), move(y), c) for x, y, c in q.marks))
 
 
 @dataclass(frozen=True)

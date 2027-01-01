@@ -4,15 +4,17 @@ from __future__ import annotations
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout,
-                               QLineEdit, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+                               QLineEdit, QPlainTextEdit, QSizePolicy, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
 from .lang import tr
 from .layout import H, W
 from .play import FPS
 from .reel_text import Post, Subtitle, account_name
-from .ui import button, label, say
+from .ui import Swatch, button, label, say
+
+PALETTE = ("#ffffff", "#7be9ff", "#ff8fd0", "#ffe063", "#9dff8f", "#ff8a7a", "#c3a6ff")
 
 
 def _box(parent):
@@ -28,13 +30,76 @@ def _number(low, high):
     return spin
 
 
+class Words(QTextEdit):
+    """글을 적고, 고른 글자에 색을 칠하는 칸. 색은 문서가 들고 있어서 고쳐 적어도 그 글자를 따라간다."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptRichText(False)
+
+    def show_text(self, text: str, marks: tuple) -> None:
+        if (text, marks) == self.read():
+            return
+        self.setPlainText(text)
+        c = QTextCursor(self.document())
+        c.select(QTextCursor.SelectionType.Document)
+        c.setCharFormat(QTextCharFormat())          # 새 글이 앞 글의 색을 물려받지 않게
+        for a, b, color in marks:
+            c.setPosition(_units(text[:a]))
+            c.setPosition(_units(text[:b]), QTextCursor.MoveMode.KeepAnchor)
+            self._paint(c, color)
+        self.document().clearUndoRedoStacks()
+
+    def read(self) -> tuple[str, tuple]:
+        """(글, 칠한 글자들)."""
+        text, marks, at, block = self.toPlainText(), [], 0, self.document().begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                piece = it.fragment()
+                n, f = len(piece.text()), piece.charFormat()
+                if f.hasProperty(QTextFormat.Property.ForegroundBrush):
+                    color = f.foreground().color().name()
+                    if marks and marks[-1][1:] == (at, color):
+                        marks[-1] = (marks[-1][0], at + n, color)
+                    else:
+                        marks.append((at, at + n, color))
+                at += n
+                it += 1
+            at, block = at + 1, block.next()
+        return text, tuple(marks)
+
+    def part(self) -> bool:
+        """글의 한 부분만 골랐는지."""
+        c = self.textCursor()
+        return c.hasSelection() and len(c.selectedText()) < len(self.toPlainText())
+
+    def paint(self, color: str) -> None:
+        """고른 글자에 색을 칠한다. "" 이면 지운다."""
+        self._paint(self.textCursor(), color)
+
+    @staticmethod
+    def _paint(c: QTextCursor, color: str) -> None:
+        f = QTextCharFormat()
+        if color:
+            f.setForeground(QColor(color))
+        c.setCharFormat(f)
+
+
+def _units(text: str) -> int:
+    """Qt 가 세는 글자 수 (이모지는 둘)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 class SubtitleBox(QWidget):
     changed = Signal()
 
-    def __init__(self, cues: list[Subtitle], now, seek):
+    def __init__(self, cues: list[Subtitle], now, seek, sample=None):
+        """sample = osu! 릴스에서 본보기 글을 만들어 주는 것."""
         super().__init__()
         self.cues = cues
-        self.now, self.seek = now, seek
+        self.now, self.seek, self.sample = now, seek, sample
+        self.stopped = False            # 다음 릴스에도 넣던 글을 그만 넣기로 했는지
         self.loading = True
         if not cues:
             cues.append(Subtitle())
@@ -49,9 +114,21 @@ class SubtitleBox(QWidget):
         row.addWidget(button("추가", self._add))
         row.addWidget(button("삭제", self._delete))
         box.addLayout(row)
-        self.text = say(QPlainTextEdit(), "자막을 입력하세요. Enter로 줄을 바꿔요.", "setPlaceholderText")
+        self.text = say(Words(), "자막을 입력하세요. Enter로 줄을 바꿔요.", "setPlaceholderText")
         self.text.setFixedHeight(100)
         box.addWidget(self.text)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        for color in PALETTE:
+            row.addWidget(Swatch(color, lambda color=color: self._ink(color)))
+        row.addStretch(1)
+        box.addLayout(row)
+        box.addWidget(label("글자를 끌어서 고르고 색을 누르면 그 글자만 바뀌어요.", "muted", True))
+        if sample is not None:
+            box.addWidget(button("Day 1 넣기", self._sample, tip="Day 1 of playing OSU! … 글을 넣어요"))
+        self.keep = say(QCheckBox(), "다음 osu! 릴스에도 넣기 (Day 수는 날마다 +1)")
+        self.keep.setVisible(sample is not None)
+        box.addWidget(self.keep)
         box.addWidget(label("화면에서 글자를 끌어 옮기고 모서리로 크기를 바꿔요.", "muted", True))
         self.guides = say(QCheckBox(), "인스타에서 가려지는 곳")
         box.addWidget(self.guides)
@@ -100,6 +177,7 @@ class SubtitleBox(QWidget):
         self.pick.currentIndexChanged.connect(self.select)
         self.text.textChanged.connect(self._store)
         self.shadow.toggled.connect(self._store)
+        self.keep.toggled.connect(self._keep)
         self.emphasis.toggled.connect(self._emphasis)
         for field in (self.x, self.y, self.size, self.outline, self.start, self.end):
             field.valueChanged.connect(self._store)
@@ -111,10 +189,29 @@ class SubtitleBox(QWidget):
 
     def _add(self):
         base = self.cues[self.pick.currentIndex()]
-        self.cues.append(replace(base, text="", start=round(self.now(), 3), end=0))
+        self._put(replace(base, text="", marks=(), keep=False, start=round(self.now(), 3), end=0))
+        self.text.setFocus()
+
+    def _put(self, q):
+        self.cues.append(q)
         self.pick.addItem(self._name(len(self.cues) - 1))
         self.select(len(self.cues) - 1)
+
+    def _sample(self):
+        """본보기 글을 넣는다. 지금 칸이 비어 있으면 거기에."""
+        i, q = self.pick.currentIndex(), self.sample()
+        if self.cues[i].text.strip():
+            self._put(q)
+        else:
+            self.cues[i] = q
+            self.select(i)
+            self.pick.setItemText(i, self._name(i))
+        self.changed.emit()
         self.text.setFocus()
+        c = self.text.textCursor()          # 바로 날수를 고쳐 적게
+        c.setPosition(4)
+        c.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
+        self.text.setTextCursor(c)
 
     def _delete(self):
         i = self.pick.currentIndex()
@@ -136,8 +233,8 @@ class SubtitleBox(QWidget):
         self.pick.setCurrentIndex(i)
         self.pick.blockSignals(False)
         q = self.cues[i]
-        if self.text.toPlainText() != q.text:
-            self.text.setPlainText(q.text)
+        self.text.show_text(q.text, q.marks)
+        self.keep.setChecked(q.keep)
         for field in ("size", "x", "y", "outline", "start", "end"):
             getattr(self, field).setValue(getattr(q, field))
         self.shadow.setChecked(q.shadow)
@@ -157,22 +254,42 @@ class SubtitleBox(QWidget):
             self.select(i)
             self.changed.emit()
 
+    def _keep(self, on):
+        if not self.loading:
+            self.stopped |= not on
+            self._store()
+
     def _color(self, field):
         i = self.pick.currentIndex()
         q = self.cues[i]
         color = QColorDialog.getColor(QColor(getattr(q, field)), self, getattr(self, field).text())
         if color.isValid():
+            if field == "color":
+                self._ink(color.name())
+                return
             self.cues[i] = replace(q, **{field: color.name()})
             self.select(i)
             self.changed.emit()
+
+    def _ink(self, color):
+        """고른 글자만, 안 골랐으면 따로 칠하지 않은 글자를 다 이 색으로."""
+        i = self.pick.currentIndex()
+        q = self.cues[i]
+        if self.text.part():
+            self.text.paint("" if color == q.color else color)      # 바뀌었다는 소식으로 _store 가 적는다
+            return
+        self.cues[i] = replace(q, color=color, marks=() if self.text.textCursor().hasSelection() else q.marks)
+        self.select(i)
+        self.changed.emit()
 
     def _store(self):
         if self.loading:
             return
         i = self.pick.currentIndex()
-        self.cues[i] = replace(self.cues[i], text=self.text.toPlainText(), x=self.x.value(), y=self.y.value(),
-                               size=self.size.value(), outline=self.outline.value(), shadow=self.shadow.isChecked(),
-                               start=self.start.value(), end=self.end.value())
+        text, marks = self.text.read()
+        self.cues[i] = replace(self.cues[i], text=text, marks=marks, keep=self.keep.isChecked(), x=self.x.value(),
+                               y=self.y.value(), size=self.size.value(), outline=self.outline.value(),
+                               shadow=self.shadow.isChecked(), start=self.start.value(), end=self.end.value())
         self.pick.setItemText(i, self._name(i))
         self.check(self.duration)
         self.changed.emit()

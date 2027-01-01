@@ -25,7 +25,9 @@ SETTINGS = ("ENABLE_AUTOUPDATE=false", "OPEN_DASHBOARD_ON_STARTUP=false", "ENABL
             "ENABLE_INGAME_OVERLAY=false", "POLL_RATE=100", "PRECISE_DATA_POLL_RATE=20", "SERVER_IP=127.0.0.1")
 WANT = ["client", "state", "resultsScreen",         # 필요한 것만 받는다
         {"field": "play", "keys": ["mode", "score", "accuracy", "hits", "combo", "mods", "pp"]},
-        {"field": "beatmap", "keys": ["artist", "artistUnicode", "title", "titleUnicode", "mapper", "version", "stats", "time"]},
+        {"field": "beatmap", "keys": ["id", "set", "status", "artist", "artistUnicode", "title", "titleUnicode", "mapper", "version",
+                                      "stats", "time"]},
+        {"field": "profile", "keys": ["id", "name", "level", "accuracy", "pp", "playCount", "globalRank", "rankedScore", "countryCode"]},
         {"field": "settings", "keys": ["background"]}, {"field": "folders", "keys": ["songs"]},
         {"field": "directPath", "keys": ["beatmapFile", "beatmapBackground", "beatmapAudio"]}]
 TRIES, AGAIN = 3, 5000  # 저절로 꺼지면 이만큼까지, 이만큼(ms) 뒤에 다시 켠다

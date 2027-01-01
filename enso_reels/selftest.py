@@ -65,10 +65,14 @@ def check_ffmpeg(out) -> None:
 
 
 def check_files(out) -> None:
-    from . import link, panel, paths
+    from PySide6.QtGui import QFontInfo
+
+    from . import link, osu_cards, panel, paths
     with open(paths.data_file("bridge", link.SCRIPT), encoding="utf-8") as f:
         assert "extends Node" in f.read()
     assert panel.font_family().startswith("Pretendard"), panel.font_family()
+    assert QFontInfo(osu_cards.font(20)).family() == "Quicksand", QFontInfo(osu_cards.font(20)).family()
+    assert not osu_cards.flag("KR").isNull(), "국기 그림이 없음"
 
 
 def check_link(out) -> None:
@@ -124,8 +128,8 @@ def check_reel(out) -> None:
 
     from enso_tool import media
 
-    from .layout import FILL, MOVIE, PLAY, Layout
-    from .play import Play
+    from .layout import FILL, MOVIE, PAGE, PLAY, Layout
+    from .play import OSU, Play
     from .render import Job, grab_frame
     with tempfile.TemporaryDirectory() as d:
         p = fake_play(d, dark=True)
@@ -140,6 +144,11 @@ def check_reel(out) -> None:
             assert (pr.width, pr.height) == (1080, 1920) and pr.has_audio, pr
             assert abs(pr.duration_ms / 1000 - made.seconds) < 0.05, (pr, made.seconds)
             assert os.path.getsize(made.cover) > 10000 and os.path.isfile(made.intro)
+        p.game, p.player = OSU, {"name": "Player", "country": "KR", "pp": 1234, "rank": 56789}
+        made = Job(p, Layout(kind=PAGE), out_dir=os.path.join(d, "out")).run()
+        shot = grab_frame(Play(video=made.video), 1.5)
+        seen = {shot.pixel(x, y) for x in range(100, 1000, 9) for y in range(260, 620, 9)}
+        assert not made.note and len(seen) > 30, (made.note, len(seen))     # 프로필 카드
 
 
 def check_windows(out) -> None:
