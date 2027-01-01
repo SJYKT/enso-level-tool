@@ -201,7 +201,31 @@ def check_tosu(out) -> None:
     assert finder.ended(p, 5), "tosu 가 안 꺼짐"
 
 
+def check_startup(out) -> None:
+    """윈도우와 같이 켜기: 시작 프로그램 목록에 적히고 지워지는지."""
+    from . import startup
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    import winreg
+
+    def now() -> str:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, startup.KEY) as k:
+                return winreg.QueryValueEx(k, startup.NAME)[0]
+        except OSError:
+            return ""
+    was = bool(now())
+    try:
+        startup.apply(True)
+        assert now() == f'"{sys.executable}" --tray', now()
+        startup.apply(False)
+        assert not now(), now()
+    finally:
+        startup.apply(was)
+
+
 CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("ENSO 찾기", check_finder), ("tosu", check_tosu),
+          ("윈도우와 같이 켜기", check_startup),
           ("릴스 만들기", check_reel), ("창", check_windows)]
 
 

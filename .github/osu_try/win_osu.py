@@ -1,5 +1,7 @@
 """진짜 Windows 에서 진짜 osu! lazer 와 같이 돌려 본다 (잠깐 쓰는 것). win_osu.py osu!.exe tosu.exe"""
+import base64
 import ctypes
+import io
 import json
 import os
 import shutil
@@ -82,11 +84,19 @@ def mouse(x, y, click=False):
             time.sleep(0.05)
 
 
-def shot(name):
+def shot(name, wide=480):
+    """화면 사진. 기록에도 작게 남긴다 (### 이름 번호 base64)."""
     try:
-        ImageGrab.grab(all_screens=True).save(os.path.join(OUT, name + ".png"))
+        im = ImageGrab.grab(include_layered_windows=True, all_screens=True).convert("RGB")
     except OSError as e:
         say("화면 사진 실패", e)
+        return
+    im.save(os.path.join(OUT, name + ".jpg"), quality=90)
+    b = io.BytesIO()
+    im.resize((wide, round(im.height * wide / im.width)), Image.LANCZOS).save(b, "JPEG", quality=50)
+    text = base64.b64encode(b.getvalue()).decode()
+    for i in range(0, len(text), 4000):
+        print(f"### {name} {i // 4000:03} {text[i:i + 4000]}", flush=True)
 
 
 def front():
@@ -267,7 +277,7 @@ def main():
     with open(os.path.join(DATA, "game.ini"), "w") as f:
         f.write("ShowFirstRunSetup = False\nMenuVoice = False\nMenuMusic = False\nVersion = 2026.1231.0-lazer\nReleaseStream = Lazer\n")
     with open(os.path.join(DATA, "framework.ini"), "w") as f:
-        f.write((f"WindowMode = {MODE}\n" if MODE else "") + (f"Renderer = {RENDERER}\n" if RENDERER else "") + "VolumeUniversal = 0.6\n")
+        f.write((f"WindowMode = {MODE}\n" if MODE else "") + (f"Renderer = {RENDERER}\n" if RENDERER else "") + "VolumeUniversal = 0.6\nFrameSync = VSync\n")
     with open(os.path.join(DATA, "input.json"), "w") as f:
         json.dump({"InputHandlers": [{"$type": "osu.Framework.Input.Handlers.Mouse.MouseHandler, osu.Framework",
                                       "UseRelativeMode": False, "Sensitivity": 1.0, "Enabled": True}]}, f)
@@ -279,7 +289,6 @@ def main():
                            stdout=open(os.path.join(OUT, "app.out"), "wb"), stderr=subprocess.STDOUT)
     game = subprocess.Popen([OSU, osz], cwd=os.path.dirname(OSU), env={**os.environ, "OSU_EXTERNAL_UPDATE_PROVIDER": "1"})
     say("osu!", game.pid, "프로그램", app.pid)
-    threading.Thread(target=lambda: [(shot(f"start{i}"), time.sleep(10)) for i in range(5)], daemon=True).start()
     check("메인 메뉴", until(lambda: "entered MainMenu" in osu_text(), 150, 1), screen_line())
     check("osu! 와 연결", until(lambda: said("osu! 연결됨"), 30), [r["d"] for r in rows if r["src"] == "log"])
     check("tosu 가 읽음", until(lambda: any(r["src"] == "state" for r in rows), 60), ask("osu.tosu.log[-12:]"))
@@ -287,15 +296,20 @@ def main():
     time.sleep(3)
     shot("menu")
     sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
-    mouse(sw * 0.15, sh * 0.85, True)
-    for _ in range(12):
+    for i in range(15):                             # 처음에는 로그인 창이 떠서 글쇠를 가져간다: 빈 곳을 누르면 닫힌다
         if "SoloSongSelect" in screen_line():
             break
+        mouse(sw * 0.15, sh * 0.85, True)
+        time.sleep(0.5)
         key("p")
         time.sleep(1.5)
+        if i in (3, 8):
+            shot(f"menu{i}")
     check("노래 고르는 화면", "SoloSongSelect" in screen_line(), screen_line())
     time.sleep(3)
     shot("songs")
+    if bad:
+        return
     say("녹화 방법", [r["d"] for r in rows if r["src"] == "log"][-6:])
 
     n0 = play()
@@ -305,7 +319,10 @@ def main():
     for h in c.get("hits", []):
         say("   ", h)
     time.sleep(1.0)
-    shot("result")
+    do("import ctypes; ctypes.windll.user32.SetWindowDisplayAffinity(int(popup.winId()), 0)")       # 사진에는 나오게
+    shot("result", 800)
+    if bad:
+        return
     about = ask("[popup.isVisible(), popup.key, popup.state, popup.text, popup.geometry().getRect(), int(popup.winId()), popup.devicePixelRatio()]")
     check("작은 창이 보임", about and about[0], about)
     check("글쇠 F7", about and about[1] == "F7")
@@ -315,7 +332,6 @@ def main():
     say("작은 창 자리", r.left, r.top, r.right, r.bottom, "스타일", hex(u.GetWindowLongW(h, -20) & 0xFFFFFFFF), "앞", front())
     check("osu! 가 그대로 앞에 있음", front()[1] == game.pid and not u.IsIconic(front()[0]), front())
     check("녹화 저장", until(lambda: said("저장:", n0), 30), [r["d"] for r in rows[n0:] if r["src"] == "log"])
-    shot("result2")
     n1 = len(rows)
     key("f7")
     check("F7 로 만들기 시작", until(lambda: news("make", n1), 5))
@@ -334,6 +350,7 @@ def main():
     time.sleep(1.5)
     about = ask("[popup.isVisible(), popup.key, popup.geometry().getRect(), int(popup.winId())]")
     say("두 번째 작은 창", about)
+    do("import ctypes; ctypes.windll.user32.SetWindowDisplayAffinity(int(popup.winId()), 0)")
     u.GetWindowRect(about[3], ctypes.byref(r))
     check("녹화 저장 2", until(lambda: said("저장:", n0), 30))
     n1 = len(rows)
