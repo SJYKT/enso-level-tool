@@ -642,6 +642,30 @@ def test_subtitle_template_is_saved_loaded_and_counts_days(ctl, app, tmp_path, m
     assert day(edit.subtitles) == 9                     # 지금 편집하던 글은 남는다
 
 
+def test_added_subtitle_shows_from_the_start(ctl, app, tmp_path):
+    """멈춰 둔 곳에서 '추가' 를 눌러도 처음부터 끝까지 나온다. 전에 늦게 적힌 것은 한 번 눌러 고친다."""
+    ed = editor.Editor(ctl, fake_play(str(tmp_path), 3, "640x360", dark=True))
+    try:
+        ed.show()
+        ed._tab(1)
+        ed.subs.text.setPlainText("one")
+        ed.player.seek(2.0)
+        ed.subs._add()
+        ed.subs.text.setPlainText("Day 3")
+        one, two = ed.edit.subtitles
+        assert two.start == 0 and two.end == 0 and not subtitles.sprite(one)[0].intersects(subtitles.sprite(two)[0])
+        assert all(q.visible(n, 60) for q in (one, two) for n in (0, 179)) and not ed.subs.late.isVisible()
+        ed.subs.start.setValue(1.5)
+        ctl.settings.keep_template("t", ed.edit.subtitles, ed.play.id)
+        ed.edit.template = "t"
+        assert ed.subs.late.isVisible() and "0:02" in ed.subs.late.text()
+        ed.subs.late_btn.click()
+        assert ed.edit.subtitles[1].start == 0 and not ed.subs.late.isVisible() and not ed.subs.late_btn.isVisible()
+        assert [d["start"] for d in ctl.settings.template("t")["cues"]] == [0, 0]
+    finally:
+        ed.close()
+
+
 def test_templates_same_name_is_replaced_and_latest_comes_first(ctl, app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QInputDialog
     names = ["하나", "둘", "하나", " ", "셋"]

@@ -15,7 +15,8 @@ from .play import FPS
 from .reel_text import DAYS, MAX_TAGS, Post, Subtitle, account_name, from_template
 from .settings import Settings
 from .tags import GROUPS, TagGroup
-from .ui import Swatch, ask, button, label, say
+from .subtitles import sprite
+from .ui import Swatch, ask, button, clock_text, label, say
 
 PALETTE = ("#ffffff", "#7be9ff", "#ff8fd0", "#ffe063", "#9dff8f", "#ff8a7a", "#c3a6ff")
 
@@ -132,6 +133,11 @@ class SubtitleBox(QWidget):
         row.addWidget(button("추가", self._add))
         row.addWidget(button("삭제", self._delete))
         box.addLayout(row)
+        self.late = label("", "", True)
+        self.late.setStyleSheet("color: #ffb86b")
+        self.late_btn = button("처음부터 끝까지 보이기", self._whole)
+        box.addWidget(self.late)
+        box.addWidget(self.late_btn)
         self.text = say(Words(), "자막을 입력하세요. Enter로 줄을 바꿔요.", "setPlaceholderText")
         self.text.setFixedHeight(100)
         box.addWidget(self.text)
@@ -277,8 +283,33 @@ class SubtitleBox(QWidget):
 
     def _add(self):
         base = self.cues[self.pick.currentIndex()]
-        self._put(replace(base, text="", marks=(), keep=False, start=round(self.now(), 3), end=0))
+        y = base.y
+        if base.text.strip():           # 겹치지 않게 바로 아래에, 자리가 없으면 위에
+            box, _ = sprite(base)
+            y = box.bottom() + base.size
+            if y + base.size > H:
+                y = max(base.size, box.top() - base.size)
+        # 멈춰 둔 곳이 아니라 처음부터 끝까지 나온다. 시간은 아래 '표시 시작' 에서 바꾼다.
+        self._put(replace(base, text="", marks=(), keep=False, y=y, start=0, end=0))
         self.text.setFocus()
+
+    def _late(self) -> list[int]:
+        """중간부터 끝까지 나오는 자막들. 0.7.1 까지는 '추가' 가 멈춰 둔 곳을 시작으로 적었다."""
+        return [i for i, q in enumerate(self.cues) if q.text.strip() and q.start > 0 and not q.end]
+
+    def _whole(self):
+        """그 자막들을 처음부터 보이게 한다. 불러온 템플릿에도 적어서 다음 릴스에서 또 그러지 않게."""
+        texts = [DAYS.sub("", self.cues[i].text) for i in self._late()]
+        for i in self._late():
+            self.cues[i] = replace(self.cues[i], start=0)
+        t = self.settings.template(self.edit.template)
+        for d in t["cues"] if t else ():
+            if not d.get("end") and DAYS.sub("", str(d.get("text"))) in texts:
+                d["start"] = 0
+        if t:
+            self.settings.save()
+        self.select(self.pick.currentIndex())
+        self.changed.emit()
 
     def _put(self, q):
         self.cues.append(q)
@@ -380,6 +411,11 @@ class SubtitleBox(QWidget):
 
     def check(self, duration):
         self.duration = duration
+        late = self._late()
+        self.late.setVisible(bool(late))
+        self.late_btn.setVisible(bool(late))
+        if late:
+            self.late.setText(tr("자막 {i}은(는) {time}부터 나와요.", i=late[0] + 1, time=clock_text(self.cues[late[0]].start)))
         for i, q in enumerate(self.cues):
             a, b = q.frames(FPS)
             if q.text.strip() and ((b is not None and b <= a) or a >= round(duration * FPS)):

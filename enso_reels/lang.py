@@ -60,6 +60,8 @@ TEXTS = {
     "표시 종료": ("End", "Selesai"),
     "끝까지": ("To end", "Hingga akhir"),
     "현재 시각": ("Use current", "Saat ini"),
+    "처음부터 끝까지 보이기": ("Show from start to end", "Tampilkan dari awal"),
+    "자막 {i}은(는) {time}부터 나와요.": ("Subtitle {i} only appears from {time}.", "Teks {i} baru muncul dari {time}."),
     "자막 시작으로 이동": ("Go to subtitle start", "Ke awal teks"),
     "자막 {i}의 시작과 종료를 릴스 길이에 맞게 확인해 주세요.": ("Check the start and end of subtitle {i} against the reel length.", "Periksa waktu teks {i} sesuai durasi reel."),
     "자막 종료를 시작보다 늦게 설정해 주세요.": ("Set the subtitle end after its start.", "Akhir teks harus setelah waktu mulai."),
