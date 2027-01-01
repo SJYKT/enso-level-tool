@@ -198,6 +198,8 @@ class Controller(QObject):
             return "on", tr("ENSO 연결됨. 플레이하면 자동으로 녹화해요")
         if self.osu.tosu.missing:
             return "on", tr("osu! 연결됨. 이 버전은 아직 PP 를 못 읽어서 녹화만 해요")
+        if self.osu.tosu.stuck:
+            return "error", tr("osu! 를 녹화할 수는 있는데 PP 를 못 읽어요. 기록을 복사해서 보내 주세요.")
         return "on", tr("osu! 연결됨. 플레이하면 자동으로 녹화해요")
 
     def _tick(self) -> None:

@@ -11,6 +11,7 @@ import shutil
 import socket
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QObject, QProcess, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QAbstractSocket, QNetworkProxy
@@ -26,7 +27,8 @@ WANT = ["client", "state", "resultsScreen",         # 필요한 것만 받는다
         {"field": "beatmap", "keys": ["artist", "artistUnicode", "title", "titleUnicode", "mapper", "version", "stats", "time"]},
         {"field": "settings", "keys": ["background"]}, {"field": "folders", "keys": ["songs"]},
         {"field": "directPath", "keys": ["beatmapFile", "beatmapBackground", "beatmapAudio"]}]
-TRIES = 3               # 저절로 꺼지면 이만큼까지 다시 켠다
+TRIES, AGAIN = 3, 5000  # 저절로 꺼지면 이만큼까지, 이만큼(ms) 뒤에 다시 켠다
+SLOW = 60               # 켠 지 이만큼(초) 지나도 못 읽으면 막힌 것 (tosu 는 osu! 를 켠 지 15초 뒤에 읽기 시작한다)
 
 
 def source() -> str:
@@ -75,7 +77,7 @@ class Tosu(QObject):
         self.live = False           # osu! 의 숫자를 읽고 있는지
         self.missing = False        # osu! 가 막 업데이트되어서 아직 못 읽는 버전인지
         self.log: list[str] = []
-        self._on, self._left, self._port = False, 0, 0
+        self._on, self._left, self._port, self._since = False, 0, 0, 0.0
         self._p: QProcess | None = None
         self._socks: list[tuple[QWebSocket, QUrl]] = []
         self._job = None
@@ -87,7 +89,7 @@ class Tosu(QObject):
     def start(self) -> None:
         """osu! 가 켜지면 부른다."""
         if not self._on:
-            self._on, self._left, self.log = True, TRIES, []
+            self._on, self._left, self.log, self._since = True, TRIES, [], time.monotonic()
             self._prepare()
 
     def stop(self) -> None:
@@ -101,8 +103,16 @@ class Tosu(QObject):
             p.waitForFinished(2000)
             p.deleteLater()
 
+    @property
+    def stuck(self) -> bool:
+        """백신이 막은 것처럼, 모르는 까닭으로 못 읽는 중인지."""
+        return self._on and not self.live and not self.missing and time.monotonic() - self._since > SLOW
+
     # ------------------------------------------------------------ 켜기
     def _prepare(self) -> None:
+        if not self._on:
+            return
+
         def work():
             try:
                 res = prepare()
@@ -124,17 +134,18 @@ class Tosu(QObject):
         p = self._p = QProcess(self)
         p.setWorkingDirectory(os.path.dirname(exe))
         p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        p.started.connect(lambda: self._tie(p.processId()))
+        # 람다로 self 를 붙잡으면 p 가 지워질 때 self 까지 같이 지워지면서 p 를 두 번 지운다 (프로그램이 튕긴다)
+        p.started.connect(self._tie)
         p.readyRead.connect(self._listen)
         p.finished.connect(self._ended)
-        p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._ended(p.errorString()))
+        p.errorOccurred.connect(self._broken)
         p.start(exe, ["--update=false"])
         for path, want, got in (("v2", WANT, self._on_state), ("v2/precise", ["hitErrors"], self._on_notes)):
             s = QWebSocket(parent=self)
             s.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
             s.connected.connect(lambda s=s, want=want: s.sendTextMessage("applyFilters:" + json.dumps(want)))
             s.textMessageReceived.connect(got)
-            s.disconnected.connect(lambda: self._is_live(False))
+            s.disconnected.connect(self._cut)
             self._socks.append((s, QUrl(f"ws://127.0.0.1:{self._port}/websocket/{path}")))
         self._dial.start()
 
@@ -146,11 +157,15 @@ class Tosu(QObject):
             self._p = None
         if self._on and self._left > 0:
             self._left -= 1
-            QTimer.singleShot(5000, self, lambda: self._on and self._prepare())
+            QTimer.singleShot(AGAIN, self, self._prepare)
 
-    def _tie(self, pid: int) -> None:
+    def _broken(self, why) -> None:
+        if why == QProcess.ProcessError.FailedToStart and self._p is not None:
+            self._ended(self._p.errorString())
+
+    def _tie(self) -> None:
         """이 프로그램이 갑자기 꺼져도 tosu 가 혼자 남지 않게, 우리가 꺼지면 윈도우가 같이 끄게 묶는다."""
-        if sys.platform != "win32":
+        if sys.platform != "win32" or self._p is None:
             return
         import ctypes
         from ctypes import wintypes as w
@@ -164,7 +179,7 @@ class Tosu(QObject):
             ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000      # LimitFlags = KILL_ON_JOB_CLOSE
             self._job = k.CreateJobObjectW(None, None)
             k.SetInformationJobObject(self._job, 9, limits, 144)
-        h = k.OpenProcess(0x0101, False, pid)                           # SET_QUOTA | TERMINATE
+        h = k.OpenProcess(0x0101, False, self._p.processId())           # SET_QUOTA | TERMINATE
         if h:
             k.AssignProcessToJobObject(self._job, h)
             k.CloseHandle(h)
@@ -200,6 +215,9 @@ class Tosu(QObject):
         was, self.live, self.missing = self.live or self.missing, False, False
         if was:
             self.changed.emit()
+
+    def _cut(self) -> None:
+        self._is_live(False)
 
     def _is_live(self, on: bool) -> None:
         if on != self.live:

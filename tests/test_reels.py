@@ -1479,5 +1479,11 @@ def test_texts_fit(rig, app, tmp_path, monkeypatch, styled, code):
         w.show()
         assert wait(app, lambda: not cut_off(w) and w.enso.state.height() >= w.enso.state.heightForWidth(w.enso.state.width()), 2), \
             (st, w.size(), cut_off(w), w.enso.state.size(), w.enso.state.heightForWidth(w.enso.state.width()))
+    for begin, kind in (("osu! 를 녹화할 수는", "error"), ("osu! 연결됨. 이 버전은", "on"), ("osu! 와 연결하지", "error")):
+        text = lang.tr(next(t for t in lang.TEXTS if t.startswith(begin)))
+        monkeypatch.setattr(c, "status", lambda game="enso", kind=kind, text=text: (kind, text) if game == "osu" else ("off", ""))
+        w.refresh_status()
+        assert w.osu.copy.isVisibleTo(w) is (kind == "error")
+        assert wait(app, lambda: not cut_off(w) and w.osu.state.height() >= w.osu.state.heightForWidth(w.osu.state.width()), 2), (text, cut_off(w))
     ed.close()
     w.tray.hide()

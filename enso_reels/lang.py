@@ -142,6 +142,9 @@ TEXTS = {
     "osu! 연결됨. 이 버전은 아직 PP 를 못 읽어서 녹화만 해요": (
         "osu! is connected. PP can't be read from this version yet, so plays are only recorded",
         "osu! terhubung. PP belum bisa dibaca dari versi ini, jadi permainanmu hanya direkam"),
+    "osu! 를 녹화할 수는 있는데 PP 를 못 읽어요. 기록을 복사해서 보내 주세요.": (
+        "osu! can be recorded, but its PP can't be read. Copy the log and send it.",
+        "osu! bisa direkam, tetapi PP-nya tidak bisa dibaca. Salin log lalu kirimkan."),
     "녹화 중 {t}": ("Recording {t}", "Merekam {t}"),
     "녹화를 저장하는 중이에요": ("Saving the recording", "Menyimpan rekaman"),
     "이 PC 에 맞는 녹화 방법을 찾는 중이에요": (
