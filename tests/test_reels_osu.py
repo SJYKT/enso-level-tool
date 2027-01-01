@@ -47,7 +47,7 @@ class Osu:
     """osu! 인 척: 기록을 적고 tosu 의 소식을 보낸다."""
 
     def __init__(self, folder, monkeypatch, pop=None):
-        self.on, self.front, self.t, self.got = True, True, 1000.0, []
+        self.on, self.front, self.t, self.got, self.src = True, True, 1000.0, [], None
         self.data, self.files = paths.osu_dir(), str(folder / "files")
         os.makedirs(os.path.join(self.data, "logs"))
         os.makedirs(self.files)
@@ -58,14 +58,15 @@ class Osu:
         monkeypatch.setattr(finder, "ended", lambda r, s, kill=False: not self.on)
         monkeypatch.setattr(osu, "time", types.SimpleNamespace(perf_counter=lambda: self.t, monotonic=time.monotonic))
         self.path = os.path.join(self.data, "logs", f"{int(game.started)}.runtime.log")
-        open(self.path, "w").close()
+        self.log(STACK + "entered MainMenu#31")
         self.src = OsuSource(pop)
         self.src.message.connect(self.got.append)
 
     def log(self, *lines: str) -> None:
         with open(self.path, "a", encoding="utf-8") as f:
             f.writelines(f"2027-01-01 13:07:52 [verbose]: {x}\n" for x in lines)
-        self.src.read()
+        if self.src is not None and self.src.log is not None:
+            self.src.read()
 
     def go(self, *screens: str) -> None:
         """예: "entered SoloPlayer"."""
@@ -559,12 +560,21 @@ def test_connecting_to_osu_is_explained(rig, app, monkeypatch):
     monkeypatch.setattr(finder, "window", lambda pid: None)         # 내려 두었다
     g.src.look()
     assert c.status("osu") == ("wait", "osu! 와 연결하는 중이에요") and not g.src.connected
+    g.src._since -= 1000
+    assert c.status("osu")[0] == "wait"                             # 올릴 때까지 기다린다
+    g.src._gone()
     os.remove(g.path)
-    g.src.log = None
+    g.src.look()
+    assert c.status("osu")[0] == "wait"
     g.src._since -= 30
-    assert c.status("osu")[0] == "error" and "기록을 복사" in c.status("osu")[1]
+    assert c.status("osu")[0] == "error" and "기록을 복사" in c.status("osu")[1]       # 기록이 없다
     monkeypatch.setattr(finder, "window", lambda pid: (5, 1280, 720))
-    open(g.path, "w").close()
+    g.log("🎮 osu! 가 켜지는 중")
+    g.src.look()
+    assert c.status("osu")[0] == "wait" and not g.src.connected     # 켜지는 중에는 녹화 방법을 시험하지 않는다
+    g.src._since -= 100
+    assert c.status("osu")[0] == "error"                            # 기록의 모양이 바뀌어서 못 알아볼 때
+    g.go("entered IntroTriangles")
     g.src.look()
     assert wait(app, lambda: c.method is not None) and c.status("osu")[0] == "on"
     g.src.tosu.missing = True

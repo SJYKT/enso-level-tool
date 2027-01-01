@@ -86,6 +86,7 @@ class OsuSource(QObject):
         self.game: finder.Running | None = None
         self.log: Log | None = None
         self.map = ""                                   # 고른 곡 (기록에 적힌 글)
+        self.ready = False                              # osu! 가 다 켜져서 첫 화면이 떴는지
         self.run: Run | None = None
         self._at, self._again, self._n, self._since = "", 0.0, 0, 0.0
         self.popup, self._texts = popup, {}
@@ -143,9 +144,11 @@ class OsuSource(QObject):
             if self.log is not None:
                 self.log.close()
             self.log = Log(path)
-            self.map = next((m[1] for x in reversed(self.log.lines()) if (m := MAP.match(x))), "")     # 그동안 적힌 것에서는 곡만 본다
+            lines = self.log.lines()                # 그동안 적힌 것에서는 곡과, 다 켜졌는지만 본다
+            self.map = next((m[1] for x in reversed(lines) if (m := MAP.match(x))), "")
+            self.ready = any(map(SCREEN.match, lines))
             self._reading.start()
-        if self.log is not None and not self.hello and self._window():
+        if self.ready and not self.hello and self._window():        # 켜지는 중에는 녹화 방법을 제대로 시험할 수 없다
             self.online.emit(True)
             self.message.emit({"e": "hello", "game": "osu! lazer", **self.hello})
 
@@ -164,7 +167,7 @@ class OsuSource(QObject):
         if self.log is not None:
             self.log.close()
         was = self.connected
-        self.game, self.log, self.run, self.hello, self._at, self._again = None, None, None, {}, "", 0.0
+        self.game, self.log, self.run, self.hello, self._at, self._again, self.ready = None, None, None, {}, "", 0.0, False
         if was:
             self.online.emit(False)
         self.changed.emit()
@@ -174,6 +177,7 @@ class OsuSource(QObject):
         now = time.perf_counter()
         for line in self.log.lines():
             if m := SCREEN.match(line):
+                self.ready = True
                 self._screen(now, m[1], m[2])
             elif m := MAP.match(line):
                 self.map = m[1]

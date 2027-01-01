@@ -182,7 +182,7 @@ class Controller(QObject):
                 return "off", tr("ENSO 를 켜면 자동으로 연결돼요")
             if self.osu.game is None:
                 return "off", tr("osu! lazer 를 켜면 자동으로 녹화해요")
-            if self.osu.log is not None or self.osu.waited < 20:        # 창을 내려 두었으면 올릴 때까지
+            if self.osu.waited < (20 if self.osu.log is None else 120) or self.osu.ready:       # 창을 내려 두었으면 올릴 때까지
                 return "wait", tr("osu! 와 연결하는 중이에요")
             return "error", tr("osu! 와 연결하지 못했어요. 기록을 복사해서 보내 주세요.")
         if mine and self.recording:
