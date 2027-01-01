@@ -13,8 +13,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from . import APP_NAME, APP_TITLE, lang, link, single
+    from . import APP_NAME, APP_TITLE, lang, link, single, startup
     from .controller import Controller
+    from .osu import OsuSource
+    from .popup import Popup
     from .server import BridgeServer
     from .settings import Settings
     from .store import Store
@@ -49,12 +51,15 @@ def main(argv: list[str] | None = None) -> int:
     if link.refresh(settings) and not settings.linked:
         settings.linked = True          # 0.4.0 까지는 안 적어 두었다
         settings.save()
+    startup.apply(settings.start_with_windows)
     store = Store()
     store.clean()
-    ctl = Controller(settings, server, store)
+    osu = OsuSource(Popup())
+    ctl = Controller(settings, server, store, osu)
     win = MainWindow(ctl)
     if "--tray" not in argv:
         win.show()
+    osu.watch()
     code = app.exec()
     server.close()
     return code

@@ -11,7 +11,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, Q
 from . import colors, rear
 from .layout import BASIC, H, W, Layout
 from .paths import data_file
-from .play import Play
+from .play import OSU, Play
 
 UNIT = 950.0            # 인포 창을 그리는 기준 너비 (실제 너비에 맞춰 통째로 늘리고 줄인다)
 PAD = 28.0
@@ -57,24 +57,21 @@ class Info:
     pill: QColor = field(default_factory=lambda: QColor("#7aa2ff"))         # 난이도 표시 바탕
     cover: QImage = field(default_factory=QImage)
     stats: bool = True
+    points: str = "DP"
 
     @classmethod
     def of(cls, play: Play, layout: Layout | None = None) -> "Info":
         c = play.chart
-        bpm = float(c.get("bpm") or 0)
-        rate = float(play.rate or 1)
-        if rate != 1:
-            bpm *= rate
+        bpm = float(c.get("bpm") or 0) * float(play.rate or 1)
+        bpm = "%.2f" % (round(bpm) if play.game == OSU else bpm)            # osu! 는 BPM 을 정수로 보인다
         info = cls(title=play.title, artist=(c.get("source") or "").strip(), mapper=(c.get("mapper") or "").strip(),
-                   bpm=("%.2f" % bpm).rstrip("0").rstrip(".") if bpm > 0 else "",
-                   diff=play.diff_name, stars=play.stars_text, stats=play.has_stats)
-        if rate != 1:
-            info.diff += f" {rate:g}x"
+                   bpm=bpm.rstrip("0").rstrip(".") if float(bpm) > 0 else "",
+                   diff=play.diff_name + play.more, stars=play.stars_text, stats=play.has_stats, points=play.points)
         if play.cover and os.path.isfile(play.cover_path):
             info.cover = _picture(play.cover_path, os.path.getmtime(play.cover_path))
         info.accent = info.pill = accent_of(play, layout.accent if layout is not None else "")
         if layout is not None and layout.star_color and info.stars:
-            info.pill = colors.star_color(float(c["stars"]))
+            info.pill = colors.star_color(float(c["stars"]), play.game == OSU)
         return info
 
 
@@ -100,8 +97,11 @@ def accent_of(play: Play, choice: str) -> QColor:
     """고른 강조색. 이 맵에 그 색이 없으면 (다른 맵에서 고른 다섯째 노트 색 등) 노트 색에서 알아서."""
     if choice.startswith("#") and QColor.isValidColorName(choice):
         return colors.readable(QColor(choice))
+    notes = colors.level_colors(play.chart.get("colors"))
+    if not choice and not notes and play.game == OSU:       # 색을 안 정한 맵이 많다
+        choice = "bg1"
     found = accent_choices(play).get(choice) if choice else None
-    return QColor(found) if found else colors.accent_for(colors.level_colors(play.chart.get("colors")))
+    return QColor(found) if found else colors.accent_for(notes)
 
 
 # ------------------------------------------------------------ 글자
@@ -339,7 +339,7 @@ def _pill(p: QPainter, x: float, y: float, width: float, info: Info, h: float, c
 
 def draw_labels(p: QPainter, info: Info, layout: Layout, cleared: bool = False) -> None:
     """숫자 위의 항목 이름. 숫자는 rolling.py 가 그린다."""
-    names = {"dp": "DP", "acc": "ACCURACY", "combo": "MAX COMBO" if cleared else "COMBO"}
+    names = {"dp": info.points, "acc": "ACCURACY", "combo": "MAX COMBO" if cleared else "COMBO"}
     s = scale(layout)
     p.save()
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)

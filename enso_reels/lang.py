@@ -94,6 +94,8 @@ TEXTS = {
     "게임 화면에 실시간 DP 보이기": ("Show live DP on the game screen", "Tampilkan DP real-time di layar game"),
     "ENSO 를 켜면 이 프로그램도 같이 켜기": (
         "Open this program together with ENSO", "Buka program ini otomatis saat ENSO dibuka"),
+    "윈도우를 켜면 이 프로그램도 같이 켜기": (
+        "Open this program when Windows starts", "Buka program ini otomatis saat Windows menyala"),
     "릴스를 다 만들면 폴더 열기": ("Open the folder when a reel is done", "Buka folder saat reel selesai dibuat"),
     "소리 크기를 다른 릴스와 비슷하게 맞추기": (
         "Match the loudness of other reels", "Samakan volume suara dengan reel lain"),
@@ -120,15 +122,26 @@ TEXTS = {
     "폴더 바꾸기": ("Change folder", "Ubah folder"),
     "릴스를 저장할 폴더": ("Folder to save reels in", "Folder untuk menyimpan reel"),
     "녹화 방법 다시 찾기": ("Detect recording method again", "Cari ulang metode perekaman"),
-    "ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요.": (
-        "Checks now if ENSO is open, otherwise the next time you open it.",
-        "Kalau ENSO sedang terbuka, dicari sekarang. Kalau tidak, saat ENSO dibuka lagi."),
+    "게임이 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요.": (
+        "Checks now if the game is open, otherwise the next time you open it.",
+        "Kalau game sedang terbuka, dicari sekarang. Kalau tidak, saat game dibuka lagi."),
     "기록 보기": ("View log", "Lihat log"),
 
     # 상태와 알림
     "ENSO 를 켜면 자동으로 연결돼요": ("Connects automatically when you open ENSO", "Otomatis terhubung saat ENSO dibuka"),
     "ENSO 연결됨. 플레이하면 자동으로 녹화해요": (
         "ENSO is connected. Your plays are recorded automatically", "ENSO terhubung. Permainanmu direkam otomatis"),
+    "osu! lazer 를 켜면 자동으로 녹화해요": (
+        "Records automatically when you open osu! lazer", "Otomatis merekam saat osu! lazer dibuka"),
+    "osu! 와 연결하는 중이에요": ("Connecting to osu!", "Menghubungkan ke osu!"),
+    "osu! 와 연결하지 못했어요. 기록을 복사해서 보내 주세요.": (
+        "osu! couldn't be connected. Copy the log and send it.",
+        "osu! tidak bisa terhubung. Salin log lalu kirimkan."),
+    "osu! 연결됨. 플레이하면 자동으로 녹화해요": (
+        "osu! is connected. Your plays are recorded automatically", "osu! terhubung. Permainanmu direkam otomatis"),
+    "osu! 연결됨. 이 버전은 아직 PP 를 못 읽어서 녹화만 해요": (
+        "osu! is connected. PP can't be read from this version yet, so plays are only recorded",
+        "osu! terhubung. PP belum bisa dibaca dari versi ini, jadi permainanmu hanya direkam"),
     "녹화 중 {t}": ("Recording {t}", "Merekam {t}"),
     "녹화를 저장하는 중이에요": ("Saving the recording", "Menyimpan rekaman"),
     "이 PC 에 맞는 녹화 방법을 찾는 중이에요": (
@@ -141,6 +154,7 @@ TEXTS = {
     "녹화하지 못했어요": ("Couldn't record", "Gagal merekam"),
     "녹화 파일을 저장하지 못했어요": ("Couldn't save the recording", "Gagal menyimpan rekaman"),
     "ENSO 소리가 녹음되지 않았어요": ("ENSO's sound wasn't recorded", "Suara ENSO tidak terekam"),
+    "osu! 소리가 녹음되지 않았어요": ("osu!'s sound wasn't recorded", "Suara osu! tidak terekam"),
     "맵 음원만 넣었어요. 히트 사운드가 필요하면 다시 쳐 주세요.": (
         "Only the song was added. Play again if you want hitsounds.",
         "Hanya lagunya yang dimasukkan. Main lagi kalau butuh hitsound."),

@@ -25,6 +25,7 @@ from enso_reels import (align, audio, backdrop, colors, connection, dp, finder, 
                         rear, report, server, single, ui, wasapi)
 from enso_reels.backdrop import Backdrop  # noqa: E402
 from enso_reels import controller as ctl_mod  # noqa: E402
+from enso_reels.osu import OsuSource  # noqa: E402
 from enso_reels.layout import BASIC, FILL, MOVIE, PHOTO, PLAY, H, W, Layout  # noqa: E402
 from enso_reels.play import (HOLD, LATENCY, RESULT_SECONDS, Edit, Play, frame_counts, out_to_rec,  # noqa: E402
                              rec_to_out, stat_changes, total)
@@ -277,7 +278,7 @@ def test_every_step_of_connecting_says_what_to_do(home):
         assert look(game, 5, 6) == ("", False, "ENSO 와 연결하는 중이에요")
         assert look(game, 5, 500, waited=3)[2] == "ENSO 와 연결하는 중이에요"      # 이 프로그램을 방금 켬
         assert text in look(game, 5, 5 + connection.LOADING)[2]
-    text = report.report(str(game), finder.Running(8, exe, now), "막힘", ["기록 한 줄", os.path.expanduser("~") + "/x"], 47631)
+    text = report.report(str(game), finder.Running(8, exe, now), "막힘", ["기록 한 줄", os.path.expanduser("~") + "/x"], 47631, OsuSource())
     assert "waiting" in text and link.KEY in text and "기록 한 줄" in text and "~/x" in text and "47631" in text
     assert os.path.expanduser("~") + "/" not in text
 
@@ -285,8 +286,12 @@ def test_every_step_of_connecting_says_what_to_do(home):
 def test_report_hides_the_user_name(home, monkeypatch):
     monkeypatch.setattr(os.path, "expanduser", lambda p: r"C:\Users\홍길동" if p == "~" else p)
     log = [r"C:\Users\홍길동\Videos 1", r"c:/users/홍길동/Videos 2", json.dumps({"x": r"C:\Users\홍길동\AppData"}, ensure_ascii=False)]
-    text = report.report("", None, "", log, 1)
+    osu = OsuSource()
+    osu.game = finder.Running(9, r"C:\Users\홍길동\AppData\Local\osulazer\current\osu!.exe", 0.0)
+    osu.tosu.log = ["Failed to fetch offsets for 2027.101.0"]
+    text = report.report("", None, "", log, 1, osu)
     assert "홍길동" not in text and r"~\Videos 1" in text and "~/Videos 2" in text
+    assert r"켜진 osu!: ~\AppData\Local\osulazer" in text and "Failed to fetch" in text
 
 
 def test_only_one_copy_runs_and_a_new_one_takes_over(app, home, monkeypatch):
@@ -412,11 +417,10 @@ def test_bridge_follows_the_app_to_another_port(home):
                 return True
             time.sleep(0.02)
         return False
-    with socket.create_server(("127.0.0.1", 0)) as srv:
+    with socket.create_server(("127.0.0.1", 0)) as srv, socket.socket() as closed:
         srv.settimeout(10)
-        with socket.create_server(("127.0.0.1", 0)) as gone:
-            closed = gone.getsockname()[1]
-        (user / link.CONFIG).write_text(json.dumps({"port": closed, "exe": ""}))
+        closed.bind(("127.0.0.1", 0))                        # 듣지 않는 통로 (놓아 주면 다른 검사가 가져갈 수 있다)
+        (user / link.CONFIG).write_text(json.dumps({"port": closed.getsockname()[1], "exe": ""}))
         p = subprocess.Popen([GODOT, "--headless", "--path", str(game)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             assert noted(f"{p.pid} waiting\n")
@@ -727,7 +731,7 @@ def rig(app, home, monkeypatch):
     FakeRecorder.made = []
     sv = server.BridgeServer(0)
     assert sv.listen()
-    c = ctl_mod.Controller(Settings(out_dir=str(home / "out"), open_folder=False), sv, Store(str(home / "rec")))
+    c = ctl_mod.Controller(Settings(out_dir=str(home / "out"), open_folder=False), sv, Store(str(home / "rec")), OsuSource())
     g = Game(app, sv._srv.serverPort())
     g.say("hello", pid=1, hwnd="2", win=[1280, 720, 0], game="0.7.1")
     assert wait(app, lambda: c.method is not None and any(m["e"] == "config" for m in g.got))
@@ -1170,22 +1174,22 @@ def test_first_connection_with_enso_open_somewhere(app, home, monkeypatch):
     monkeypatch.setattr(window, "ask", lambda _w, text, yes, no: asked.append(yes) or True)
     sv = server.BridgeServer(0)
     assert sv.listen()
-    c = ctl_mod.Controller(Settings(out_dir=str(home / "out")), sv, Store(str(home / "rec")))
+    c = ctl_mod.Controller(Settings(out_dir=str(home / "out")), sv, Store(str(home / "rec")), OsuSource())
     monkeypatch.setattr(ctl_mod, "find_method", lambda *a: methods()[0])
     w = window.MainWindow(c)
     w.show()
     try:
-        assert w.state.text() == "ENSO 를 켜 주세요. 켜면 알아서 찾아요." and w.connect_btn.text() == "폴더 고르기"
+        assert w.enso.state.text() == "ENSO 를 켜 주세요. 켜면 알아서 찾아요." and w.connect_btn.text() == "폴더 고르기"
         on.append(finder.Running(11, exe, time.time() - 50))
         assert wait(app, lambda: w.connect_btn.text() == "게임에 연결하기", 5)
         w.connect_btn.click()
         assert asked == ["다시 켜기"] and link.is_linked(str(game)) and not told
         assert Settings.load().game_dir == str(game) and Settings.load().linked
-        assert wait(app, lambda: w.state.text() == "ENSO 와 연결하는 중이에요", 5) and on[0].pid == 12
-        assert not w.connect_btn.isVisible() and not w.copy_btn.isVisible()
+        assert wait(app, lambda: w.enso.state.text() == "ENSO 와 연결하는 중이에요", 5) and on[0].pid == 12
+        assert not w.connect_btn.isVisible() and not w.enso.copy.isVisible()
         clients.append(Game(app, sv._srv.serverPort()))
         clients[0].say("hello", pid=12, hwnd="2", win=[1280, 720, 0], game="0.7.1")
-        assert wait(app, lambda: "ENSO 연결됨" in w.state.text(), 5)
+        assert wait(app, lambda: "ENSO 연결됨" in w.enso.state.text(), 5)
         # 막혔을 때: 이유와 기록 복사 버튼
         monkeypatch.setattr(sv, "_game", None)
         on[0] = finder.Running(12, exe, time.time() - 1)
@@ -1193,9 +1197,9 @@ def test_first_connection_with_enso_open_somewhere(app, home, monkeypatch):
         monkeypatch.setattr(connection, "TALKING", 0.0)
         monkeypatch.setattr(link, "ready_since", lambda _d: 1.0)
         w.refresh_status()
-        assert "읽지 못했어요" in w.state.text() and w.copy_btn.isVisible() and w.connect_btn.text() == "ENSO 다시 켜기"
-        w.copy_btn.click()
-        assert w.copy_btn.text() == "복사됨" and "enso.exe" in QApplication.clipboard().text()
+        assert "읽지 못했어요" in w.enso.state.text() and w.enso.copy.isVisible() and w.connect_btn.text() == "ENSO 다시 켜기"
+        w.enso.copy.click()
+        assert w.enso.copy.text() == "복사됨" and "enso.exe" in QApplication.clipboard().text()
         # 다른 폴더의 ENSO 를 고르면 그것을 연결한다 (켜져 있는 것은 그대로)
         other = home / "D" / "ENSO"
         other.mkdir(parents=True)
@@ -1360,7 +1364,7 @@ def korean(path) -> set[str]:
     for n in ast.walk(tree):
         if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant):
             skip.add(n.value)
-        elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "log":
+        elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("log", "_note", "_end"):
             skip.update(ast.walk(n))
     return {n.value for n in ast.walk(tree) if n not in skip and isinstance(n, ast.Constant)
             and isinstance(n.value, str) and HANGUL.search(n.value)}
@@ -1370,7 +1374,8 @@ def test_every_text_is_translated():
     here = os.path.dirname(lang.__file__)
     quiet = {"lang.py", "recorder.py", "wasapi.py", "selftest.py", "report.py"}      # 번역표와, 기록에만 남는 글
     used = set().union(*(korean(os.path.join(here, f)) for f in os.listdir(here)
-                         if f.endswith(".py") and f not in quiet)) - {"배경을 깔지 못함: ", "배경을 못 읽음: "}
+                         if f.endswith(".py") and f not in quiet)) - {"배경을 깔지 못함: ", "배경을 못 읽음: ",
+                                                                    "tosu 가 들어 있지 않음", "비어 있는 통로가 없음"}
     assert used <= lang.TEXTS.keys(), used - lang.TEXTS.keys()
     tool = korean(media.__file__) | korean(level.__file__) | {"ffmpeg 를 찾지 못했어요. 프로그램 폴더에 ffmpeg.exe 가 있어야 해요."}
     assert lang.TEXTS.keys() <= used | tool, lang.TEXTS.keys() - used - tool    # 안 쓰는 글
@@ -1472,7 +1477,7 @@ def test_texts_fit(rig, app, tmp_path, monkeypatch, styled, code):
         monkeypatch.setattr(connection, "look", lambda *_a, st=st: st)
         w.refresh_status()
         w.show()
-        assert wait(app, lambda: not cut_off(w) and w.state.height() >= w.state.heightForWidth(w.state.width()), 2), \
-            (st, w.size(), cut_off(w), w.state.size(), w.state.heightForWidth(w.state.width()))
+        assert wait(app, lambda: not cut_off(w) and w.enso.state.height() >= w.enso.state.heightForWidth(w.enso.state.width()), 2), \
+            (st, w.size(), cut_off(w), w.enso.state.size(), w.enso.state.heightForWidth(w.enso.state.width()))
     ed.close()
     w.tray.hide()

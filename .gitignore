@@ -6,6 +6,7 @@ selftest.txt
 *.spec.bak
 .venv/
 ffmpeg/
+tosu/
 *.ensz
 *.olz
 *.osz

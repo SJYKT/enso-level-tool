@@ -8,7 +8,7 @@ import numpy as np
 
 from enso_tool import media
 
-from .play import Edit, Play
+from .play import ENSO, Edit, Play
 
 RATE = 48000
 JOIN = 0.012            # 자른 곳에서 '틱' 소리가 안 나게 겹치는 길이
@@ -16,14 +16,14 @@ TARGET_LUFS = -14.0     # 인스타그램에서 다른 릴스와 비슷하게 �
 PEAK = 0.89             # -1 dBFS
 
 
-def decode(path: str, start: float = 0.0, length: float | None = None, rate: float = 1.0) -> np.ndarray:
-    """파일의 소리 → float32 스테레오 48kHz. rate 는 배속 플레이용 (게임처럼 음 높이도 같이 바뀐다)."""
+def decode(path: str, start: float = 0.0, length: float | None = None, rate: float = 1.0, pitch: bool = True) -> np.ndarray:
+    """파일의 소리 → float32 스테레오 48kHz. rate 는 배속 플레이용 (pitch = 음 높이도 같이 바뀌는지. ENSO 는 늘 바뀐다)."""
     args = [media._bin("ffmpeg"), "-v", "error"]
     if start > 0:
         args += ["-ss", f"{start:.6f}"]
     args += ["-i", path, "-vn", "-map", "0:a:0"]
     if rate != 1:
-        args += ["-af", f"aresample={RATE},asetrate={int(round(RATE * rate))},aresample={RATE}"]
+        args += ["-af", f"aresample={RATE},asetrate={int(round(RATE * rate))},aresample={RATE}" if pitch else f"atempo={rate}"]
     if length is not None:
         args += ["-t", f"{length:.6f}"]
     r = media._run([*args, "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"])
@@ -56,20 +56,31 @@ def source(play: Play) -> np.ndarray:
     at = play.song_start
     if at is None or not os.path.isfile(song):
         return out
-    # 일시정지마다 곡이 밀리므로 멈춘 곳에서 끊어서 놓는다
-    a = decode(song, rate=play.rate or 1.0)
+    a = decode(song, rate=play.rate or 1.0, pitch=play.game == ENSO or bool(play.mods.get("pitch")))
     end = play.clear if play.clear is not None else play.duration
-    marks = [at] + [b for _, b in play.pauses if b > at]
-    stops = [p for p, b in play.pauses if b > at] + [end]
-    used = 0.0
-    for x, y in zip(marks, stops):
+    for x, y, used in _flows(play, at, end):
         i, j = int(round(x * RATE)), int(round(y * RATE))
         k = int(round(used * RATE))
         m = max(0, min(j, n) - max(i, 0), 0)
         m = min(m, len(a) - k)
         if m > 0:
             out[max(i, 0):max(i, 0) + m] = a[k:k + m]
-        used += y - x
+    return out
+
+
+def _flows(play: Play, at: float, end: float) -> list[tuple[float, float, float]]:
+    """곡이 안 끊기고 흐른 구간마다 (시작, 끝, 거기까지 흐른 곡). 녹화 시간(초)."""
+    out, used = [], 0.0
+    if play.game == ENSO:               # 일시정지마다 곡이 밀리므로 멈춘 곳에서 끊는다
+        marks = [at] + [b for _, b in play.pauses if b > at]
+        for x, y in zip(marks, [p for p, b in play.pauses if b > at] + [end]):
+            out.append((x, y, used))
+            used += y - x
+        return out
+    cuts = sorted([t for t, _ in play.song] + [p for p, _ in play.pauses] + [end])      # osu! 는 인트로를 건너뛸 수도 있다
+    for t, pos in play.song:
+        used = pos / (play.rate or 1.0)
+        out.append((t - min(0.0, used), next((c for c in cuts if c > t), end), max(0.0, used)))
     return out
 
 

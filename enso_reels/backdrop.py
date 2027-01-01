@@ -18,7 +18,7 @@ from enso_tool import media
 
 from .layout import MOVIE, PHOTO
 from .leveldata import level_video
-from .play import FPS, LATENCY, Play
+from .play import FPS, LATENCY, OSU, Play
 
 ZOOM = 1.1                      # 게임은 사진을 화면에 꽉 채운 다음 이만큼 더 키운다
 WHOLE = (0.0, 0.0, 1.0, 1.0)
@@ -60,6 +60,9 @@ class Backdrop:
 def look(play: Play) -> Backdrop:
     """녹화 하나에 깔 배경을 찾는다. (ffmpeg 를 몇 번 불러서 느리다)"""
     out = Backdrop(photo=play.cover_path if os.path.isfile(play.cover_path) else "")
+    if play.game == OSU:                            # 맵 사진이 osu! 에서 정한 어둡기로 이미 보인다. 그대로 둔다
+        out.fits, out.shown = False, float(play.back.get("amount") or 0)
+        return out
     for path in (play.path(play.movie), level_video(play.chart)):
         if path and os.path.isfile(path) and play.song and not out.movie:
             try:

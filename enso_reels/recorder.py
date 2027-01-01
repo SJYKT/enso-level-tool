@@ -82,7 +82,7 @@ def shows_border() -> bool:
     return WIN and sys.getwindowsversion().build < 20348
 
 
-def _client_origin(hwnd: int) -> tuple[int, int]:
+def client_origin(hwnd: int) -> tuple[int, int]:
     import ctypes
     from ctypes import wintypes
     p = wintypes.POINT(0, 0)
@@ -119,14 +119,14 @@ def capture_args(m: Method, t: Target) -> list[str]:
         tail = "" if m.gpu else f",hwdownload,format=bgra,{to_yuv}"
         return ["-filter_complex", f"{src},{_CLOCK},fps={FPS}{tail}"]
     if m.capture == "dda":
-        x, y = _client_origin(t.hwnd)
+        x, y = client_origin(t.hwnd)
         i, l, top = _monitor_of(x + 1, y + 1)
         src = (f"ddagrab=output_idx={i}:framerate={FPS}:draw_mouse=1:offset_x={max(0, x - l)}"
                f":offset_y={max(0, y - top)}:video_size={t.width // 2 * 2}x{t.height // 2 * 2}")
         tail = "" if m.gpu else f",hwdownload,format=bgra,{to_yuv}"
         return ["-filter_complex", f"{src},{_CLOCK},fps={FPS}{tail}"]
     if m.capture == "gdi":
-        x, y = _client_origin(t.hwnd)
+        x, y = client_origin(t.hwnd)
         return ["-f", "gdigrab", "-framerate", str(FPS), "-draw_mouse", "1", "-offset_x", str(x), "-offset_y", str(y),
                 "-video_size", f"{t.width // 2 * 2}x{t.height // 2 * 2}", "-i", "desktop",
                 "-vf", f"{_CLOCK},fps={FPS},{to_yuv}"]

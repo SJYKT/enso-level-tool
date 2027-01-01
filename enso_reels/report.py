@@ -8,9 +8,10 @@ import time
 
 from . import __version__, lang, link, paths
 from .finder import Running
+from .osu import OsuSource, base
 
 
-def report(game_dir: str, game: Running | None, text: str, log: list[str], port: int) -> str:
+def report(game_dir: str, game: Running | None, text: str, log: list[str], port: int, osu: OsuSource) -> str:
     """text = 창에 뜬 글. 사용자 이름이 든 경로는 ~ 로 바꾼다."""
     user, over = paths.game_user_dir(), os.path.join(game.folder if game else game_dir, link.OVERRIDE)
     godot = os.path.join(user, "logs", "godot.log")
@@ -24,11 +25,21 @@ def report(game_dir: str, game: Running | None, text: str, log: list[str], port:
            if game else "켜진 ENSO: 없음",
            f"override.cfg {_when(over)}: {' / '.join(link._read(over).split())}",
            "연결 파일: " + (", ".join(f"{n} {_when(os.path.join(user, n))}" for n in files) or "없음"),
-           f"godot.log {_when(godot)}: {' / '.join([*lines[:1], *bad[:12]])}", "", *log[-40:]]
+           f"godot.log {_when(godot)}: {' / '.join([*lines[:1], *bad[:12]])}", *_osu(osu), "", *log[-40:]]
     text, home = "\n".join(out), os.path.expanduser("~")
     for h in (home.replace("\\", "\\\\"), home, home.replace("\\", "/")):
         text = re.sub(re.escape(h), "~", text, flags=re.I) if len(h) > 3 else text
     return text
+
+
+def _osu(src: OsuSource) -> list[str]:
+    game, tosu = src.game, src.tosu
+    if game is None:
+        return ["켜진 osu!: 없음"]
+    state = "읽는 중" if tosu.live else "이 버전의 표가 없음" if tosu.missing else "아직 못 읽음"
+    return [f"켜진 osu!: {game.exe} pid={game.pid}, {_clock(game.started)}에 켬, 창 {src.hello.get('win') or '못 찾음'}",
+            f"osu! 기록: {src.log.path if src.log else '못 찾음'} (폴더 {base(game)})",
+            f"tosu: {state}: {' / '.join(tosu.log[-12:])}"]
 
 
 def _clock(t: float) -> str:

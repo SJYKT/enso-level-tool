@@ -13,7 +13,7 @@ from .canvas import Canvas
 from .controller import Controller, open_path
 from .lang import tr, tr_error
 from .layout import BASIC, ITEMS, KINDS, Layout
-from .play import LATENCY, Edit, Play, out_to_rec, rec_to_out, total
+from .play import LATENCY, OSU, Edit, Play, out_to_rec, rec_to_out, total
 from .player import Player
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
@@ -98,7 +98,7 @@ class Editor(QWidget):
         self.items: dict[str, QCheckBox] = {}
         shown = [x for x in ITEMS if self.play.has_stats or x[0] not in STATS]
         for i, (k, name) in enumerate(shown):
-            c = say(QCheckBox(), name)
+            c = say(QCheckBox(), self.play.points if k == "dp" else name)
             c.setChecked(self.lay.shows(k))
             c.toggled.connect(lambda on, k=k: self._show_item(k, on))
             self.items[k] = c
@@ -107,9 +107,13 @@ class Editor(QWidget):
 
         self.back, self.rear = BackdropBox(self.lay), RearBox(self.lay)
         for name, part in (("플레이 배경", self.back), ("뒷배경", self.rear)):
-            v.addWidget(label(name, "h2"))
+            head = label(name, "h2")
+            v.addWidget(head)
             v.addWidget(part)
             part.changed.connect(self._look_changed)
+            if part is self.back and self.play.game == OSU:         # osu! 에서 보인 배경 그대로다
+                head.hide()
+                part.hide()
 
         v.addWidget(label("강조색", "h2"))
         v.addLayout(self._accents())

@@ -22,6 +22,18 @@ def recordings_dir() -> str:
     return os.path.join(_base("XDG_CACHE_HOME", "~/.cache"), "ENSO Reels", "recordings")
 
 
+def tosu_dir() -> str:
+    """tosu 를 옮겨 두고 켜는 곳 (설정, 받은 표, 기록이 여기 생긴다)."""
+    return os.path.join(os.path.dirname(recordings_dir()), "tosu")
+
+
+def osu_dir() -> str:
+    """osu! lazer 가 파일을 두는 곳 (설정에서 옮기지 않았으면)."""
+    if sys.platform == "win32":
+        return os.path.join(_base("APPDATA", "~"), "osu")
+    return os.path.join(_base("XDG_DATA_HOME", "~/.local/share"), "osu")
+
+
 def default_out_dir() -> str:
     videos = os.path.join(os.path.expanduser("~"), "Videos")
     return os.path.join(videos if os.path.isdir(videos) else os.path.expanduser("~"), "ENSO 릴스")

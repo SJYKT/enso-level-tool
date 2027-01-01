@@ -12,19 +12,21 @@ from .lang import tr
 
 FILE = "play.json"
 VIDEO = "play.mkv"
+ENSO, OSU = "enso", "osu"       # 어느 게임의 플레이인지
 FPS = 60                # 릴스
 # 게임이 상태를 바꾼 때부터 그 화면·소리가 녹화에 나타날 때까지 (프레임 1~2장, 소리 버퍼)
 LATENCY = 0.04
 LEAD_IN = 0.8           # 곡 시작 이만큼 전부터
 HOLD = 1.0              # 클리어 화면에서 끝나면 마지막 장면을 이만큼 더
 RESULT_SECONDS = 2.4    # 클리어 화면은 이만큼 (bridge 의 RESULT_SECONDS 와 같게: 그 뒤에는 버튼이 뜬다)
+OSU_RESULT_SECONDS = 4.6        # osu! 는 결과 화면의 동그라미가 다 찰 때까지
 
 
 @dataclass
 class Stat:
     combo: int = 0
     acc: float = 100.0          # 게임도 100% 에서 시작한다
-    dp: int = 0
+    dp: int = 0                 # osu! 는 PP
     max_combo: int = 0
     counts: tuple = (0, 0, 0, 0, 0)
 
@@ -32,13 +34,14 @@ class Stat:
 @dataclass
 class Play:
     id: str = ""
+    game: str = ENSO
     created: str = ""                                   # 2026-12-28T21:30:12
     chart: dict = field(default_factory=dict)           # title source mapper bpm diff stars notes colors preview length
     mods: dict = field(default_factory=dict)
     video: str = VIDEO                                  # 폴더 안 파일 이름 또는 전체 경로
     width: int = 1920
     height: int = 1080
-    duration: float = 0.0
+    duration: float = 0.0                               # 쓸 수 있는 데까지 (영상은 조금 더 길 수 있다)
     has_audio: bool = True
     heard: bool = True                                  # 게임 소리(히트 사운드)가 녹음됐는지. 아니면 맵 음원만 있다
     events: list = field(default_factory=list)          # [t, 판정 5개, 콤보, 최대 콤보, 정확도, DP]
@@ -95,13 +98,31 @@ class Play:
     @property
     def diff_name(self) -> str:
         from enso_tool.chart import godot_capitalize
-        return godot_capitalize(self.chart.get("diff") or "")
+        name = self.chart.get("diff") or ""
+        return godot_capitalize(name) if self.game == ENSO else name.strip()
 
     @property
     def stars_text(self) -> str:
         from enso_tool.chart import format_overall
         s = float(self.chart.get("stars") or 0)
-        return format_overall(s) if s > 0 else ""
+        return "" if s <= 0 else format_overall(s) if self.game == ENSO else f"{s:.2f}"
+
+    @property
+    def more(self) -> str:
+        """난이도 이름 뒤에 붙는 것: ENSO 는 배속, osu! 는 모드."""
+        if self.game == OSU:
+            return f" +{self.mods['name']}" if self.mods.get("name") else ""
+        return f" {self.rate:g}x" if self.rate not in (0, 1) else ""
+
+    @property
+    def points(self) -> str:
+        """점수의 이름. 기록에서는 둘 다 dp 라고 적는다."""
+        return "DP" if self.game == ENSO else "PP"
+
+    @property
+    def result_seconds(self) -> float:
+        """클리어 화면을 이만큼 보여 준다."""
+        return RESULT_SECONDS if self.game == ENSO else OSU_RESULT_SECONDS
 
     @property
     def has_stats(self) -> bool:
@@ -150,13 +171,23 @@ class Play:
         """자동 제작에서 쓰는 처음과 끝: 곡 시작 조금 전 ~ 클리어 화면 숫자가 다 나온 뒤."""
         a = self.song_start
         start = max(0.0, a - LEAD_IN) if a is not None else 0.0
+        if self.game == OSU and a is not None:
+            start = self._osu_start()
         end = self.duration
         length = float(self.chart.get("length") or 0)
         if self.clear is not None:
-            end = min(end, self.clear + RESULT_SECONDS)
+            end = min(end, self.clear + self.result_seconds)
         elif a is not None and length > 0:
-            end = min(end, self.song_to_t(length) + RESULT_SECONDS)
+            end = min(end, self.song_to_t(length) + self.result_seconds)
         return start, max(start, end)
+
+    def _osu_start(self) -> float:
+        """곡이 시작하기 전은 곡 고르는 쪽 화면이라 플레이 화면이 뜬 때부터. 인트로를 건너뛰었으면 건너뛴 곳부터."""
+        start = max(0.0, self.song[0][0], self.song_start - 2)
+        for (t0, p0), (t, pos) in zip(self.song, self.song[1:]):
+            if pos - p0 > (t - t0) * self.rate + 0.5 and not (self.events and self.events[0][0] < t):
+                start = t
+        return start
 
 
 @dataclass

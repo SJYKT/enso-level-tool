@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import audio, link, paths
+from . import audio, finder, link, paths
 from .lang import tr
 from .layout import Layout
-from .leveldata import intro_for, level_video
-from .play import RESULT_SECONDS, Edit, Play
+from .leveldata import intro_for, level_video, osu_intro
+from .osu import OsuSource
+from .play import ENSO, OSU, OSU_RESULT_SECONDS, RESULT_SECONDS, Edit, Play
 from .recorder import Method, Recorded, Recorder, Target, find_method, method_by_name
 from .render import Cancelled, Job, Made
 from .server import BridgeServer
@@ -23,21 +24,24 @@ from .settings import Settings
 from .store import Store
 
 MIN_FREE = 3 * 1000 ** 3        # 저장 공간이 이보다 적으면 녹화하지 않는다
+NAMES = {ENSO: "ENSO", OSU: "osu!"}
 
 
 @dataclass
 class Take:
     """지금 하는(또는 방금 끝난) 한 판."""
+    game: str
     run: int
     chart: dict
     mods: dict
     folder: str = ""
     recorder: Recorder | None = None
-    hits: list = field(default_factory=list)       # (게임 시각 초, 판정, 콤보, 최대, 정확도, DP)
+    hits: list = field(default_factory=list)       # (게임 시각 초, 판정, 콤보, 최대, 정확도, DP 또는 PP)
     song: list = field(default_factory=list)       # (게임 시각 초, 곡 위치)
     pauses: list = field(default_factory=list)
     rate: float = 1.0
     clear: float | None = None
+    left: float | None = None                      # 결과 화면에서 나간 때 (osu!)
     result: dict = field(default_factory=dict)
     back: dict = field(default_factory=dict)       # 게임에 보이는 배경
     state: str = "rec"          # rec → saving → saved | failed
@@ -52,24 +56,34 @@ def build_play(take: Take, rec: Recorded, to_local, handle: str) -> Play:
     def at(u: float) -> float:
         return round(to_local(u) - rec.t0, 4)
 
-    p = Play(id=os.path.basename(take.folder), created=_dt.datetime.now().isoformat(timespec="seconds"),
+    p = Play(id=os.path.basename(take.folder), game=take.game, created=_dt.datetime.now().isoformat(timespec="seconds"),
              chart=take.chart, mods=take.mods, width=rec.width, height=rec.height, duration=rec.duration,
              has_audio=rec.has_audio, heard=rec.has_audio, rate=take.rate, dir=take.folder)
     p.events = [[at(u), *c, combo, best, round(acc, 4), dp] for u, c, combo, best, acc, dp in take.hits]
     p.song = [[at(u), round(pos, 4)] for u, pos in take.song]
     p.pauses = [[at(a), at(b)] for a, b in take.pauses if b is not None]
     p.clear = at(take.clear) if take.clear is not None else None
+    if take.left is not None:                       # 넘어가는 화면이 릴스의 마지막 장면이 되지 않게
+        p.duration = min(p.duration, at(take.left) - 0.1)
     p.result = take.result
     bg = take.chart.get("bg") or ""
     if bg and os.path.isfile(bg):
-        p.cover = "cover" + os.path.splitext(bg)[1].lower()
+        p.cover = "cover" + _picture_type(bg)
         shutil.copyfile(bg, os.path.join(take.folder, p.cover))
     p.movie, p.back = _keep_video(level_video(take.chart), take.folder), take.back
-    p.intro = intro_for(take.chart, handle)
+    p.intro = intro_for(take.chart, handle) if p.game == ENSO else osu_intro(p)
     p.save()
     if not p.has_audio:
         audio.add_level_song(p)
     return p
+
+
+def _picture_type(path: str) -> str:
+    """사진의 확장자. osu! lazer 의 파일은 이름이 해시라서 확장자가 없다."""
+    if ext := os.path.splitext(path)[1].lower():
+        return ext
+    with open(path, "rb") as f:
+        return ".png" if f.read(4) == b"\x89PNG" else ".jpg"
 
 
 def _keep_video(video: str, folder: str) -> str:
@@ -95,9 +109,10 @@ class Controller(QObject):
     notify = Signal(str, str)                   # 제목, 내용 (작업 표시줄 알림)
     _posted = Signal(object)                    # 다른 스레드 → 화면 스레드
 
-    def __init__(self, settings: Settings, server: BridgeServer, store: Store, parent=None):
+    def __init__(self, settings: Settings, server: BridgeServer, store: Store, osu: OsuSource, parent=None):
         super().__init__(parent)
-        self.settings, self.server, self.store = settings, server, store
+        self.settings, self.server, self.store, self.osu = settings, server, store, osu
+        self.sources = {ENSO: server, OSU: osu}
         self.take: Take | None = None
         self.method: Method | None = None
         self.method_error = ""
@@ -108,8 +123,10 @@ class Controller(QObject):
         self.busy: set[str] = set()             # 편집 창이 열어 둔 녹화 폴더
         self.log_lines: list[str] = []
         self._posted.connect(lambda fn: fn())
-        server.message.connect(self._on_message)
-        server.online.connect(self._on_online)
+        for game, src in self.sources.items():
+            src.message.connect(lambda d, game=game: self._on_message(game, d))
+            src.online.connect(lambda on, game=game: self._on_online(game, on))
+        osu.changed.connect(self.status_changed)
         self.apply_config()
         self._watch = QTimer(self)
         self._watch.setInterval(1000)
@@ -146,7 +163,8 @@ class Controller(QObject):
         threading.Thread(target=run, daemon=True).start()
 
     def apply_config(self) -> None:
-        self.server.set_config(dp=self.settings.show_dp, texts=link.texts())
+        for src in self.sources.values():
+            src.set_config(dp=self.settings.show_dp, texts=link.texts())
 
     @property
     def recording(self) -> bool:
@@ -156,38 +174,50 @@ class Controller(QObject):
     def seconds(self) -> float:
         return time.perf_counter() - self.take.recorder.began if self.recording else 0.0
 
-    def status(self) -> tuple[str, str]:
+    def status(self, game: str = ENSO) -> tuple[str, str]:
         """(종류, 창에 보일 글)."""
-        if not self.server.connected:
-            return "off", tr("ENSO 를 켜면 자동으로 연결돼요")
-        if self.recording:
+        mine = self.take is not None and self.take.game == game
+        if not self.sources[game].connected:
+            if game == ENSO:
+                return "off", tr("ENSO 를 켜면 자동으로 연결돼요")
+            if self.osu.game is None:
+                return "off", tr("osu! lazer 를 켜면 자동으로 녹화해요")
+            if self.osu.log is not None or self.osu.waited < 20:        # 창을 내려 두었으면 올릴 때까지
+                return "wait", tr("osu! 와 연결하는 중이에요")
+            return "error", tr("osu! 와 연결하지 못했어요. 기록을 복사해서 보내 주세요.")
+        if mine and self.recording:
             s = int(self.seconds)
             return "rec", tr("녹화 중 {t}", t=f"{s // 60}:{s % 60:02d}")
         if self._finding:
             return "wait", tr("이 PC 에 맞는 녹화 방법을 찾는 중이에요")
         if self.method is None and self.method_error:
             return "error", tr(self.method_error)
-        if self.take is not None and self.take.state == "saving":
+        if mine and self.take.state == "saving":
             return "wait", tr("녹화를 저장하는 중이에요")
-        return "on", tr("ENSO 연결됨. 플레이하면 자동으로 녹화해요")
+        if game == ENSO:
+            return "on", tr("ENSO 연결됨. 플레이하면 자동으로 녹화해요")
+        if self.osu.tosu.missing:
+            return "on", tr("osu! 연결됨. 이 버전은 아직 PP 를 못 읽어서 녹화만 해요")
+        return "on", tr("osu! 연결됨. 플레이하면 자동으로 녹화해요")
 
     def _tick(self) -> None:
         if self.recording:
             self.status_changed.emit()
 
     # ------------------------------------------------------------ 녹화 방법 찾기
-    def _target(self, d: dict | None = None) -> Target:
-        h = {**self.server.hello, **(d or {})}
+    def _target(self, game: str, d: dict | None = None) -> Target:
+        h = {**self.sources[game].hello, **(d or {})}
         w = h.get("win") or [1920, 1080, 0]
         return Target(int(h.get("hwnd") or 0), int(h.get("pid") or 0), int(w[0]), int(w[1]))
 
     def find_again(self) -> None:
-        """녹화 방법을 처음부터 다시 찾는다 (ENSO 가 꺼져 있으면 다음에 켤 때)."""
+        """녹화 방법을 처음부터 다시 찾는다 (게임이 꺼져 있으면 다음에 켤 때)."""
         self.settings.encoder = {}
         self.settings.save()
         self.method, self.method_error = None, ""
-        if self.server.connected and not self.recording:
-            self._find(self._target(), skip_cache=True)
+        on = [game for game, src in self.sources.items() if src.connected]
+        if on and not self.recording:
+            self._find(self._target(on[-1]), skip_cache=True)
 
     def _find(self, target: Target, skip_cache: bool = False, then=None) -> None:
         if self._finding:
@@ -215,35 +245,38 @@ class Controller(QObject):
         self.aside(lambda: find_method(target, known, self.log, screen), done)
 
     # ------------------------------------------------------------ 게임 소식
-    def _on_online(self, on: bool) -> None:
-        self.log("ENSO 연결됨" if on else "ENSO 연결 끊김")
-        if not on and self.take is not None and self.take.state == "rec":
+    def _on_online(self, game: str, on: bool) -> None:
+        self.log(f"{NAMES[game]} 연결됨" if on else f"{NAMES[game]} 연결 끊김")
+        if not on and self.take is not None and self.take.game == game and self.take.state == "rec":
             if self.take.clear is not None:
                 self._save()
             else:
                 self._drop()
         self.status_changed.emit()
 
-    def _on_message(self, d: dict) -> None:
-        fn = getattr(self, "_on_" + str(d.get("e")), None)
-        if fn is not None:
+    def _on_message(self, game: str, d: dict) -> None:
+        """hello 와 start 말고는 지금 하는(또는 방금 끝난) 판의 게임에서 온 것만 듣는다."""
+        e = str(d.get("e"))
+        if e in ("hello", "start"):
+            getattr(self, "_on_" + e)(game, d)
+        elif self.take is not None and self.take.game == game and (fn := getattr(self, "_on_" + e, None)):
             fn(d)
 
     @staticmethod
     def _u(d: dict) -> float:
         return float(d.get("u", 0)) / 1e6
 
-    def _on_hello(self, d: dict) -> None:
+    def _on_hello(self, game: str, d: dict) -> None:
         self.log(f"게임 {d.get('game')} pid={d.get('pid')} 창={d.get('win')}")
         exe = d.get("exe") or ""
-        if exe and os.path.isfile(exe) and os.path.dirname(exe) != self.settings.game_dir:
+        if game == ENSO and os.path.isfile(exe) and os.path.dirname(exe) != self.settings.game_dir:
             self.settings.game_dir = os.path.dirname(exe)
             self.settings.save()
-        self._find(self._target())
+        self._find(self._target(game))
 
-    def _on_start(self, d: dict) -> None:
+    def _on_start(self, game: str, d: dict) -> None:
         self._drop()
-        self.take = Take(int(d.get("run", 0)), d.get("chart") or {}, d.get("mods") or {})
+        self.take = Take(game, int(d.get("run", 0)), d.get("chart") or {}, d.get("mods") or {})
         self.take.rate = float(self.take.mods.get("speed") or 1.0)
         if self.store.free_bytes() < MIN_FREE:
             self.take.state, self.take.error = "failed", "저장 공간이 부족해요"
@@ -252,7 +285,7 @@ class Controller(QObject):
             self._record(d)
         else:                   # 아직 찾는 중이면 찾는 대로 시작
             take = self.take
-            self._find(self._target(d), then=lambda: self.take is take and take.recorder is None and self._record(d))
+            self._find(self._target(game, d), then=lambda: self.take is take and take.recorder is None and self._record(d))
         self.status_changed.emit()
 
     def _record(self, d: dict) -> None:
@@ -260,7 +293,7 @@ class Controller(QObject):
         if take is None or self.method is None:
             return
         take.folder = take.folder or self.store.new_folder()
-        take.recorder = Recorder(self._target(d), take.folder, self.method)
+        take.recorder = Recorder(self._target(take.game, d), take.folder, self.method)
         try:
             take.recorder.start()
         except Exception as e:  # noqa: BLE001
@@ -278,27 +311,26 @@ class Controller(QObject):
         take.recorder.cancel()
         take.recorder = None
         self.method = None
-        self._find(self._target(d), skip_cache=True,
+        self._find(self._target(take.game, d), skip_cache=True,
                    then=lambda: self.take is take and take.state == "rec" and self._record(d))
 
     def _on_song(self, d: dict) -> None:
-        if self.take is not None and self.take.state == "rec" and self.take.clear is None:
+        if self.take.state == "rec" and self.take.clear is None:
             self.take.song.append((self._u(d), float(d.get("pos", 0))))
             self.take.rate = float(d.get("rate") or self.take.rate)
             self.take.back = d.get("back") or self.take.back
 
     def _on_hit(self, d: dict) -> None:
-        if self.take is not None and self.take.state == "rec":
+        if self.take.state == "rec":
             c = [int(x) for x in (d.get("c") or [0] * 5)]
             self.take.hits.append((self._u(d), c, int(d.get("combo", 0)), int(d.get("max", 0)),
                                    float(d.get("acc", 0)), int(d.get("dp", 0))))
 
     def _on_pause(self, d: dict) -> None:
-        if self.take is not None:
-            self.take.pauses.append([self._u(d), None])
+        self.take.pauses.append([self._u(d), None])
 
     def _on_resume(self, d: dict) -> None:
-        if self.take is not None and self.take.pauses and self.take.pauses[-1][1] is None:
+        if self.take.pauses and self.take.pauses[-1][1] is None:
             self.take.pauses[-1][1] = self._u(d)
 
     def _on_end(self, d: dict) -> None:
@@ -308,23 +340,30 @@ class Controller(QObject):
 
     def _on_clear(self, d: dict) -> None:
         take = self.take
-        if take is None:
-            return
         take.clear = self._u(d)
-        take.result = {k: d.get(k) for k in ("c", "acc", "score", "dp", "max")}
-        self.log(f"클리어: DP {d.get('dp')} (실시간 마지막 {d.get('live')})")
+        take.result = {k: d[k] for k in ("c", "acc", "score", "dp", "max") if k in d}
+        if take.game == OSU:            # 판이 끝나야 아는 것이 있어서 한꺼번에 온다
+            take.chart, take.mods, take.back, take.hits, take.song, take.pauses = (
+                d[k] for k in ("chart", "mods", "back", "hits", "song", "pauses"))
+            take.rate = take.mods["speed"]
+            self.log(f"클리어: PP {d.get('dp')}, 판정 {len(take.hits)}번, 구간 {len(take.song)}개")
+        else:
+            self.log(f"클리어: DP {d.get('dp')} (실시간 마지막 {d.get('live')})")
         if take.state == "failed":
             self._tell_game("fail", take.error or "녹화하지 못했어요")
             return
-        QTimer.singleShot(int(RESULT_SECONDS * 1000) + 60, lambda: self.take is take and self._save())
+        seconds = RESULT_SECONDS if take.game == ENSO else OSU_RESULT_SECONDS
+        QTimer.singleShot(int(seconds * 1000) + 60, lambda: self.take is take and self._save())
 
     def _on_leave(self, d: dict) -> None:
-        if self.take is not None and self.take.clear is not None:
+        if self.take.clear is not None:
+            if self.take.game == OSU and self.take.state == "rec":
+                self.take.left = self._u(d)
             self._save()
 
     def _on_make(self, d: dict) -> None:
         take = self.take
-        if take is None or take.clear is None:
+        if take.clear is None:
             return
         if take.state == "saved" and take.play is not None:
             self.make(take.play)
@@ -335,7 +374,7 @@ class Controller(QObject):
             self._tell_game("work", "릴스 만드는 중…")
 
     def _on_open(self, d: dict) -> None:
-        play = self.take.play if self.take is not None else None
+        play = self.take.play
         if play is not None and play.made:
             open_path(play.made)
 
@@ -368,7 +407,7 @@ class Controller(QObject):
             return
         take.state = "saving"
         self.status_changed.emit()
-        clock = self.server.clock
+        clock = self.sources[take.game].clock
         handle = self.settings.intro_handle()
 
         def work():
@@ -405,7 +444,8 @@ class Controller(QObject):
 
     def _was_silent(self, take: Take) -> None:
         """게임 소리를 못 녹음한 판이라고 알린다 (맵 음원만 들어가서 히트 사운드가 없다)."""
-        self.notify.emit("ENSO 소리가 녹음되지 않았어요", "맵 음원만 넣었어요. 히트 사운드가 필요하면 다시 쳐 주세요.")
+        self.notify.emit("ENSO 소리가 녹음되지 않았어요" if take.game == ENSO else "osu! 소리가 녹음되지 않았어요",
+                         "맵 음원만 넣었어요. 히트 사운드가 필요하면 다시 쳐 주세요.")
         if take is self.take and not take.want_make:
             self._tell_game("silent", "릴스로 제작 (히트 사운드 없음)", "make")
 
@@ -478,12 +518,16 @@ class Controller(QObject):
                 self.log(f"릴스 완성 {made.seconds:.0f}초짜리, {time.perf_counter() - began:.0f}초 걸림: {made.folder}")
                 if made.note:
                     self.log(made.note)
-                if self.settings.open_folder:
+                if self.settings.open_folder and not self._osu_in_front():
                     open_path(made.folder)
                 self.plays_changed.emit()
             self._make_state(play)
             self._next()
         self.aside(job.run, done)
+
+    def _osu_in_front(self) -> bool:
+        """전체 화면 osu! 는 다른 창이 앞으로 나오면 내려가 버린다. 그동안은 결과 화면의 작은 창에서 연다."""
+        return self.osu.game is not None and finder.front() == self.osu.game.pid
 
     def _progress(self, play: Play, x: float) -> None:
         st = self.jobs.get(play.id)
@@ -507,7 +551,7 @@ class Controller(QObject):
             self._tell_game("work", "릴스 만드는 중… {n}%", n=int(st["p"] * 100))
 
     def _tell_game(self, state: str, text: str, action: str = "", **kw) -> None:
-        self.server.send({"e": "make", "state": state, "text": tr(text, **kw), "action": action})
+        self.sources[self.take.game].send({"e": "make", "state": state, "text": tr(text, **kw), "action": action})
 
     # ------------------------------------------------------------ 끝내기
     def shutdown(self) -> None:
@@ -517,6 +561,7 @@ class Controller(QObject):
         if take is not None and take.recorder is not None and take.state == "rec":
             take.recorder.cancel()
             self.store.delete(take.folder)
+        self.osu.close()
 
 
 def open_path(path: str) -> None:

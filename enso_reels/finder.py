@@ -1,4 +1,4 @@
-"""켜져 있는 프로그램과 ENSO 가 있는 곳 찾기: 지금 켜져 있는 것, 설치 기록, 자주 쓰는 폴더.
+"""켜져 있는 프로그램(ENSO, osu! lazer)과 ENSO 가 있는 곳 찾기: 지금 켜져 있는 것, 설치 기록, 자주 쓰는 폴더.
 
 켜져 있는 ENSO 를 가장 믿는다. ENSO 는 한 PC 에서 하나만 켜지려고 127.0.0.1:47813 을 열어 두니까, 그 통로를 연 프로그램이 ENSO 다
 (실행 파일 이름이나 폴더가 달라도 된다)."""
@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 
 EXE = "enso.exe"
+OSU, OSU_DLL = "osu!.exe", "osu.Game.dll"       # 예전 osu!(stable)도 osu!.exe 지만 옆에 이 dll 이 없다
 ENSO_PORT = 47813
 _NOT_GAME = ("enso reels", "enso-reels", "enso multi", "enso-multi", "enso level", "enso-level", "enso.console")
 _INSTALLER = ("setup", "install")
@@ -98,6 +99,7 @@ if sys.platform == "win32":
     from ctypes import wintypes as w
 
     _k = ctypes.WinDLL("kernel32", use_last_error=True)
+    _u = ctypes.WinDLL("user32")
     _ip = ctypes.WinDLL("iphlpapi")
     _k.OpenProcess.restype = w.HANDLE
     _k.OpenProcess.argtypes = (w.DWORD, w.BOOL, w.DWORD)
@@ -108,6 +110,13 @@ if sys.platform == "win32":
     _k.CreateToolhelp32Snapshot.argtypes = (w.DWORD, w.DWORD)
     _k.WaitForSingleObject.argtypes = (w.HANDLE, w.DWORD)
     _k.TerminateProcess.argtypes = (w.HANDLE, w.UINT)
+    _each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    _u.EnumWindows.argtypes = (_each, w.LPARAM)
+    _u.GetForegroundWindow.restype = w.HWND
+    _u.GetWindowThreadProcessId.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
+    _u.GetClientRect.argtypes = (w.HWND, ctypes.POINTER(w.RECT))
+    _u.PostMessageW.argtypes = (w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    _u.IsWindowVisible.argtypes = _u.IsIconic.argtypes = (w.HWND,)
     _LIMITED, _SYNC, _TERMINATE = 0x1000, 0x100000, 1
 
     class _Entry(ctypes.Structure):
@@ -172,6 +181,44 @@ if sys.platform == "win32":
                 return r
         return None
 
+    def osu() -> Running | None:
+        """켜져 있는 osu! lazer."""
+        for pid, _up, name in _processes():
+            r = _about(pid) if name.lower() == OSU else None
+            if r is not None and os.path.isfile(os.path.join(r.folder, OSU_DLL)):
+                return r
+        return None
+
+    def _windows(pid: int) -> list[int]:
+        """그 프로그램의 보이는 창."""
+        out = []
+
+        def each(hwnd, _):
+            if _u.IsWindowVisible(hwnd) and _pid_of(hwnd) == pid:
+                out.append(hwnd)
+            return True
+        _u.EnumWindows(_each(each), 0)
+        return out
+
+    def _pid_of(hwnd: int) -> int:
+        pid = w.DWORD()
+        _u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def window(pid: int) -> tuple[int, int, int] | None:
+        """그 프로그램의 가장 큰 창 (번호, 안쪽 너비, 높이). 없거나 내려 두었으면 None."""
+        best = None
+        for hwnd in _windows(pid):
+            r = w.RECT()
+            if not _u.IsIconic(hwnd) and _u.GetClientRect(hwnd, ctypes.byref(r)) and r.right * r.bottom > 0 \
+                    and (best is None or r.right * r.bottom > best[1] * best[2]):
+                best = hwnd, r.right, r.bottom
+        return best
+
+    def front() -> int:
+        """맨 앞에 있는 창의 프로그램 번호."""
+        return _pid_of(_u.GetForegroundWindow())
+
     def owner(port: int) -> Running | None:
         """이 통로를 연 다른 프로그램. 권한이 없어서 자세히 못 보면 파일 이름만 안다."""
         pid = listener(port)
@@ -214,16 +261,8 @@ if sys.platform == "win32":
 
     def close(r: Running, seconds: float = 8.0) -> bool:
         """창을 닫는다 (X 를 누른 것과 같음). 꺼졌으면 True."""
-        u = ctypes.WinDLL("user32")
-        kind = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-
-        def each(hwnd, _):
-            pid = w.DWORD()
-            u.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid))
-            if pid.value == r.pid and u.IsWindowVisible(w.HWND(hwnd)):
-                u.PostMessageW(w.HWND(hwnd), 0x10, 0, 0)                # WM_CLOSE
-            return True
-        u.EnumWindows(kind(each), 0)
+        for hwnd in _windows(r.pid):
+            _u.PostMessageW(hwnd, 0x10, 0, 0)                           # WM_CLOSE
         return ended(r, seconds)
 
     def ended(r: Running, seconds: float, kill: bool = False) -> bool:
@@ -255,6 +294,15 @@ if sys.platform == "win32":
 else:                                       # 검사용
     def running() -> Running | None:
         return None
+
+    def osu() -> Running | None:
+        return None
+
+    def window(pid: int) -> tuple[int, int, int] | None:
+        return None
+
+    def front() -> int:
+        return 0
 
     def owner(port: int) -> Running | None:
         return None

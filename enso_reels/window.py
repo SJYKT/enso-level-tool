@@ -9,12 +9,12 @@ from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMenu,
                                QProgressBar, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import APP_TITLE, __version__, connection, finder, lang, link, paths
+from . import APP_TITLE, __version__, connection, finder, lang, link, paths, startup
 from .connection import FIND, LINK, RESTART
 from .controller import Controller, open_path
 from .lang import tr, tr_error
 from .layout import Layout
-from .play import Play
+from .play import OSU, Play
 from .recorder import shows_border
 from .report import report
 from .ui import BackdropBox, Elided, RearBox, app_icon, ask, button, card, label, retranslate, say, tell, thumb
@@ -45,6 +45,25 @@ class Dot(QWidget):
         p.drawEllipse(1, 1, 10, 10)
 
 
+class GameLine(QHBoxLayout):
+    """게임 하나의 상태: 점, 글, 막혔을 때 기록 복사."""
+
+    def __init__(self, copy):
+        super().__init__()
+        self.dot, self.state = Dot(), label("", wrap=True)
+        self.copy = button("기록 복사", lambda: (copy(), self.copy.setText(tr("복사됨"))))
+        self.addWidget(self.dot)
+        self.addWidget(self.state, 1)
+        self.addWidget(self.copy)
+
+    def say(self, kind: str, text: str, stuck: bool) -> None:
+        if self.state.text() != text:
+            self.copy.setText(tr("기록 복사"))
+        self.dot.set(kind)
+        self.state.setText(text)
+        self.copy.setVisible(stuck)
+
+
 class PlayRow(QWidget):
     """클리어한 판 하나."""
 
@@ -65,7 +84,7 @@ class PlayRow(QWidget):
         mid = QVBoxLayout()
         mid.setSpacing(3)
         mid.addWidget(Elided(play.title, bold=True))
-        diff = play.diff_name + (f" ★{play.stars_text}" if play.stars_text else "")
+        diff = play.diff_name + (play.more if play.game == OSU else "") + (f" ★{play.stars_text}" if play.stars_text else "")
         mid.addWidget(Elided(diff, muted=True))
         mid.addWidget(Elided(self._numbers(), muted=True))
         row.addLayout(mid, 1)
@@ -93,7 +112,7 @@ class PlayRow(QWidget):
     def _numbers(self) -> str:
         p, r, bits = self.play, self.play.result, []
         if r:
-            bits.append(f"DP {r.get('dp', 0)}")
+            bits.append(f"{p.points} {r.get('dp', 0)}")
             bits.append(f"{float(r.get('acc') or 0):.2f}%")
             bits.append(f"{r.get('max', 0)}x")
         elif not p.has_stats:
@@ -160,16 +179,15 @@ class MainWindow(QWidget):
         v.addLayout(top)
 
         box = card()
-        h = QHBoxLayout(box)
-        h.setContentsMargins(14, 12, 12, 12)
-        self.dot = Dot()
-        h.addWidget(self.dot)
-        self.state = label("", wrap=True)
-        h.addWidget(self.state, 1)
-        self.copy_btn = button("기록 복사", self.copy_report)
-        h.addWidget(self.copy_btn)
+        games = QVBoxLayout(box)
+        games.setContentsMargins(14, 12, 12, 12)
+        games.setSpacing(10)
+        self.enso = GameLine(self.copy_report)
         self.connect_btn = button("", self._do, "primary")
-        h.addWidget(self.connect_btn)
+        self.enso.addWidget(self.connect_btn)
+        games.addLayout(self.enso)
+        self.osu = GameLine(self.copy_report)
+        games.addLayout(self.osu)
         v.addWidget(box)
 
         v.addWidget(label("최근에 클리어한 판", "h2"))
@@ -211,7 +229,7 @@ class MainWindow(QWidget):
         ctl.server.quit_requested.connect(self.quit)
         self._look = QTimer(self)           # 연결되기 전에는 ENSO 가 켜졌는지, 어디서 막혔는지 계속 본다
         self._look.setInterval(1500)
-        self._look.timeout.connect(lambda: self.ctl.server.connected or self.refresh_status())
+        self._look.timeout.connect(self.refresh_status)
         self._look.start()
         self.reload()
         self.refresh_status()
@@ -245,13 +263,11 @@ class MainWindow(QWidget):
         self.connect_btn.setVisible(bool(st.do))
         if st.do:
             self.connect_btn.setText(tr(connection.BUTTONS[st.do]))
-        self.copy_btn.setVisible(st.stuck)
-        if self.state.text() != text:
-            self.copy_btn.setText(tr("기록 복사"))
-        self.dot.set(kind)
-        self.state.setText(text)
-        self.tray.setIcon(app_icon(kind == "rec"))
-        self.tray.setToolTip(f"{tr(APP_TITLE)}\n{text}")
+        self.enso.say(kind, text, st.stuck)
+        osu = self.ctl.status(OSU)
+        self.osu.say(*osu, osu[0] == "error")
+        self.tray.setIcon(app_icon("rec" in (kind, osu[0])))
+        self.tray.setToolTip(f"{tr(APP_TITLE)}\n{text if on or osu[0] == 'off' else osu[1]}")
         self._warn(st)
 
     def _warn(self, st: connection.State) -> None:
@@ -269,10 +285,9 @@ class MainWindow(QWidget):
             s.save()
 
     def copy_report(self) -> None:
-        text = report(self.ctl.settings.game_dir, finder.running(), self.state.text(), self.ctl.log_lines,
-                      self.ctl.server.port)
-        QGuiApplication.clipboard().setText(text)
-        self.copy_btn.setText(tr("복사됨"))
+        text = f"{self.enso.state.text()} / {self.osu.state.text()}"
+        QGuiApplication.clipboard().setText(report(self.ctl.settings.game_dir, finder.running(), text, self.ctl.log_lines,
+                                                   self.ctl.server.port, self.ctl.osu))
 
     def change_language(self) -> None:
         """열려 있는 창의 글을 고른 언어로 바꾼다."""
@@ -447,6 +462,7 @@ class SettingsDialog(QDialog):
         v.addLayout(row)
         self.dp = self._check(v, "게임 화면에 실시간 DP 보이기", self.s.show_dp)
         self.auto = self._check(v, "ENSO 를 켜면 이 프로그램도 같이 켜기", self.s.start_with_game)
+        self.boot = self._check(v, "윈도우를 켜면 이 프로그램도 같이 켜기", self.s.start_with_windows)
         self.folder = self._check(v, "릴스를 다 만들면 폴더 열기", self.s.open_folder)
         self.level = self._check(v, "소리 크기를 다른 릴스와 비슷하게 맞추기", self.s.level_sound)
         self.screen_cap = self._check(v, "녹화할 때 창 둘레에 노란 테두리 안 보이게", self.s.screen_capture)
@@ -523,7 +539,7 @@ class SettingsDialog(QDialog):
 
     def _find(self) -> None:
         self.win.ctl.find_again()
-        tell(self, tr("ENSO 가 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요."))
+        tell(self, tr("게임이 켜져 있으면 지금, 아니면 다음에 켤 때 다시 찾아요."))
 
     def _log(self) -> None:
         path = os.path.join(paths.config_dir(), "log.txt")
@@ -534,7 +550,7 @@ class SettingsDialog(QDialog):
         s = self.s
         s.lang, before = self.lang.currentData(), lang.now()
         lang.use(s.lang)
-        s.show_dp, s.start_with_game = self.dp.isChecked(), self.auto.isChecked()
+        s.show_dp, s.start_with_game, s.start_with_windows = (x.isChecked() for x in (self.dp, self.auto, self.boot))
         s.open_folder, s.level_sound = self.folder.isChecked(), self.level.isChecked()
         s.out_dir = self.out.text().strip() or paths.default_out_dir()
         s.handle = self.handle.text().strip()
@@ -554,6 +570,7 @@ class SettingsDialog(QDialog):
             self.win.ctl.find_again()
         self.win.ctl.apply_config()
         link.refresh(s)
+        startup.apply(s.start_with_windows)
         super().accept()
         if s.lang != before:
             self.win.change_language()

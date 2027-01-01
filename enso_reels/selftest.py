@@ -148,6 +148,7 @@ def check_windows(out) -> None:
 
     from .controller import Controller
     from .editor import Editor
+    from .osu import OsuSource
     from .server import BridgeServer
     from .settings import Settings
     from .store import Store
@@ -158,7 +159,7 @@ def check_windows(out) -> None:
         p = fake_play(os.path.join(d, "r"), dark=True)
         _orange_movie(p)
         p.save()
-        ctl = Controller(Settings(out_dir=d), BridgeServer(0), Store(d))
+        ctl = Controller(Settings(out_dir=d), BridgeServer(0), Store(d), OsuSource())
         ctl.settings.save = lambda: None
         win = MainWindow(ctl)
         win.show()
@@ -181,7 +182,27 @@ def check_windows(out) -> None:
         win.close()
 
 
-CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("ENSO 찾기", check_finder), ("릴스 만들기", check_reel), ("창", check_windows)]
+def check_tosu(out) -> None:
+    """같이 든 tosu 가 켜져서 우리와 이어지고, 끄면 안 남는지 (osu! 가 없으면 소식은 안 온다)."""
+    from PySide6.QtNetwork import QAbstractSocket
+    from PySide6.QtWidgets import QApplication
+
+    from . import finder
+    from .tosu import Tosu
+    if sys.platform != "win32":
+        return
+    app, t = QApplication.instance(), Tosu()
+    t.start()
+    joined = QAbstractSocket.SocketState.ConnectedState
+    assert _wait(app, lambda: t._socks and all(s.state() == joined for s, _url in t._socks), 60), t.log
+    p = finder.Running(t._p.processId(), "", 0.0)
+    out(f"tosu: {' / '.join(t.log)}")
+    t.stop()
+    assert finder.ended(p, 5), "tosu 가 안 꺼짐"
+
+
+CHECKS = [("ffmpeg", check_ffmpeg), ("파일", check_files), ("게임 연결", check_link), ("ENSO 찾기", check_finder), ("tosu", check_tosu),
+          ("릴스 만들기", check_reel), ("창", check_windows)]
 
 
 def main(argv: list[str]) -> int:

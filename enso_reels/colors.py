@@ -8,19 +8,20 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 
 DARK_INK, LIGHT_INK = "#0b0d16", "#ffffff"
-# 게임이 난이도(별 수)에 쓰는 색: difficulty_data.gd 의 COLOR_STOPS 그대로 (9 부터는 검정)
+# ENSO 가 난이도(별 수)에 쓰는 색: difficulty_data.gd 의 COLOR_STOPS 그대로 (9 부터는 검정). osu! 와 같은데 마지막만 다르다
 STARS = [(0.0, (0.666667, 0.666667, 0.666667)), (0.1, (0.258824, 0.564706, 0.984314)), (1.25, (0.309804, 0.752941, 1.0)),
          (2.0, (0.309804, 1.0, 0.835294)), (2.5, (0.486275, 1.0, 0.309804)), (3.3, (0.964706, 0.941176, 0.360784)),
          (4.2, (1.0, 0.501961, 0.407843)), (4.9, (1.0, 0.305882, 0.435294)), (5.8, (0.776471, 0.270588, 0.721569)),
          (6.7, (0.396078, 0.388235, 0.870588)), (7.7, (0.094118, 0.082353, 0.556863)), (9.0, (0.094, 0.082, 0.259))]
 
 
-def star_color(stars: float) -> QColor:
+def star_color(stars: float, osu: bool = False) -> QColor:
     """게임의 난이도 목록에서 그 별 수가 보이는 색."""
     if stars >= 9:
         return QColor("black")
-    at = [r for r, _ in STARS]
-    return QColor.fromRgbF(*(float(np.interp(stars, at, [c[i] for _, c in STARS])) for i in range(3)))
+    stops = [*STARS[:-1], (9.0, (0.0, 0.0, 0.0))] if osu else STARS
+    at = [r for r, _ in stops]
+    return QColor.fromRgbF(*(float(np.interp(stars, at, [c[i] for _, c in stops])) for i in range(3)))
 
 
 def level_colors(raw) -> list[str]:

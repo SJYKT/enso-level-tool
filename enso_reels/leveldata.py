@@ -52,6 +52,18 @@ def intro_for(chart: dict, handle: str) -> str:
         f"- **{godot_capitalize(chart.get('diff') or '')}**: **{format_overall(float(chart.get('stars') or 0))}★**"])
 
 
+def osu_intro(play) -> str:
+    """osu! 맵의 소개 글 (레벨 도구와 같은 양식). 맵을 만든 사람은 그 맵의 제작자."""
+    from enso_tool.intro import _length
+    c = play.chart
+    lines = [f"**Map Name**: {' - '.join(x for x in (c.get('title'), c.get('source')) if x)}",
+             f"**Mapped By**: {c.get('mapper') or ''}"]
+    if c.get("length"):                 # 숫자를 못 읽은 판은 이름까지만
+        lines += [f"**BPM**: {round(c['bpm'] * play.rate)}", f"**Length**: {_length(int(c['length'] * 1000))}"]
+    stars = f": **{play.stars_text}★**" if play.stars_text else ""
+    return "\n".join([*lines, "**Difficulty**:", f"- **{play.diff_name}{play.more}**{stars}"])
+
+
 def open_ensz(path: str) -> Level:
     with open(path, "rb") as f:
         return Level.from_ensz(f.read())

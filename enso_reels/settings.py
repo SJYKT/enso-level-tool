@@ -17,6 +17,7 @@ class Settings:
     out_dir: str = field(default_factory=default_out_dir)
     show_dp: bool = True               # 게임 화면에 실시간 DP
     start_with_game: bool = True       # ENSO 를 켜면 이 프로그램도 켜기
+    start_with_windows: bool = False   # 윈도우를 켜면 이 프로그램도 켜기
     open_folder: bool = True           # 다 만들면 폴더 열기
     level_sound: bool = True           # 소리 크기 맞추기
     screen_capture: bool = False       # 창 대신 화면에서 잘라 녹화 (Windows 10 의 노란 테두리를 피할 때)
