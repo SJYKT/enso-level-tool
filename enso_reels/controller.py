@@ -147,6 +147,8 @@ class Controller(QObject):
             src.message.connect(lambda d, game=game: self._on_message(game, d))
             src.online.connect(lambda on, game=game: self._on_online(game, on))
         osu.changed.connect(self.status_changed)
+        if osu.popup is not None:
+            osu.popup.not_yet = self._copying_screen
         self.apply_config()
         self._watch = QTimer(self)
         self._watch.setInterval(1000)
@@ -227,6 +229,11 @@ class Controller(QObject):
             self.status_changed.emit()
 
     # ------------------------------------------------------------ 녹화 방법 찾기
+    def _copying_screen(self) -> bool:
+        """gdigrab 은 화면을 그대로 베껴서, 녹화에서 빼 둔 작은 창도 검은 상자로 찍힌다. 그때는 녹화가 끝난 다음에 보인다."""
+        return (self.take is not None and self.take.recorder is not None
+                and self.method is not None and self.method.capture == "gdi")
+
     def _target(self, game: str, d: dict | None = None) -> Target:
         h = {**self.sources[game].hello, **(d or {})}
         w = h.get("win") or [1920, 1080, 0]

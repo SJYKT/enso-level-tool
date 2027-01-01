@@ -44,6 +44,7 @@ class Popup(QWidget):
         self.state, self.text, self.action, self.key = "", "", "", ""
         self._win: dict = {}                # osu! 의 창
         self._on, self._left = False, False
+        self.not_yet = lambda: False        # 지금 보이면 녹화에 찍히는지 (controller 가 정한다)
         self._u = 1.0                       # 1080p 에서 1픽셀인 길이
         self._timer = QTimer(self)
         self._timer.setInterval(400)
@@ -86,7 +87,7 @@ class Popup(QWidget):
     # ------------------------------------------------------------ 보이기
     def _sync(self) -> None:
         """osu! 가 맨 앞일 때만 보인다 (다른 프로그램을 쓰는 동안 글쇠를 가로채지 않게)."""
-        if finder.front() != self._win.get("pid"):
+        if self.not_yet() or finder.front() != self._win.get("pid"):
             self.hide()
             return
         self._place()

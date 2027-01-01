@@ -24,7 +24,7 @@ from enso_reels.osu import OsuSource  # noqa: E402
 from enso_reels.osu_data import Run, chart, mods, named, timeline  # noqa: E402
 from enso_reels.panel import Info, accent_of  # noqa: E402
 from enso_reels.play import OSU, OSU_RESULT_SECONDS, Edit, Play  # noqa: E402
-from enso_reels.recorder import methods, write_wav  # noqa: E402
+from enso_reels.recorder import Method, methods, write_wav  # noqa: E402
 from enso_reels.settings import Settings  # noqa: E402
 from enso_reels.store import Store  # noqa: E402
 from test_reels import FakeRecorder, app, home, wait  # noqa: E402, F401
@@ -583,6 +583,25 @@ def test_osu_play_becomes_a_reel(rig, app, home, monkeypatch):
     g.src.popup.press()
     assert wait(app, lambda: g.src.popup.action == "open") and jobs[0].game == "osu"
     assert g.src.popup.text == "릴스 완성 · 폴더 열기"
+
+
+def test_small_window_waits_while_the_screen_itself_is_copied(rig, app, monkeypatch):
+    """gdigrab 에는 녹화에서 빼 둔 창도 검은 상자로 찍힌다 (윈도우 2022 에서 본 것). 다른 방법에서는 바로 보인다."""
+    c, g = rig
+    monkeypatch.setattr(ctl_mod, "OSU_RESULT_SECONDS", 0.6)
+    monkeypatch.setattr(ctl_mod, "find_method", lambda *a: Method("gdi-x264", "gdi", False, ()))
+    g.src.popup._timer.setInterval(5)
+    g.src.look()
+    assert wait(app, lambda: c.method is not None)
+    for capture, soon in (("gdi", False), ("wgc", True)):
+        c.method = Method(capture, capture, False, ())
+        g.t = time.perf_counter() - PLAYS["hddt"]["log"][-1][0]
+        g.play("hddt")
+        assert c.take.clear is not None and c.take.state == "rec"
+        wait(app, lambda: False, 0.1)
+        assert g.src.popup.isVisible() is soon and FakeRecorder.made[-1].state == "rec"
+        assert wait(app, lambda: c.take.state == "saved", 5), c.log_lines
+        assert wait(app, g.src.popup.isVisible, 1) and g.src.popup.action == "make"
 
 
 def test_both_games_at_once_do_not_mix(rig, app):
