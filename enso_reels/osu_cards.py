@@ -14,13 +14,15 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, 
                            QPainterPath, QPen)
 
 from . import colors, panel
-from .layout import W, Layout
+from .layout import FONTS, PAGE, W, Layout
 from .paths import data_file
 
 UNIT = 984.0                            # 카드를 그리는 기준 너비 (누리집의 화소. 실제 너비에 맞춰 통째로 늘린다)
 STRIP, DETAIL, STATS, BAR = 52.0, 85.0, 203.0, 60.0     # 프로필 카드: 커버, 이름, 순위와 기록, 맨 아래 줄
 PROFILE_H, MAP_H = STRIP + DETAIL + STATS + BAR, 370.0
 LEFT, RIGHT = 42.0, 942.0
+THICK = 0.03                            # 프로필 글자를 이만큼 (글자 크기의 몇 배) 더 두껍게
+CAP = 0.7                               # 큰 글자의 높이 / 글자 크기
 PINK, BLUE = 333, 200                   # 누리집이 프로필·비트맵 페이지에 쓰는 색
 YELLOW, LIGHT_YELLOW = "#ffcc22", "#ffdd55"
 
@@ -82,8 +84,8 @@ def picture(path: str) -> QImage:
 class _Page:
     """누리집 한 쪽의 색과 글자."""
 
-    def __init__(self, p: QPainter, hue: float):
-        self.p, self.hue = p, (hue % 360) / 360
+    def __init__(self, p: QPainter, hue: float, thick: float = 0.0):
+        self.p, self.hue, self.thick = p, (hue % 360) / 360, thick
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
                          | QPainter.RenderHint.SmoothPixmapTransform)
 
@@ -106,7 +108,7 @@ class _Page:
             text = QFontMetricsF(f).elidedText(text, Qt.TextElideMode.ElideRight, room + 0.5)
             w = QFontMetricsF(f).horizontalAdvance(text)
         x -= w * align
-        if shadow or tier:
+        if shadow or tier or self.thick:
             path = QPainterPath()
             path.addText(QPointF(x, y), f, text)
             if shadow:                  # 사진 위에서도 읽히게
@@ -119,6 +121,9 @@ class _Page:
                     g.setColorAt(at, QColor(c))
                 color = QBrush(g)
             self.p.fillPath(path, color)
+            if self.thick:
+                self.p.strokePath(path, QPen(QBrush(color), f.pixelSize() * self.thick, Qt.PenStyle.SolidLine,
+                                             Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         else:
             self.p.setFont(f)
             self.p.setPen(color)
@@ -157,18 +162,26 @@ def _avatar(c: _Page, r: QRectF, img: QImage, radius: float) -> None:
     p.restore()
 
 
+def joined(name: str, info: panel.Info, layout: Layout, aspect: float) -> tuple[bool, bool]:
+    """(위에, 아래에) 다른 것이 붙어 있는지. 붙은 쪽은 모서리가 둥글지 않다."""
+    if layout.kind == PAGE:
+        names = list(layout.parts(aspect, info.cards))
+        return name != names[0], name != names[-1]
+    (vx, vy, vw, vh), (x, y, w, _h) = layout.video_rect(aspect), layout.card_rect(aspect)
+    return (vx, vy + vh, vw) == (x, y, w), False
+
+
 def draw_card(p: QPainter, name: str, info: panel.Info, layout: Layout, aspect: float) -> None:
     """카드 하나를 릴스 화면의 제자리에. 덩어리의 바깥쪽 모서리만 둥글다."""
-    parts = layout.parts(aspect, info.cards)
-    x, y, w, h = parts[name]
+    x, y, w, h = layout.parts(aspect, info.cards)[name] if layout.kind == PAGE else layout.card_rect(aspect)
+    above, below = joined(name, info, layout, aspect)
     r, high = panel.ROUND * UNIT / W, {"profile": PROFILE_H, "map": MAP_H}[name]
-    names = list(parts)
     shape = QPainterPath()
     shape.setFillRule(Qt.FillRule.WindingFill)
     shape.addRoundedRect(QRectF(0, 0, UNIT, high), r, r)
-    if name != names[0]:
+    if above:
         shape.addRect(QRectF(0, 0, UNIT, r))
-    if name != names[-1]:
+    if below:
         shape.addRect(QRectF(0, high - r, UNIT, r))
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -176,7 +189,7 @@ def draw_card(p: QPainter, name: str, info: panel.Info, layout: Layout, aspect: 
     p.scale(w / UNIT, h / high)
     p.setClipPath(shape.simplified(), Qt.ClipOperation.IntersectClip)
     if name == "profile":
-        draw_profile(p, info.player, info.folder)
+        draw_profile(p, info.player, info.folder, layout.fonts)
     else:
         draw_map(p, info.page, info.cover, info.folder)
     p.restore()
@@ -409,9 +422,10 @@ def daily_tier(plays: int) -> str:
 
 
 # ------------------------------------------------------------ 프로필
-def draw_profile(p: QPainter, player: dict, folder: str = "") -> None:
-    """프로필 카드 (UNIT x PROFILE_H)."""
-    c = _Page(p, player["hue"] if player.get("hue") is not None else PINK)
+def draw_profile(p: QPainter, player: dict, folder: str = "", fonts: dict | None = None) -> None:
+    """프로필 카드 (UNIT x PROFILE_H). fonts = 글자 크기 % (layout.FONTS)."""
+    c = _Page(p, player["hue"] if player.get("hue") is not None else PINK, THICK)
+    z = {k: (fonts or {}).get(k, 100) / 100 for k, _ in FONTS}
     top, stats, bar = STRIP, STRIP + DETAIL, STRIP + DETAIL + STATS
     cover = picture(os.path.join(folder, player["cover"])) if player.get("cover") else QImage()
     strip = QRectF(0, 0, UNIT, STRIP + 1)
@@ -435,7 +449,7 @@ def draw_profile(p: QPainter, player: dict, folder: str = "") -> None:
 
     _avatar(c, QRectF(LEFT, top - 45, 120, 120), picture(os.path.join(folder, player["avatar"])) if player.get("avatar")
             else QImage(), 40)
-    w = c.text(182, top + 37, player.get("name") or "Guest", 24, 500, room=640, shadow=True)
+    w = c.text(182, top + 37, player.get("name") or "Guest", 24 * z["name"], 500, room=640, shadow=True)
     if player.get("supporter"):
         c.box(182 + w + 9, top + 19.5, 32, 17, QColor("#ff66ab"), 8.5)
         _icon(p, "heart", 182 + w + 25, top + 28, 10, QColor("white"))
@@ -444,25 +458,26 @@ def draw_profile(p: QPainter, player: dict, folder: str = "") -> None:
         p.drawImage(QRectF(x, top + 44, 28, 28), img, QRectF(img.rect()))
         x += 33
     if player.get("country_name") or player.get("country"):
-        c.text(x, top + 63, player.get("country_name") or player["country"], 14, 500, room=600, shadow=True)
+        c.text(x, top + 58 + 14 * z["country"] * CAP / 2, player.get("country_name") or player["country"], 14 * z["country"], 500, room=600, shadow=True)
     c.box(957 - 14.5, top + 27.5, 29, 29, c.hsl(10, 20), 14.5)
     _icon(p, "up", 957, top + 42, 9, c.hsl(40, 100))
 
-    _ranks(c, player, stats)
+    _ranks(c, player, stats, z["rank"], z["daily"])
     _history(p, [int(r) for r in player.get("history") or []], QRectF(LEFT, stats + 72, 590, 64))
-    x = LEFT
+    x, k = LEFT, z["totals"]
     for label, value, step in (("Medals", player.get("medals"), 90), ("pp", player.get("pp"), 91),
                                ("Total Play Time", player.get("seconds"), 160)):
         if value is not None:
-            c.text(x, stats + 162, label, 12, 500)
             text = number(round(value)) if label != "Total Play Time" else \
                 f"{int(value) // 86400}d {int(value) // 3600 % 24}h {int(value) // 60 % 60}m"
-            c.text(x, stats + 181, text, 16, 400, c.hsl(40, 90))
-            x += step
+            y = stats + 181 + max(0.0, k - 1) * 18
+            w = c.text(x, y, text, 16 * k, 400, c.hsl(40, 90), room=390 - x)
+            w = max(w, c.text(x, y - 7.8 - 16 * k * CAP, label, 12 * k, 500, room=390 - x))
+            x += max(step, w + 12)
     for i, n in enumerate(player.get("grades") or []):
         at = 632 - 22 - 48 * (len(GRADES) - 1 - i)
         _grade(p, i, at, stats + 160)
-        c.text(at, stats + 183, number(n), 12, 700, align=0.5)
+        c.text(at, stats + 174.6 + 12 * z["grades"] * CAP, number(n), 12 * z["grades"], 700, align=0.5, room=47)
 
     c.box(648, stats + 10, 2, STATS - 20, c.hsl(10, 10))
     c.box(664, stats + 9.5, 278, 184, c.hsl(10, 20), 6)
@@ -473,39 +488,48 @@ def draw_profile(p: QPainter, player: dict, folder: str = "") -> None:
             ("Hits Per Play", hits // plays if hits and plays else None, number), ("Maximum Combo", player.get("combo"), number),
             ("Replays Watched by Others", player.get("replays"), number)]
     rows = [(k, show(v)) for k, v, show in rows if v is not None]
-    y = stats + 101.5 - 18.95 * (len(rows) - 1) / 2 + 4.3
+    px = 12 * z["table"]
+    if px > 12.5:               # 가장 긴 이름 하나 때문에 다 작아지지 않게
+        rows = [(k.removesuffix(" by Others"), v) for k, v in rows]
+    wide = [max((_width(t, px, weight) for t in col), default=0.0) for col, weight in zip(list(zip(*rows)) or ((), ()), (500, 700))]
+    k = min(1.0, 248 / max(1.0, sum(wide)))         # 칸에 들어가는 데까지만 커진다
+    px, right = px * k, min(850.0, 934 - wide[1] * k)
+    y = stats + 101.5 - 18.95 * (len(rows) - 1) / 2 + 0.1 + px * CAP / 2
     for k, v in rows:
-        c.text(676, y, k, 12, 500)
-        c.text(850, y, v, 12, 700, c.hsl(40, 90), room=84)
+        c.text(676, y, k, px, 500, room=right - 676 - 4)
+        c.text(right, y, v, px, 700, c.hsl(40, 90), room=938 - right)
         y += 18.95
 
-    x = LEFT
+    x, px = LEFT, 14 * z["follow"]
     for icon, n in (("person", player.get("followers")), ("bell", player.get("mapping")), ("mail", None)):
         if icon != "mail" and n is None:
             continue
         text = "" if n is None else number(n)
-        w = 79.0 if icon == "mail" else 78.0 + max(0.0, _width(text, 14, 700))
+        w = 79.0 if icon == "mail" else 78.0 + max(0.0, _width(text, px, 700))
         c.box(x, bar + 10, w, 40, c.hsl(10, 10), 20)
         _icon(p, icon, x + (w / 2 if icon == "mail" else 35), bar + 30, 14, c.hsl(40, 100))
         if text:
-            c.text(x + 60, bar + 35, text, 14, 700)
+            c.text(x + 60, bar + 30.1 + px * CAP / 2, text, px, 700)
         x += w + 10
     if player.get("level") is not None:
-        _level(c, int(player["level"]), float(player.get("progress") or 0), bar)
+        _level(c, int(player["level"]), float(player.get("progress") or 0), bar, z["level"])
 
 
-def _ranks(c: _Page, player: dict, y: float) -> None:
+def _ranks(c: _Page, player: dict, y: float, k: float, k2: float) -> None:
     """맨 위 줄: 세계·나라 순위, Ranked Play, Daily Challenge."""
     x = LEFT
     rank, home = player.get("rank"), player.get("country_rank")
-    c.text(x, y + 21.5, "Global Ranking", 12, 500)
-    w = c.text(x, y + 51.5, f"#{number(rank)}" if rank else "-", 30, 400, c.hsl(40, 90),
+    small, big = 12 * k, 30 * k
+    low = y + 51.5 + max(0.0, k - 1) * 18           # 숫자가 서는 줄, 그 위에 이름
+    high = low - 9 - big * CAP
+    c.text(x, high, "Global Ranking", small, 500)
+    w = c.text(x, low, f"#{number(rank)}" if rank else "-", big, 400, c.hsl(40, 90),
                tier=rank_tier(rank, player.get("percent")) if rank else "")
-    x += max(w, _width("Global Ranking", 12)) + 22
+    x += max(w, _width("Global Ranking", small)) + 22
     if home:
-        c.text(x, y + 21.5, "Country Ranking", 12, 500)
-        w = c.text(x, y + 51.5, f"#{number(home)}", 30, 400, c.hsl(40, 90))
-        x += max(w, _width("Country Ranking", 12)) + 22
+        c.text(x, high, "Country Ranking", small, 500)
+        w = c.text(x, low, f"#{number(home)}", big, 400, c.hsl(40, 90))
+        x += max(w, _width("Country Ranking", small)) + 22
     right = 632.0
     daily, ranked = player.get("daily"), player.get("ranked_play")
     boxes = []
@@ -514,10 +538,18 @@ def _ranks(c: _Page, player: dict, y: float) -> None:
     if ranked:
         sure = ranked.get("rank") and not ranked.get("provisional")
         boxes.append((("Ranked Play",), f"#{number(ranked['rank'])}" if sure else "-", match_tier(ranked.get("rating") or 0) if sure else ""))
-    for lines, value, tier in boxes:
-        inner = _width(value, 14, 500) + 22
-        w = max(_width(t, 12) for t in lines) + 15 + inner + 2
-        if right - w < x:           # 순위가 길어서 자리가 모자라면 뺀다
+    sizes = [(_width(value, 14, 500) + 22, max(_width(t, 12) for t in lines)) for lines, value, _ in boxes]
+    need = sum(inner + text + 17 for inner, text in sizes) + 20 * max(0, len(boxes) - 1)
+    k2 = min(k2, max(min(k2, 0.8), (right - x) / need)) if need else k2         # 모자라면 조금 줄여 본다
+    p, top = c.p, y + 10.5
+    p.save()
+    p.translate(right, top)
+    p.scale(k2, k2)
+    p.translate(-right, -top)
+    x = right - (right - x) / k2
+    for (lines, value, tier), (inner, text) in zip(boxes, sizes):
+        w = text + 15 + inner + 2
+        if right - w < x:           # 그래도 모자라면 뺀다
             break
         c.box(right - w, y + 10.5, w, 36, c.hsl(10, 20), 5)
         c.box(right - inner - 1.5, y + 12, inner, 33, c.hsl(10, 10), 5)
@@ -525,6 +557,7 @@ def _ranks(c: _Page, player: dict, y: float) -> None:
             c.text(right - w + 7, y + (33 if len(lines) == 1 else 25.5 + 14.5 * i), t, 12, 500)
         c.text(right - inner / 2 - 1.5, y + 33.5, value, 14, 500, c.hsl(40, 90), align=0.5, tier=tier)
         right -= w + 20
+    p.restore()
 
 
 def _history(p: QPainter, ranks: list[int], r: QRectF) -> None:
@@ -543,20 +576,22 @@ def _history(p: QPainter, ranks: list[int], r: QRectF) -> None:
     p.drawPath(path)
 
 
-def _level(c: _Page, level: int, progress: float, y: float) -> None:
+def _level(c: _Page, level: int, progress: float, y: float, k: float = 1.0) -> None:
     """레벨 막대와 육각형."""
     p = c.p
     c.box(682, y + 27.5, 200, 6, c.hsl(10, 10), 3)
     if progress > 0:
         c.box(682, y + 27.5, max(6.0, 2.0 * min(100.0, progress)), 6, c.hsl(100, 70), 3)
-    c.text(882, y + 46.5, f"{int(progress)}%", 12, 700, align=1)
+    c.text(882, y + 38.1 + 12 * k * CAP, f"{int(progress)}%", 12 * k, 700, align=1)
     g = QLinearGradient(0, y + 5, 0, y + 55)
     for at, col in enumerate(TIERS[level_tier(level)]):
         g.setColorAt(at, QColor(col))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(QPen(QBrush(g), 2.6))
     p.drawPath(_hexagon(917, y + 30, 23.6))
-    c.text(917, y + 37, str(level), 20 if level < 1000 else 16, 500, align=0.5)
+    px = 20 * k if level < 1000 else 16 * k
+    px *= min(1.0, 37 / _width(str(level), px))
+    c.text(917, y + 30 + px * CAP / 2, str(level), px, 500, align=0.5)
 
 
 # ------------------------------------------------------------ 비트맵

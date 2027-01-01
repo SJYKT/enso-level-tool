@@ -17,7 +17,7 @@ from . import APP_TITLE, backdrop, osu_web, panel
 from .canvas import Canvas
 from .controller import Controller, open_path
 from .lang import tr, tr_error
-from .layout import FILL, ITEMS, KINDS, OSU_KINDS, PAGE, PAGE_ITEMS, H, Layout
+from .layout import BIGGEST, FILL, FONTS, ITEMS, KINDS, OSU_KINDS, PAGE, PAGE_ITEMS, SMALLEST, H, Layout
 from .play import FPS, OSU, Edit, Play, out_to_rec, total
 from .player import Player
 from .reel_controls import PostBox, SubtitleBox
@@ -94,19 +94,22 @@ class Editor(QWidget):
         v.setSpacing(9)
 
         v.addWidget(label("배치", "h2"))
-        row = QHBoxLayout()
+        row = QGridLayout()
         self.kinds = QButtonGroup(self)
-        for k, name in (OSU_KINDS if self.play.game == OSU else KINDS).items():
+        names = OSU_KINDS if self.play.game == OSU else KINDS
+        across = 2 if len(names) > 3 else 3
+        for i, (k, name) in enumerate(names.items()):
             b = button(name)
             b.setCheckable(True)
             b.setChecked(k == self.lay.kind)
             b.kind = k
             self.kinds.addButton(b)
-            row.addWidget(b, 1)
+            row.addWidget(b, i // across, i % across)
         self.kinds.buttonClicked.connect(self._set_kind)
         v.addLayout(row)
 
         self.items: dict[str, QCheckBox] = {}
+        self.fonts: dict[str, tuple] = {}
         self.of_page, self.of_panel = [], []            # osu! 프로필 배치에서만, 인포 창이 있는 배치에서만 보이는 칸들
         if self.play.game == OSU:
             part = self._part(v, self.of_page)
@@ -122,6 +125,8 @@ class Editor(QWidget):
             part.addWidget(self.page_state)
             part.addWidget(label("보일 것", "h2"))
             part.addLayout(self._checks([x for x in PAGE_ITEMS if self.play.has_stats or x[0] != "counter"]))
+            part.addWidget(label("프로필 글자 크기", "h2"))
+            part.addLayout(self._fonts())
         part = self._part(v, self.of_panel)
         part.addWidget(label("인포 창에 보일 것", "h2"))
         part.addLayout(self._checks([x for x in ITEMS if self.play.has_stats or x[0] not in STATS]))
@@ -219,6 +224,21 @@ class Editor(QWidget):
         v.addWidget(box)
         group.append(box)
         return inner
+
+    def _fonts(self) -> QGridLayout:
+        """프로필의 글자마다 크기."""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(5)
+        self.fonts = {}
+        for i, (k, name) in enumerate(FONTS):
+            bar, text = slider(SMALLEST, BIGGEST, self.lay.fonts.get(k, 100), self._look_changed), label("", "muted")
+            text.setFixedWidth(42)
+            self.fonts[k] = bar, text
+            for at, w in enumerate((label(name, "muted"), bar, text)):
+                grid.addWidget(w, i, at)
+        grid.setColumnStretch(1, 1)
+        return grid
 
     def _checks(self, items) -> QGridLayout:
         grid = QGridLayout()
@@ -511,7 +531,13 @@ class Editor(QWidget):
         self.rear.store(lay)
         self.rear.seen(lay.kind != FILL)
         for w in self.of_page:
-            w.setVisible(lay.kind == PAGE)
+            w.setVisible(lay.has_profile)
+        for k in ("map", "counter"):
+            if k in self.items:
+                self.items[k].setVisible(lay.kind == PAGE)
+        for k, (bar, text) in self.fonts.items():
+            text.setText(f"{bar.value()}%")
+        lay.fonts = {k: bar.value() for k, (bar, _) in self.fonts.items() if bar.value() != 100}
         for w in self.of_panel:
             w.setVisible(lay.kind != PAGE)
         lay.star_color = self.star.isChecked()
@@ -540,6 +566,8 @@ class Editor(QWidget):
             c.setChecked(True)
         self.back.load(new)
         self.rear.load(new)
+        for bar, _ in self.fonts.values():
+            bar.setValue(100)
         self.star.setChecked(new.star_color)
         self.alpha.setValue(int(new.panel_alpha * 100))
         self.volume.setValue(int(new.volume * 100))
@@ -552,7 +580,7 @@ class Editor(QWidget):
     # ------------------------------------------------------------ osu! 프로필과 비트맵
     def _fill_page(self) -> None:
         """아직 안 받은 것이 있으면 받는다."""
-        if self.lay.kind == PAGE:
+        if self.lay.has_profile:
             self._name_player()
             if any(osu_web.missing(self.play)):
                 self._get_page()

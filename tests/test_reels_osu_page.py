@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QTextCursor
 from enso_reels import backdrop, counter, editor, lang, osu_cards, osu_web, panel, subtitles
 from enso_reels.canvas import Canvas
 from enso_reels.controller import Controller
-from enso_reels.layout import BASIC, FILL, PAGE, PHOTO, H, Layout, W
+from enso_reels.layout import BASIC, BOTH, FILL, PAGE, PHOTO, H, Layout, W
 from enso_reels.osu_data import Run, chart
 from enso_reels.play import ENSO, OSU, Edit, Play
 from enso_reels.player import Player
@@ -484,13 +484,21 @@ def test_editor_shows_the_page_only_for_osu(ctl, app, tmp_path):
     ed = editor.Editor(ctl, recording(tmp_path / "o"))
     try:
         ed.show()
-        assert [b.kind for b in ed.kinds.buttons()] == [PAGE, BASIC, FILL] and ed.lay.kind == PAGE
+        assert [b.kind for b in ed.kinds.buttons()] == [PAGE, BOTH, BASIC, FILL] and ed.lay.kind == PAGE
         assert wait(app, lambda: ed.play.page.get("likes") == 890 and ed.fetch_btn.isEnabled())
         assert ed.user.text() == NAME and ed.canvas.info.cards == ("profile", "map") and not ed.page_state.isVisible()
         assert all(w.isVisible() for w in ed.of_page) and not any(w.isVisible() for w in ed.of_panel)
         ed.items["map"].setChecked(False)
         assert ed.canvas.info.cards == ("profile",)
-        ed.kinds.buttons()[1].click()
+        ed.kinds.buttons()[1].click()                           # 인포 창과 프로필을 같이
+        assert ed.lay.kind == BOTH and ed.canvas.info.cards == ("profile",) and panel.stat_items(ed.canvas.info, ed.lay)
+        assert all(w.isVisible() for w in ed.of_page + ed.of_panel) and not ed.items["map"].isVisible()
+        x, y, w, h = ed.lay.video_rect(ed.play.aspect)
+        assert ed.lay.card_rect(ed.play.aspect)[:3] == (x, y + h, w) and [n for n, _ in ed.canvas.rects()] == ["panel", "card", "video"]
+        before = ed.canvas.grab().toImage()
+        ed.fonts["name"][0].setValue(150)
+        assert ed.lay.fonts == {"name": 150} and ed.canvas.grab().toImage() != before
+        ed.kinds.buttons()[2].click()
         assert ed.lay.kind == BASIC and not any(w.isVisible() for w in ed.of_page) and all(w.isVisible() for w in ed.of_panel)
     finally:
         ed.close()

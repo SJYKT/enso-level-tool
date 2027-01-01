@@ -21,7 +21,7 @@ from . import audio, backdrop, osu_cards, panel, rear, subtitles
 from .backdrop import Backdrop
 from .counter import Counter
 from .lang import tr
-from .layout import FILL, MOVIE, PAGE, PHOTO, PLAY, H, W, Layout
+from .layout import BOTH, FILL, MOVIE, PAGE, PHOTO, PLAY, H, W, Layout
 from .paths import win_safe
 from .play import FPS, Edit, Play, frame_counts, total
 from .recorder import write_wav
@@ -86,22 +86,26 @@ def _write_images(tmp: str, play: Play, layout: Layout, segs, back: Backdrop | N
     out = _Images(rear.kind(layout, back))
     if layout.kind == PAGE:
         parts = layout.parts(play.aspect, info.cards)
-        pieces = [(QRectF(*parts[k]), partial(osu_cards.draw_card, name=k, info=info, layout=layout, aspect=play.aspect))
+        pieces = [(QRectF(*parts[k]), False, partial(osu_cards.draw_card, name=k, info=info, layout=layout, aspect=play.aspect))
                   for k in info.cards]
     else:
-        pieces = [(panel.panel_rect(info, layout), partial(panel.draw_panel, info=info, layout=layout))]
-    apart = panel.apart(info, layout, play.aspect)
+        pieces = [(panel.panel_rect(info, layout), not panel.apart(info, layout, play.aspect), partial(panel.draw_panel, info=info, layout=layout))]
+        if layout.kind == BOTH and info.cards:      # 인포 창과 겹치면 그 아래로
+            pieces.insert(0, (QRectF(*layout.card_rect(play.aspect)), False,
+                              partial(osu_cards.draw_card, name="profile", info=info, layout=layout, aspect=play.aspect)))
+    video = QRectF(*layout.video_rect(play.aspect, info.cards)).adjusted(1, 1, -1, -1)
+    apart = layout.kind != FILL and not any(box.intersects(video) for box, _, _ in pieces)
     if out.rear == PHOTO:
         bg = rear.photo(info.cover, info.accent, W, H, rear.sigma(layout.blur))
         p = QPainter(bg)
         panel.draw_behind(p, info, layout, play.aspect, PHOTO)
         if apart:                   # 영상과 안 겹치면 배경에 미리 그려 두는 게 훨씬 빠르다
-            for _, draw in pieces:
+            for _, _, draw in pieces:
                 draw(p)
         p.end()
         bg.save(os.path.join(tmp, "bg.png"))
-    for i, (box, draw) in enumerate(pieces if out.rear != PHOTO or not apart else []):
-        if not apart:               # 그림자까지
+    for i, (box, shaded, draw) in enumerate(pieces if out.rear != PHOTO or not apart else []):
+        if shaded:                  # 그림자까지
             box = box.adjusted(*(rear.SPREAD * 3 * k for k in (-1, -1, 1, 1)))
         spot = box.toAlignedRect().adjusted(-1, -1, 1, 1)
         spot = spot.adjusted(-(spot.x() % 2), -(spot.y() % 2), 0, 0) & QRect(0, 0, W, H)
@@ -109,7 +113,7 @@ def _write_images(tmp: str, play: Play, layout: Layout, segs, back: Backdrop | N
             img = panel.transparent(spot.width(), spot.height())
             p = QPainter(img)
             p.translate(-spot.x(), -spot.y())
-            if not apart:
+            if shaded:
                 panel.draw_panel_shadow(p, info, layout)
             draw(p)
             p.end()

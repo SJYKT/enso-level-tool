@@ -5,9 +5,10 @@ import math
 from dataclasses import asdict, dataclass, field
 
 W, H = 1080, 1920                   # 릴스에 얹는 것은 다 짝수 자리에 둔다 (영상은 색을 두 화소씩 묶어서, 홀수면 한 화소 밀린다)
-BASIC, FILL, PAGE = "basic", "fill", "page"
+BASIC, FILL, PAGE, BOTH = "basic", "fill", "page", "both"
 KINDS = {BASIC: "기본", FILL: "꽉 채우기"}
-OSU_KINDS = {PAGE: "osu! 프로필", **KINDS}          # 위에 프로필, 가운데 플레이, 아래에 비트맵: ENSO 에는 없는 것들이라 osu! 에만
+# 위에 프로필, 가운데 플레이, 아래에 비트맵 / 위에 인포 창, 가운데 플레이, 아래에 프로필: ENSO 에는 없는 것들이라 osu! 에만
+OSU_KINDS = {PAGE: "osu! 프로필", BOTH: "기본 + 프로필", **KINDS}
 PHOTO, MOVIE, PLAY = "photo", "movie", "play"
 REARS = {PHOTO: "사진", MOVIE: "맵 영상", PLAY: "플레이 영상"}
 
@@ -20,6 +21,9 @@ ITEMS = [("cover", "커버"), ("title", "제목"), ("artist", "아티스트"), (
 
 MIN_PANEL, MAX_PANEL = 420, 1080
 PAGE_ITEMS = [("profile", "프로필"), ("map", "비트맵"), ("counter", "PP 카운터")]      # osu! 배치에서 켜고 끄는 것
+FONTS = [("name", "이름"), ("country", "나라"), ("rank", "순위"), ("daily", "Ranked·Daily"), ("totals", "메달·pp·시간"), ("grades", "등급 수"),
+         ("table", "기록 표"), ("follow", "팔로워"), ("level", "레벨")]        # 프로필에서 글자 크기를 따로 바꾸는 곳
+SMALLEST, BIGGEST = 70, 160                                 # 그 크기 %
 CARDS = {"profile": 400 / 984, "map": 370 / 984}           # 그 카드의 높이 / 너비 (osu_cards)
 
 
@@ -37,6 +41,8 @@ class Layout:
     panel: dict = field(default_factory=_panels)
     video: list = field(default_factory=lambda: [0, 656, W])   # 기본 배치의 플레이 영상: x, y, 너비
     stack: list = field(default_factory=list)                  # osu! 배치의 덩어리: x, y, 너비 (비면 화면 가운데에 꽉 차게)
+    card: list = field(default_factory=list)                   # 기본 + 프로필의 프로필: x, y, 너비 (비면 영상 바로 아래에)
+    fonts: dict = field(default_factory=dict)                  # 프로필 글자 크기 %: FONTS 의 이름 → 숫자 (없으면 100)
     counter: list = field(default_factory=lambda: [0.016, 0.19, 0.037])    # 그 안의 PP 카운터: 영상 너비·높이의 몇 배 자리, 글자 크기
     focus: float = 0.5                                         # 꽉 채우기에서 보여 줄 곳 (0 왼쪽 ~ 1 오른쪽)
     backdrop: bool = True                                      # 플레이 뒤에 맵 영상(없으면 사진) 깔기
@@ -66,10 +72,11 @@ class Layout:
         for k, v in _panels().items():
             if len(out.panel.get(k) or []) != 3:
                 out.panel[k] = v
-        for k, sizes in (("video", (3,)), ("stack", (0, 3)), ("counter", (3,))):
+        for k, sizes in (("video", (3,)), ("stack", (0, 3)), ("card", (0, 3)), ("counter", (3,))):
             v = getattr(out, k)
             if len(v) not in sizes or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in v):
                 setattr(out, k, getattr(cls(), k))
+        out.fonts = {k: min(BIGGEST, max(SMALLEST, v)) for k, _ in FONTS if type(v := out.fonts.get(k)) is int}
         for k in ("dim", "blur", "shadow"):
             setattr(out, k, min(100, max(0, getattr(out, k))))
         return out
@@ -79,6 +86,22 @@ class Layout:
 
     def shows(self, item: str) -> bool:
         return item not in self.hide
+
+    @property
+    def has_profile(self) -> bool:
+        return self.kind in (PAGE, BOTH)
+
+    @property
+    def spot(self) -> list:
+        """인포 창의 자리. 기본 + 프로필은 기본과 같이 쓴다."""
+        return self.panel[FILL if self.kind == FILL else BASIC]
+
+    def card_rect(self, aspect: float) -> tuple[int, int, int, int]:
+        """기본 + 프로필에서 프로필이 놓이는 곳."""
+        x, y, w, h = self.video_rect(aspect)
+        x, y, w = map(_even, self.card) if self.card else (x, y + h, w)
+        w = max(2, w)
+        return x, y, w, max(2, _even(w * CARDS["profile"]))
 
     def parts(self, aspect: float, cards=tuple(CARDS)) -> dict[str, tuple[int, int, int, int]]:
         """osu! 배치에서 프로필·영상·비트맵이 놓이는 곳. 셋이 한 덩어리로 붙어 있다. cards = 보일 카드."""

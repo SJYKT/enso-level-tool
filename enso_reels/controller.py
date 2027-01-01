@@ -15,7 +15,7 @@ from enso_tool import media
 
 from . import audio, finder, instagram, link, osu_web, paths, studio, tunnel
 from .lang import tr
-from .layout import PAGE, Layout
+from .layout import Layout
 from .leveldata import intro_for, level_video, osu_intro
 from .osu import OsuSource
 from .osu_files import backgrounds
@@ -614,7 +614,7 @@ class Controller(QObject):
             self._next()
 
         def work():
-            if layout.kind == PAGE:             # 방금 친 판이면 아직 받는 중일 수 있다
+            if layout.has_profile:              # 방금 친 판이면 아직 받는 중일 수 있다
                 self._note_page(osu_web.complete(play, self.settings.osu_user))
             return job.run()
         self.aside(work, done)

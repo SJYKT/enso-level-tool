@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import backdrop, counter, osu_cards, panel, rear, subtitles
 from .lang import tr
-from .layout import BASIC, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PAGE, PHOTO, PLAY, W, Layout
+from .layout import BASIC, BOTH, CARDS, COVERED, FILL, GRID, H, MAX_PANEL, MIN_PANEL, MOVIE, PAGE, PHOTO, PLAY, W, Layout
 from .play import FPS, Edit, Play, rec_to_out
 from .rolling import Rolling
 
@@ -110,7 +110,9 @@ class Canvas(QWidget):
             out.append(("stack", panel.stack_rect(self.info, self.lay, self.aspect)))
             return out
         out.append(("panel", panel.panel_rect(self.info, self.lay)))
-        if self.lay.kind == BASIC:
+        if self.lay.kind == BOTH and self.info.cards:
+            out.append(("card", QRectF(*self.lay.card_rect(self.aspect))))
+        if self.lay.kind != FILL:
             out.append(("video", QRectF(*self.lay.video_rect(self.aspect))))
         return out
 
@@ -207,9 +209,9 @@ class Canvas(QWidget):
             p.fillRect(full, QColor("black"))
             if not img.isNull():
                 p.drawImage(full, *self._scene(W * s, H * s, QRectF(*lay.fill_crop(img.width(), img.height()))))
-        if lay.kind == PAGE:
+        if lay.has_profile:
             self._cards(p, s)
-        else:
+        if lay.kind != PAGE:
             self._panel(p, s)
         if panel.stat_items(self.info, lay) or self._counts():
             self._numbers(p, s)
@@ -225,7 +227,7 @@ class Canvas(QWidget):
         lay, r = self.lay, panel.panel_rect(self.info, self.lay)
         if not panel.apart(self.info, lay, self.aspect):
             panel.draw_panel_shadow(p, self.info, lay)
-        key = (s, lay.panel[lay.kind][2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(),
+        key = (s, lay.spot[2], tuple(lay.hide), lay.panel_color, lay.panel_alpha, self.info.accent.name(),
                self.info.pill.name(), lay.kind)
 
         def draw(q):
@@ -237,7 +239,8 @@ class Canvas(QWidget):
 
     def _cards(self, p: QPainter, s: float) -> None:
         """osu! 프로필과 비트맵."""
-        info, lay, parts = self.info, self.lay, self.lay.parts(self.aspect, self.info.cards)
+        info, lay = self.info, self.lay
+        parts = lay.parts(self.aspect, info.cards) if lay.kind == PAGE else {"profile": lay.card_rect(self.aspect)}
         for name in info.cards:
             r = QRectF(*parts[name])
 
@@ -245,7 +248,7 @@ class Canvas(QWidget):
                 q.scale(s, s)
                 q.translate(-r.x(), -r.y())
                 osu_cards.draw_card(q, name, info, lay, self.aspect)
-            key = (s, r.width(), info.cards, repr(info.player if name == "profile" else info.page))
+            key = (s, r.width(), info.cards, osu_cards.joined(name, info, lay, self.aspect), repr(lay.fonts), repr(info.player if name == "profile" else info.page))
             pm = self._pic(name, key, r.width() * s, r.height() * s, draw)
             p.drawPixmap(r, pm, QRectF(pm.rect()))
 
@@ -256,8 +259,8 @@ class Canvas(QWidget):
         img = {PLAY: scene, MOVIE: self.under.get(MOVIE)}.get(what)
         if what == MOVIE and not self.back.showing_movie(self.play, self.t):
             img = self.under.get(PHOTO, QImage())
-        key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.stack), info.cards, lay.kind,
-               tuple(lay.panel.get(lay.kind) or ()))
+        key = (s, what, lay.blur, lay.shadow, lay.panel_alpha, tuple(lay.hide), tuple(lay.video), tuple(lay.stack), tuple(lay.card), info.cards, lay.kind,
+               tuple(lay.spot))
 
         def shade(q, k):                # 어둡기와 그림자
             q.scale(k, k)
@@ -422,13 +425,19 @@ class Canvas(QWidget):
                 r = panel.stack_rect(self.info, self.lay, self.aspect)
                 self.lay.stack = [round(r.x()), round(r.y()), round(r.width())]
             return self.lay.stack
-        return self.lay.panel[self.lay.kind] if name == "panel" else self.lay.video
+        if name == "card":
+            if not self.lay.card:
+                self.lay.card = list(self.lay.card_rect(self.aspect)[:3])
+            return self.lay.card
+        return self.lay.spot if name == "panel" else self.lay.video
 
     def _ratio(self, name: str) -> float:
         """높이 / 너비."""
         if name == "stack":
             r = panel.stack_rect(self.info, self.lay, self.aspect)
             return r.height() / r.width()
+        if name == "card":
+            return CARDS["profile"]
         return panel.unit_height(self.info, self.lay) / panel.UNIT if name == "panel" else 1 / self.aspect
 
     def _move(self, name: str, first: list, d: QPointF) -> None:

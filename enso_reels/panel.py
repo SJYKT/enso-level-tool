@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
 from . import colors, osu_web, rear
-from .layout import BASIC, CARDS, PAGE, H, W, Layout
+from .layout import BASIC, BOTH, CARDS, PAGE, H, W, Layout
 from .paths import data_file
 from .play import OSU, Play
 
@@ -77,9 +77,10 @@ class Info:
         info.accent = info.pill = accent_of(play, layout.accent if layout is not None else "")
         if layout is not None and layout.star_color and info.stars:
             info.pill = colors.star_color(float(c["stars"]), play.game == OSU)
-        if layout is not None and layout.kind == PAGE:
+        if layout is not None and layout.has_profile:
             info.player, info.page, info.folder = play.player, osu_web.card(play), play.dir
-            info.cards = tuple(k for k in CARDS if layout.shows(k) and (k != "profile" or play.player.get("name")))     # 누구인지 모르면 뺀다
+            names = CARDS if layout.kind == PAGE else ("profile",)
+            info.cards = tuple(k for k in names if layout.shows(k) and (k != "profile" or play.player.get("name")))     # 누구인지 모르면 뺀다
         return info
 
 
@@ -225,17 +226,17 @@ def unit_height(info: Info, layout: Layout) -> float:
 
 
 def scale(layout: Layout) -> float:
-    return layout.panel[layout.kind][2] / UNIT
+    return layout.spot[2] / UNIT
 
 
 def panel_rect(info: Info, layout: Layout) -> QRectF:
-    x, y, w = layout.panel[layout.kind]
+    x, y, w = layout.spot
     return QRectF(x, y, w, unit_height(info, layout) * w / UNIT)
 
 
 def apart(info: Info, layout: Layout, aspect: float) -> bool:
     """인포 창이 플레이 영상과 안 겹치는지. 겹치면 인포 창의 그림자가 영상 위로 진다. osu! 의 카드들은 늘 안 겹친다."""
-    return layout.kind == PAGE or layout.kind == BASIC and not panel_rect(info, layout).adjusted(-1, -1, 1, 1).intersects(
+    return layout.kind == PAGE or layout.kind in (BASIC, BOTH) and not panel_rect(info, layout).adjusted(-1, -1, 1, 1).intersects(
         QRectF(*layout.video_rect(aspect)))
 
 
@@ -280,6 +281,9 @@ def draw_behind(p: QPainter, info: Info, layout: Layout, aspect: float, what: st
         rear.draw_shadow(p, stack_rect(info, layout, aspect), ROUND * layout.parts(aspect)["video"][2] / W, layout.shadow / 100)
         return
     rear.draw_shadow(p, QRectF(*layout.video_rect(aspect)), 0, layout.shadow / 100)
+    if layout.kind == BOTH and info.cards:
+        r = QRectF(*layout.card_rect(aspect))
+        rear.draw_shadow(p, r, ROUND * r.width() / W, layout.shadow / 100)
     if apart(info, layout, aspect):
         draw_panel_shadow(p, info, layout)
 
