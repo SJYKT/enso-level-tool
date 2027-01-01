@@ -76,5 +76,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install PySide6-Essentials
+      - run: pip install -r requirements-reels.txt
       - run: python .github/osu_try/facts.py

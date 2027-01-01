@@ -119,7 +119,7 @@ class Controller(QObject):
         self.jobs: dict[str, dict] = {}         # id → {"p", "state", "error", "folder"}
         self._queue: list[tuple[Play, Layout, Edit | None]] = []
         self._job: Job | None = None
-        self._finding = False
+        self._finding, self._then = False, None
         self.busy: set[str] = set()             # 편집 창이 열어 둔 녹화 폴더
         self.log_lines: list[str] = []
         self._posted.connect(lambda fn: fn())
@@ -222,13 +222,14 @@ class Controller(QObject):
             self._find(self._target(on[-1]), skip_cache=True)
 
     def _find(self, target: Target, skip_cache: bool = False, then=None) -> None:
+        """찾으면 then 을 부른다. 벌써 찾는 중이면 그것이 끝날 때 부른다 (마지막에 부탁한 것만)."""
+        self._then = then or self._then
         if self._finding:
             return
         known = self.settings.encoder.get("name", "")
         if known and not skip_cache and method_by_name(known):
             self.method = method_by_name(known)
-            if then:
-                then()
+            self._found()
             return
         self._finding = True
         self.status_changed.emit()
@@ -241,10 +242,14 @@ class Controller(QObject):
                 self.settings.encoder = {"name": m.name}
                 self.settings.save()
             self.status_changed.emit()
-            if m and then:
-                then()
+            self._found()
         screen = self.settings.screen_capture
         self.aside(lambda: find_method(target, known, self.log, screen), done)
+
+    def _found(self) -> None:
+        then, self._then = self._then, None
+        if then is not None and self.method is not None:
+            then()
 
     # ------------------------------------------------------------ 게임 소식
     def _on_online(self, game: str, on: bool) -> None:
@@ -287,7 +292,8 @@ class Controller(QObject):
             self._record(d)
         else:                   # 아직 찾는 중이면 찾는 대로 시작
             take = self.take
-            self._find(self._target(game, d), then=lambda: self.take is take and take.recorder is None and self._record(d))
+            self._find(self._target(game, d), then=lambda: self.take is take and take.recorder is None
+                       and take.state == "rec" and take.clear is None and self._record(d))
         self.status_changed.emit()
 
     def _record(self, d: dict) -> None:

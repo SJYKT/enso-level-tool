@@ -9,6 +9,7 @@ import pathlib
 import re
 import stat
 import sys
+import threading
 import time
 import types
 
@@ -513,6 +514,18 @@ def rig(app, home, monkeypatch):
     c.shutdown()
     g.src.close()
     sv.close()
+
+
+def test_play_started_while_the_way_to_record_is_being_found(rig, app, monkeypatch):
+    c, g = rig
+    found = threading.Event()
+    monkeypatch.setattr(ctl_mod, "find_method", lambda *a: methods()[0] if found.wait(5) else None)
+    g.src.look()
+    g.go(*LOAD, *PLAY)
+    assert not c.recording and c.status("osu")[0] == "wait"
+    g.go(*BACK, *OUT, *LOAD, *PLAY)                                 # 그만두고 다른 판을 시작했다
+    found.set()
+    assert wait(app, lambda: c.recording) and len(FakeRecorder.made) == 1
 
 
 def test_osu_play_becomes_a_reel(rig, app, home, monkeypatch):

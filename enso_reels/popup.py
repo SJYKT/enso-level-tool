@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QRegion
 from PySide6.QtWidgets import QWidget
 
 from . import finder
@@ -40,7 +40,7 @@ class Popup(QWidget):
         super().__init__(None, kind.Tool | kind.FramelessWindowHint | kind.WindowStaysOnTopHint
                          | kind.WindowDoesNotAcceptFocus | kind.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.state, self.text, self.action, self.key = "", "", "", ""
         self._win: dict = {}                # osu! 의 창
         self._on, self._left = False, False
@@ -119,13 +119,21 @@ class Popup(QWidget):
         right, bottom = g.x() + (x + wide - g.x()) / k - 30 * u, g.y() + (y + high - g.y()) / k - 120 * u
         self.setGeometry(round(right - need), round(bottom - 62 * u), round(need), round(62 * u))
 
+    def resizeEvent(self, _e) -> None:
+        """모서리를 둥글게 오려 낸다. 반투명한 창으로 만들면 윈도우 10 에서는 녹화에서 뺄 수가 없다."""
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 15 * self._u, 15 * self._u)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
     def paintEvent(self, _e) -> None:
         u, r = self._u, QRectF(self.rect())
         p = QPainter(self)
+        p.fillRect(r, QColor(DARK))                                     # 오려 낸 가장자리는 계단져서 어두운 테두리로 가린다
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(ACCENT if self.action else CARD))
-        p.drawRoundedRect(r, 14 * u, 14 * u)
+        edge = max(1.5, 2 * u)
+        p.drawRoundedRect(r.adjusted(edge, edge, -edge, -edge), 13 * u, 13 * u)
         x = 24 * u
         if self.key and self.action:
             p.setFont(self._font(19))
