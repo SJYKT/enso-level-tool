@@ -14,14 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, mode: "", late: "" }
-          - { os: windows-2022, mode: "Borderless", late: "1" }
+          - { os: windows-2025, mode: "", late: "", scale: "1.5" }
+          - { os: windows-2022, mode: "Borderless", late: "1", scale: "" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       LZ_OUT: C:\lz\out
       LZ_MODE: ${{ matrix.mode }}
       LZ_LATE: ${{ matrix.late }}
+      LZ_SCALE: ${{ matrix.scale }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -61,20 +62,3 @@ jobs:
         with:
           name: osu-try-${{ matrix.os }}
           path: C:\lz\out
-
-  facts:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    env:
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r requirements-reels.txt
-      - run: python .github/osu_try/facts.py

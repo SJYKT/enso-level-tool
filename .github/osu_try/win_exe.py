@@ -2,6 +2,7 @@
 LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켜고, F7 은 다른 프로그램(여기)이 먼저 차지해 둔다."""
 import ctypes
 import os
+import re
 import subprocess
 import sys
 import time
@@ -69,6 +70,13 @@ def main():
     if LATE:
         check("F7 을 먼저 차지함", u.RegisterHotKey(None, 99, 0x4000, 0x76))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "ENSO_REELS"))}
+    user = r"C:\lz\상준 PC"                         # 한글과 빈칸이 든 사용자 폴더
+    mine = {"USERPROFILE": user, "LOCALAPPDATA": user + r"\AppData\Local"}
+    for d in (mine["LOCALAPPDATA"], user + r"\Videos"):
+        os.makedirs(d, exist_ok=True)
+    env.update(mine)
+    if os.environ.get("LZ_SCALE"):                  # 윈도우의 배율
+        env["QT_SCALE_FACTOR"] = os.environ["LZ_SCALE"]
     app = None
     if not LATE:
         app = subprocess.Popen([EXE, "--tray"], env=env)
@@ -78,6 +86,7 @@ def main():
     if LATE:
         time.sleep(5)
         app = subprocess.Popen([EXE], env=env)
+    os.environ.update(mine)
     t0 = time.perf_counter()
     say("osu!", game.pid, "프로그램", app.pid, "늦게 켬" if LATE else "")
     check("osu! 와 연결", until(lambda: "osu! 연결됨" in log(), 40), log()[-600:])
@@ -99,7 +108,11 @@ def main():
     check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
     time.sleep(1.5)
     w1, before = windows(app.pid), windows(game.pid)
+    check("노트의 숫자를 읽음", re.search(r"클리어: PP \d+, 판정 [1-9]", log()))
     check("작은 창이 보임", len(w1) == 1, w1)
+    r, o = w1[0][1], before[0][1]
+    high = (o[3] - o[1]) / 1080
+    check("작은 창의 자리", abs(o[2] - 30 * high - r[2]) < 3 and abs(o[3] - 120 * high - r[3]) < 3 and abs((r[3] - r[1]) - 62 * high) < 3, r, o)
     check("녹화와 사진에서는 빠짐", w1 and w1[0][3] == 0x11)
     check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
     shot("result", 480)
