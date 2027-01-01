@@ -1,0 +1,60 @@
+name: osu try (temporary)
+
+on:
+  push:
+    branches: [claude/project-thread-ulbnmu]
+    paths: [".github/osu_try/**", ".github/workflows/osu-try.yml"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  exe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, mode: "", late: "", scale: "1.5" }
+          - { os: windows-2022, mode: "Borderless", late: "1", scale: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      LZ_OUT: C:\lz\out
+      LZ_MODE: ${{ matrix.mode }}
+      LZ_LATE: ${{ matrix.late }}
+      LZ_SCALE: ${{ matrix.scale }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pillow
+      - name: ffmpeg
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/get_ffmpeg.ps1
+      - name: The very ZIP that build.yml made (run of 587085f)
+        uses: actions/download-artifact@v4
+        with:
+          name: ENSO-Reels-win64
+          path: zip
+          run-id: 53157246764
+          github-token: ${{ github.token }}
+      - name: osu!
+        shell: bash
+        run: |
+          ls zip "zip/ENSO Reels"
+          mkdir -p /c/lz/osu /c/lz/out
+          curl -fsSL --retry 3 -o /c/lz/osu.zip https://github.com/ppy/osu/releases/download/2026.1231.0-lazer/osulazer-2026.1231.0-lazer-full.nupkg
+          cd /c/lz/osu && /c/Windows/System32/tar.exe -xf ../osu.zip lib/app && ls lib/app | grep -iE '^osu'
+      - name: Try
+        shell: pwsh
+        run: python .github/osu_try/win_exe.py "C:\lz\osu\lib\app\osu!.exe" "zip\ENSO Reels\ENSO Reels.exe" ffmpeg
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osu-try-${{ matrix.os }}
+          path: C:\lz\out
