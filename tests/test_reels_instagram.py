@@ -444,8 +444,9 @@ def pages(*names):
                      for i, n in enumerate(names)] + [{"access_token": "EAAwithout_instagram_account"}]}
 
 
-def until(end):
-    return {"data": {"expires_at": end}}
+def until(**ends):
+    """토큰이 끝나는 때. 진짜 Meta 처럼 앱 개발자의 사용자 토큰으로 물어볼 때만 답한다 (페이지 토큰에는 안 적어 둔다)."""
+    return {"debug_token?input_token=" + {"user": USER_TOKEN, "page": PAGE_TOKEN}[k]: {"data": {"expires_at": v}} for k, v in ends.items()}
 
 
 def connect(graph, token=USER_TOKEN, wanted="", old=("", "")):
@@ -453,24 +454,27 @@ def connect(graph, token=USER_TOKEN, wanted="", old=("", "")):
 
 
 def test_long_user_token_becomes_a_page_token_that_never_ends():
-    graph = Graph(**{USER_TOKEN: {"me/accounts": pages("Owner.x"), "me/permissions": ALL, "debug_token": until(NOW + 60 * 86400)},
-                     PAGE_TOKEN: {"42?": {"id": "42"}, "debug_token": until(0)}})
+    graph = Graph(**{USER_TOKEN: {"me/accounts": pages("Owner.x"), "me/permissions": ALL, **until(user=NOW + 60 * 86400, page=0)},
+                     PAGE_TOKEN: {"42?": {"id": "42"}}})
     link = connect(graph, f"  {USER_TOKEN}\n")
     assert (link.user, link.name, link.token, link.until) == ("42", "owner.x", PAGE_TOKEN, 0)
     assert PAGE_TOKEN not in repr(link)
 
 
-@pytest.mark.parametrize("page,end", [({}, NOW + 60 * 86400), ({"42?": {"id": "42"}, "debug_token": until(0)}, NOW + 3600),
-                                      ({"42?": {"id": "42"}}, NOW + 60 * 86400)])
-def test_user_token_is_kept_when_the_page_token_is_no_better(page, end):
-    graph = Graph(**{USER_TOKEN: {"me/accounts": pages("owner"), "me/permissions": ALL, "debug_token": until(end)}, PAGE_TOKEN: page})
+@pytest.mark.parametrize("page,ends", [({}, {"user": NOW + 60 * 86400, "page": 0}),                     # 페이지 토큰으로는 계정이 안 보임
+                                       ({"42?": {"id": "42"}}, {"user": NOW + 3600, "page": 0}),        # 한 시간짜리에서 나온 것
+                                       ({"42?": {"id": "42"}}, {"user": NOW + 60 * 86400}),             # 언제 끝나는지 모름
+                                       ({"42?": {"id": "42"}}, {"user": NOW + 60 * 86400, "page": NOW + 86400})])
+def test_user_token_is_kept_when_the_page_token_is_no_better(page, ends):
+    graph, end = Graph(**{USER_TOKEN: {"me/accounts": pages("owner"), "me/permissions": ALL, **until(**ends)}, PAGE_TOKEN: page}), ends["user"]
     link = connect(graph, wanted="@Owner")
     assert (link.token, link.until) == (USER_TOKEN, end)
 
 
 def test_page_token_and_known_account():
-    page = Graph(**{PAGE_TOKEN: {"me?": {"id": "7", "instagram_business_account": {"id": "42", "username": "owner"}}, "debug_token": until(0)}})
-    assert connect(page, PAGE_TOKEN).until == 0
+    page = Graph(**{PAGE_TOKEN: {"me?": {"id": "7", "instagram_business_account": {"id": "42", "username": "owner"}}}})
+    link = connect(page, PAGE_TOKEN)
+    assert (link.user, link.token, link.until) == ("42", PAGE_TOKEN, -1)
     old = Graph(**{USER_TOKEN: {"me/accounts": {"data": []}, "me?": {"id": "1"}, "42?": {"id": "42", "username": "owner"}, "me/permissions": ALL}})
     link = connect(old, old=("42", "x"))
     assert (link.user, link.name, link.until) == ("42", "owner", -1)

@@ -20,7 +20,7 @@ def until_text(until: int, now: float | None = None) -> str:
     """토큰을 언제까지 쓸 수 있는지."""
     left = until - (time.time() if now is None else now)
     if until == 0:
-        return tr("토큰은 끝나지 않아요.")
+        return tr("토큰은 기간이 없어요. 막히면 그때 새로 넣으세요.")
     if until < 0:
         return ""
     if left <= 0:

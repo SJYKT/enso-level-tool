@@ -37,7 +37,7 @@ FAILED = "Instagram 전송이 실패했어요. MP4는 저장했어요."
 CREDENTIAL = "인스타 토큰이 없어요. '토큰 넣기'를 눌러 주세요."
 EXPIRED = "인스타 토큰이 끝났어요. '토큰 넣기'로 새 토큰을 넣어 주세요."
 WRONG_KIND = "이 토큰으로는 PC에 있는 영상을 못 올려요. Facebook 로그인으로 만든 토큰(EAA로 시작)이 필요해요."
-DENIED = "Meta가 요청을 거부했어요. 토큰, 앱 권한과 계정 상태를 확인해 주세요."
+DENIED = "Meta가 요청을 거부했어요. '토큰 넣기'로 새 토큰을 넣어 보고, 그래도 안 되면 앱 권한을 확인해 주세요."
 BLOCKED = "인스타그램이 이 계정의 게시를 막고 있어요. 인스타 앱에서 알림을 확인해 주세요."
 LIMIT = "게시 한도에 도달했어요. 나중에 다시 시도해 주세요."
 INVALID = "완성된 영상의 길이, 크기 또는 형식이 Instagram 조건에 맞지 않아요."
@@ -538,7 +538,7 @@ def connect(token: str, wanted: str = "", *, ask=None, credentials=None, now=tim
         if isinstance(page_token, str) and re.fullmatch(r"[!-~]{20,1280}", page_token) and (until == 0 or until > now() + 2 * 86400):
             page = _Session("", page_token, Event(), Diagnostic(), ask=ask)
             try:
-                if page.graph(f"{user}?fields=id").get("id") == user and _until(page, page_token) == 0:
+                if page.graph(f"{user}?fields=id").get("id") == user and _until(s, page_token) == 0:
                     token, until = page_token, 0
             except Refused:
                 pass
@@ -548,7 +548,7 @@ def connect(token: str, wanted: str = "", *, ask=None, credentials=None, now=tim
 
 
 def _until(s: _Session, token: str) -> int:
-    """토큰이 끝나는 때. 0 = 안 끝남, -1 = 모름."""
+    """토큰이 끝나는 때. 0 = 안 끝남, -1 = 모름. 앱 개발자의 사용자 토큰(s)으로만 물어볼 수 있다: 페이지 토큰은 자기 것도 못 본다."""
     try:
         end = s.graph("debug_token?input_token=" + quote(token, safe=""))["data"]["expires_at"]
     except (Refused, KeyError, TypeError):

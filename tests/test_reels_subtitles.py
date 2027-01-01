@@ -573,7 +573,7 @@ def test_token_dialog_keeps_only_a_checked_token(ctl, app, tmp_path, monkeypatch
 def test_until_text():
     from enso_reels.insta_dialog import until_text
     now = 1_800_000_000
-    assert until_text(0, now) == "토큰은 끝나지 않아요." and until_text(-1, now) == ""
+    assert until_text(0, now).startswith("토큰은 기간이 없어요.") and until_text(-1, now) == ""
     assert until_text(now - 5, now) == "토큰이 끝났어요. 새로 넣어 주세요."
     assert until_text(now + 5000, now).startswith("토큰이 1시간 뒤에 끝나요.")
     assert until_text(now + 60 * 86400, now).startswith("토큰은 2027-03-1")

@@ -81,7 +81,9 @@ TEXTS = {
     "게시를 중단했어요. MP4는 저장했어요.": ("Posting stopped. MP4 saved.", "Pengiriman dihentikan. MP4 disimpan."),
     "게시 결과를 확인하지 못했어요. 재시도 전에 Instagram에서 확인해 주세요.": ("Could not confirm publication. Check Instagram before retrying.", "Status kiriman belum pasti. Periksa Instagram sebelum mencoba lagi."),
     "Instagram 전송이 실패했어요. MP4는 저장했어요.": ("Instagram upload failed. MP4 saved.", "Gagal mengunggah ke Instagram. MP4 disimpan."),
-    "Meta가 요청을 거부했어요. 토큰, 앱 권한과 계정 상태를 확인해 주세요.": ("Meta denied the request. Check the token, permissions and account.", "Meta menolak permintaan. Periksa token, izin dan akun."),
+    "Meta가 요청을 거부했어요. '토큰 넣기'로 새 토큰을 넣어 보고, 그래도 안 되면 앱 권한을 확인해 주세요.": (
+        "Meta denied the request. Try a new token with “Add token”. If that doesn't help, check the app permissions.",
+        "Meta menolak permintaan. Coba token baru lewat “Isi token”. Jika tetap gagal, periksa izin aplikasi."),
     "게시 한도에 도달했어요. 나중에 다시 시도해 주세요.": ("Posting limit reached. Try again later.", "Batas kiriman tercapai. Coba lagi nanti."),
     "완성된 영상의 길이, 크기 또는 형식이 Instagram 조건에 맞지 않아요.": ("Check the video duration, size and format for Instagram.", "Periksa durasi, ukuran dan format video untuk Instagram."),
     "영상에 누락된 효과가 있어요. 저장한 MP4를 확인한 뒤 게시해 주세요.": ("Some effects are missing. Check the MP4 before posting.", "Beberapa efek hilang. Periksa MP4 sebelum mengirim."),
@@ -177,7 +179,9 @@ TEXTS = {
     "이 토큰에는 @{name} 계정이 없어요. 있는 계정: {all}": (
         "This token has no account @{name}. It has: {all}", "Token ini tidak punya akun @{name}. Yang ada: {all}"),
     "토큰에 권한이 빠졌어요: {names}": ("The token lacks permissions: {names}", "Token kurang izin: {names}"),
-    "토큰은 끝나지 않아요.": ("The token doesn't expire.", "Token tidak kedaluwarsa."),
+    "토큰은 기간이 없어요. 막히면 그때 새로 넣으세요.": (
+        "The token has no end date. Add a new one only if posting is refused.",
+        "Token ini tanpa batas waktu. Isi yang baru hanya jika kiriman ditolak."),
     "토큰이 끝났어요. 새로 넣어 주세요.": ("The token has expired. Add a new one.", "Token kedaluwarsa. Isi yang baru."),
     "토큰이 {n}시간 뒤에 끝나요. 60일로 늘린 것을 넣으면 오래 써요.": (
         "The token ends in {n} hours. A 60-day one lasts longer.", "Token habis dalam {n} jam. Yang 60 hari lebih awet."),
