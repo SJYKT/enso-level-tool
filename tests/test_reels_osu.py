@@ -5,6 +5,8 @@ import copy
 import gzip
 import json
 import os
+import pathlib
+import re
 import stat
 import sys
 import time
@@ -427,6 +429,21 @@ def test_program_works_without_tosu(app, home):
     t.start()
     assert wait(app, lambda: t.log) and "tosu 가 들어 있지 않음" in t.log[0]
     t.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="윈도우에서는 exe 의 selftest 가 진짜 tosu 로 본다")
+def test_tosu_that_comes_up_after_osu_has_closed_is_ended(fake_tosu, app, monkeypatch):
+    made, real = [], tosu._open
+    monkeypatch.setattr(tosu, "_open", lambda exe: (time.sleep(0.2), made.append(real(exe)), made[-1])[-1])
+    t = fake_tosu("ok")
+    t.stop()                                                # 켜는 사이에 osu! 를 껐다
+    assert wait(app, lambda: made and made[0].poll() is not None) and t._p is None and not t._socks
+
+
+def test_other_programs_are_not_started_with_qprocess():
+    """QProcess 는 윈도우에서 다른 스레드가 켜던 ffmpeg 의 통로까지 물려준다: 그 ffmpeg 를 기다리는 쪽이 영영 기다리게 된다."""
+    for f in pathlib.Path(tosu.__file__).parent.glob("*.py"):
+        assert not re.search(r"^[^#]*\bQProcess\(|import .*\bQProcess\b", f.read_text(encoding="utf-8"), re.M), f.name
 
 
 # ------------------------------------------------------------ 작은 창

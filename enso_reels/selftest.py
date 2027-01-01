@@ -195,7 +195,7 @@ def check_tosu(out) -> None:
     t.start()
     joined = QAbstractSocket.SocketState.ConnectedState
     assert _wait(app, lambda: t._socks and all(s.state() == joined for s, _url in t._socks), 60), t.log
-    p = finder.Running(t._p.processId(), "", 0.0)
+    p = finder.Running(t._p.pid, "", 0.0)
     out(f"tosu: {' / '.join(t.log)}")
     t.stop()
     assert finder.ended(p, 5), "tosu 가 안 꺼짐"

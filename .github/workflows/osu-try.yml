@@ -61,3 +61,20 @@ jobs:
         with:
           name: osu-try-${{ matrix.os }}
           path: C:\lz\out
+
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install PySide6-Essentials
+      - run: python .github/osu_try/facts.py
