@@ -1,5 +1,6 @@
 """만들어진 exe 를 그대로 진짜 osu! lazer 와 같이 돌려 본다 (잠깐 쓰는 것). win_exe.py osu!.exe "ENSO Reels.exe" ffmpeg폴더
-LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켜고, F7 은 다른 프로그램(여기)이 먼저 차지해 둔다."""
+LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켜고, F7 은 다른 프로그램(여기)이 먼저 차지해 둔다.
+LZ_QUICK=1 이면 첫 판은 건너뛰고 osu! 를 껐다 켜는 것만 본다."""
 import ctypes
 import os
 import re
@@ -13,7 +14,8 @@ from win_osu import check, key, mouse, say, shot, u, until
 
 EXE, FFMPEG = os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 LOG = os.path.join(os.environ["APPDATA"], "ENSO Reels", "log.txt")
-LATE = bool(os.environ.get("LZ_LATE"))
+LATE, QUICK = bool(os.environ.get("LZ_LATE")), bool(os.environ.get("LZ_QUICK"))
+FIRST = dict(os.environ)                            # osu! 는 늘 원래 사용자 폴더로 켠다
 ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 u.EnumWindows.argtypes = (ENUM, w.LPARAM)
 u.GetWindowDisplayAffinity.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
@@ -67,10 +69,75 @@ def play():
 
 def again(osz):
     """osu! 를 다시 켠다: 새 기록 파일이 생길 때까지 기다린다."""
-    before = t.osu_log()
+    before, mine = t.osu_log(), dict(os.environ)
+    os.environ.update(FIRST)
     game = t.start_osu(osz)
+    os.environ.update(mine)
     until(lambda: t.osu_log() != before, 60, 0.05)
     return game
+
+
+def first(app, game):
+    """첫 판: 녹화, 작은 창, 릴스."""
+    t.to_songs()
+    if t.bad:
+        return
+    check("클리어", play(), t.screen_line())
+    check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
+    time.sleep(1.5)
+    w1, before = windows(app.pid), windows(game.pid)
+    check("노트의 숫자를 읽음", re.search(r"클리어: PP \d+, 판정 [1-9]", log()))
+    check("작은 창이 보임", len(w1) == 1, w1)
+    r, o = w1[0][1], before[0][1]
+    high = (o[3] - o[1]) / 1080
+    check("작은 창의 자리", abs(o[2] - 30 * high - r[2]) < 3 and abs(o[3] - 120 * high - r[3]) < 3 and abs((r[3] - r[1]) - 62 * high) < 3, r, o)
+    check("녹화와 사진에서는 빠짐", w1 and w1[0][3] == 0x11)
+    check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
+    shot("result", 480)
+    check("저장", until(lambda: "저장:" in log(), 40), log()[-400:])
+    if LATE:
+        key("shift", True)
+        time.sleep(0.05)
+    key("f7")
+    if LATE:
+        key("shift", False)
+    check("릴스 완성", until(lambda: "릴스 완성" in log(), 150), log()[-500:])
+    check("작은 창이 그대로", len(windows(app.pid)) == 1, windows(app.pid))
+    check("osu! 창도 그대로", windows(game.pid) == before, before, windows(game.pid))
+
+
+def restart(app, game, osz):
+    """osu! 를 끄고 다시 켠다: 알아채고, 다시 연결되고, 또 녹화한다."""
+    plays = log().count("클리어: PP")
+    subprocess.run(["taskkill", "/pid", str(game.pid)], capture_output=True)
+    if not until(lambda: game.poll() is not None, 20):
+        game.kill()
+    check("osu! 를 끄면 알아챔", until(lambda: "osu! 연결 끊김" in log(), 10))
+    check("tosu 도 꺼짐", until(lambda: not tosu(), 5), tosu())
+    check("프로그램은 그대로 켜져 있음", app.poll() is None)
+
+    game = again(osz)                                # 다시 켜자마자 꺼졌다가 또 켜진다 (업데이트할 때처럼)
+    check("다시 연결", until(lambda: log().count("osu! 연결됨") == 2, 90, 0.02), log()[-300:])
+    game.kill()
+    game.wait()
+    game = again(osz)
+    check("또 연결", until(lambda: log().count("osu! 연결됨") == 3, 90), log()[-300:])
+    time.sleep(18)
+    check("tosu 는 하나", len(tosu()) == 1, tosu())
+    t.to_songs()
+    check("다시 켠 뒤에도 클리어", play(), t.screen_line())
+    check("다시 켠 뒤에도 숫자를 읽음", until(lambda: len(re.findall(r"클리어: PP \d+, 판정 [1-9]", log())) == plays + 1, 10), log()[-400:])
+    check("다시 켠 뒤에도 저장", until(lambda: log().count("저장:") == plays + 1, 40), log()[-400:])
+    check("작은 창도 다시 보임", len(windows(app.pid)) == 1, windows(app.pid))
+    made = log().count("릴스 완성")
+    for name in ("shift", "f7") if LATE else ("f7",):
+        key(name, True)
+        time.sleep(0.05)
+    for name in ("f7", "shift") if LATE else ("f7",):
+        key(name, False)
+    check("다시 켠 뒤에도 릴스 완성", until(lambda: log().count("릴스 완성") == made + 1, 150), log()[-400:])
+    game.kill()
+    check("tosu 가 안 남음", until(lambda: not tosu(), 10), tosu())
 
 
 def main():
@@ -109,53 +176,9 @@ def main():
         check("창을 닫아도 켜져 있음", app.poll() is None, windows(app.pid))
     time.sleep(14)                                   # tosu 는 osu! 가 켜지고 조금 뒤에 읽기 시작한다
     say("tosu", tosu())
-    t.to_songs()
-    if t.bad:
-        return
-    check("클리어", play(), t.screen_line())
-    check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
-    time.sleep(1.5)
-    w1, before = windows(app.pid), windows(game.pid)
-    check("노트의 숫자를 읽음", re.search(r"클리어: PP \d+, 판정 [1-9]", log()))
-    check("작은 창이 보임", len(w1) == 1, w1)
-    r, o = w1[0][1], before[0][1]
-    high = (o[3] - o[1]) / 1080
-    check("작은 창의 자리", abs(o[2] - 30 * high - r[2]) < 3 and abs(o[3] - 120 * high - r[3]) < 3 and abs((r[3] - r[1]) - 62 * high) < 3, r, o)
-    check("녹화와 사진에서는 빠짐", w1 and w1[0][3] == 0x11)
-    check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
-    shot("result", 480)
-    check("저장", until(lambda: "저장:" in log(), 40), log()[-400:])
-    if LATE:
-        key("shift", True)
-        time.sleep(0.05)
-    key("f7")
-    if LATE:
-        key("shift", False)
-    check("릴스 완성", until(lambda: "릴스 완성" in log(), 150), log()[-500:])
-    check("작은 창이 그대로", len(windows(app.pid)) == 1, windows(app.pid))
-    check("osu! 창도 그대로", windows(game.pid) == before, before, windows(game.pid))
-    subprocess.run(["taskkill", "/pid", str(game.pid)], capture_output=True)
-    if not until(lambda: game.poll() is not None, 20):
-        game.kill()
-    check("osu! 를 끄면 알아챔", until(lambda: "osu! 연결 끊김" in log(), 10))
-    check("tosu 도 꺼짐", until(lambda: not tosu(), 5), tosu())
-    check("프로그램은 그대로 켜져 있음", app.poll() is None)
-
-    game = again(osz)                                # 다시 켜자마자 꺼졌다가 또 켜진다 (업데이트할 때처럼)
-    check("다시 연결", until(lambda: log().count("osu! 연결됨") == 2, 90, 0.02), log()[-300:])
-    game.kill()
-    game.wait()
-    game = again(osz)
-    check("또 연결", until(lambda: log().count("osu! 연결됨") == 3, 90), log()[-300:])
-    time.sleep(18)
-    check("tosu 는 하나", len(tosu()) == 1, tosu())
-    t.to_songs()
-    check("다시 켠 뒤에도 클리어", play(), t.screen_line())
-    check("다시 켠 뒤에도 숫자를 읽음", until(lambda: len(re.findall(r"클리어: PP \d+, 판정 [1-9]", log())) == 2, 10), log()[-400:])
-    check("다시 켠 뒤에도 저장", until(lambda: log().count("저장:") == 2, 40), log()[-400:])
-    check("작은 창도 다시 보임", len(windows(app.pid)) == 1, windows(app.pid))
-    game.kill()
-    check("tosu 가 안 남음", until(lambda: not tosu(), 10), tosu())
+    if not QUICK:
+        first(app, game)
+    restart(app, game, osz)
     os.environ["PATH"] = FFMPEG + os.pathsep + os.environ["PATH"]
     print(log(), flush=True)
     app.kill()

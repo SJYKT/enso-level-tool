@@ -24,6 +24,7 @@ jobs:
       LZ_MODE: ${{ matrix.mode }}
       LZ_LATE: ${{ matrix.late }}
       LZ_SCALE: ${{ matrix.scale }}
+      LZ_QUICK: "1"
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
