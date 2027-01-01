@@ -292,7 +292,10 @@ def main():
     app = subprocess.Popen([sys.executable, os.path.join(HERE, "win_app.py"), "--tray"], env=env,
                            stdout=open(os.path.join(OUT, "app.out"), "wb"), stderr=subprocess.STDOUT)
     game = subprocess.Popen([OSU, osz], cwd=os.path.dirname(OSU), env={**os.environ, "OSU_EXTERNAL_UPDATE_PROVIDER": "1"})
-    say("osu!", game.pid, "프로그램", app.pid)
+    # 그래픽카드가 없어서 osu! 가 높은 우선순위로 CPU 를 다 써 버린다. 보통 PC 처럼 반은 남겨 둔다
+    n = os.cpu_count()
+    k32.SetProcessAffinityMask(w.HANDLE(int(game._handle)), ctypes.c_size_t((1 << max(1, n // 2)) - 1))
+    say("osu!", game.pid, "프로그램", app.pid, "CPU", n)
     check("메인 메뉴", until(lambda: "entered MainMenu" in osu_text(), 150, 1), screen_line())
     check("osu! 와 연결", until(lambda: said("osu! 연결됨"), 30), [r["d"] for r in rows if r["src"] == "log"])
     check("tosu 가 읽음", until(lambda: any(r["src"] == "state" for r in rows), 60), ask("osu.tosu.log[-12:]"))
