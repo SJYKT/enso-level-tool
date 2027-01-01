@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir -p /c/lz/osu /c/lz/out
           curl -fsSL --retry 3 -o /c/lz/osu.zip https://github.com/ppy/osu/releases/download/2026.1231.0-lazer/osulazer-2026.1231.0-lazer-full.nupkg
-          cd /c/lz/osu && unzip -q ../osu.zip 'lib/app/*' && ls lib/app | head -5
+          cd /c/lz/osu && /c/Windows/System32/tar.exe -xf ../osu.zip lib/app && ls lib/app | grep -iE '^osu'
       - name: Try
         shell: pwsh
         run: python .github/osu_try/win_osu.py "C:\lz\osu\lib\app\osu!.exe" tosu\tosu.exe
