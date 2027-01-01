@@ -212,6 +212,10 @@ class SubtitleBox(QWidget):
         for w in (self.saved, self.load_btn, self.drop_btn):
             w.setEnabled(bool(names))
 
+    def showEvent(self, e) -> None:  # noqa: N802
+        self._templates(self.saved.currentText())       # 그새 다른 편집 창에서 저장한 것
+        super().showEvent(e)
+
     def _unsaved(self) -> bool:
         """지금 적은 자막이 어느 템플릿에도 없는 것인지. 날수만 다르면 같은 것으로 본다."""
         def plain(texts):
@@ -499,19 +503,20 @@ class PostBox(QWidget):
         self.token_state.setVisible(bool(text))
 
     def account(self):
-        return account_name(self.target.text()) if self.send.isChecked() else ""
+        return account_name(self.target.text())
 
     def remember(self):
         """다음에 또 안 적게 아이디를 적어 둔다. 바로 게시는 그때마다 다시 켠다."""
-        self.settings.insta = account_name(self.target.text()) or self.settings.insta
+        self.settings.insta = self.account() or self.settings.insta
         self.settings.insta_link = self.link.isChecked()
 
-    def check(self, seconds):
-        error = self.edit.post.error()
-        if self.send.isChecked() and not error:
+    def check(self, seconds, sending=None):
+        """올릴 수 있는지. sending = 올리려는지 (None 이면 '바로 게시'를 켰는지)."""
+        sending, error = self.send.isChecked() if sending is None else sending, self.edit.post.error()
+        if sending and not error:
             if not self.account():
                 error = "게시할 Instagram 아이디를 확인해 주세요."
             elif not 3 <= seconds <= 900:
                 error = "게시할 영상은 3초 이상, 15분 이하여야 해요."
         self.warning.setText(tr(error))
-        return not self.send.isChecked() or not error
+        return not sending or not error

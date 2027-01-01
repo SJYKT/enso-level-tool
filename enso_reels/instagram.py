@@ -358,6 +358,7 @@ class _Session:
     def by_link(self, share, video: str, caption: str, live: list[str]) -> str:
         """잠깐 여는 주소를 알려 주고 Instagram 이 받아 가게 한다. 앞에 올린 것이 그새 다 되면 그것을 쓴다."""
         d = self.diag
+        self.say("임시 주소로 다시 올리는 중…")
         try:
             with share(video, self.stop) as url:
                 for _ in range(2):
@@ -381,8 +382,9 @@ class _Session:
         return ""
 
     def send(self, container: str) -> str:
-        """게시한다. 답을 못 받으면 다시 보내지 않고 올라갔는지만 물어본다."""
-        d = self.diag
+        """게시한다. 답이 확실하지 않으면 다시 보내지 않고 올라갔는지만 물어본다.
+        빈 글자 = 끝까지 준비가 안 됐다는 답뿐이라 게시되지 않은 것이 분명함."""
+        d, refused = self.diag, None
         d.begin("최종 게시")
         self.check()
         d.attempted = self.sent = True
@@ -390,27 +392,35 @@ class _Session:
             try:
                 if _id(self.graph(f"{self.user}/media_publish", {"creation_id": container}).get("id")):
                     return SUCCESS
-            except Refused:
+            except Refused as e:
                 if d.subcode == NOT_READY:
                     self.stop.wait(STEP)
                     continue
-                d.note()
                 if d.status < 500 and d.code is not None:
-                    raise
+                    refused = e
+                else:
+                    d.note()
             except LOST as e:
                 d.reason = type(e).__name__
                 d.note()
             break
-        else:                       # 끝까지 준비가 안 됐다는 답뿐: 게시되지 않았다
+        else:
             d.note()
-            return STUCK
-        for _ in range(6):
-            try:
-                if self.look(container) == SENT:
-                    return SUCCESS
-            except (Refused, *LOST):
-                pass
-            self.stop.wait(STEP)
+            d.attempted = self.sent = False
+            return ""
+        self.diag = Diagnostic()        # 물어보다 막혀도 위에서 적은 까닭이 남게
+        try:
+            for _ in range(3 if refused else 6):        # 거절이라고 답하고도 올라간 때가 있다
+                try:
+                    if self.look(container) == SENT:
+                        return SUCCESS
+                except (Refused, *LOST):
+                    pass
+                self.stop.wait(STEP)
+        finally:
+            self.diag = d
+        if refused:
+            raise refused
         return UNKNOWN
 
 
@@ -448,16 +458,16 @@ def publish(made, post: Post, target: str, stop: Event, *, ask=None, credentials
         s.account(target)
         s.quota()
         live: list[str] = []        # 아직 처리되고 있을 수 있는 것들. 먼저 다 된 것 하나만 게시한다
-        done = s.direct(made.video, post.caption, live, 60)
-        if not done and share is not None:
-            s.say("임시 주소로 다시 올리는 중…")
-            done = s.by_link(share, made.video, post.caption, live)
-        if not done:
-            done = s.direct(made.video, post.caption, live, 240)
-        if not done:
-            return STUCK
-        s.say("게시하는 중…")
-        return s.send(done)
+        ways = [lambda: s.direct(made.video, post.caption, live, 60), lambda: s.direct(made.video, post.caption, live, 240)]
+        if share is not None:
+            ways.insert(1, lambda: s.by_link(share, made.video, post.caption, live))
+        for way in ways:
+            if done := way():
+                s.say("게시하는 중…")
+                if result := s.send(done):
+                    return result
+                live.remove(done)
+        return STUCK
     except Refused as e:
         if s is not None and e.args[0] not in (CANCELLED, OTHER):
             diag.note()

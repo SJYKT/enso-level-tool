@@ -35,6 +35,7 @@ class TokenDialog(QDialog):
         super().__init__(parent)
         self.ctl, self.name = ctl, name
         self.link: instagram.Link | None = None         # 저장한 것
+        self.over = False
         self.setWindowTitle(tr("인스타 토큰"))
         self.setMinimumWidth(460)
         v = QVBoxLayout(self)
@@ -70,24 +71,32 @@ class TokenDialog(QDialog):
         self.token.setEnabled(False)
         say(self.state, "확인하는 중…")
 
-        def work():
-            """(확인한 것, 못 쓰는 까닭). 예외를 밖으로 내보내지 않는다: 스택이 기록에 남는다."""
-            try:
-                link = instagram.connect(token, name)
-                instagram.keep(link)
-                return link, ""
-            except instagram.Refused as e:
-                return None, e.args[0]
-            except Exception as e:  # noqa: BLE001
-                return None, f"{tr('저장하지 못했어요.')} ({type(e).__name__})"
-        self.ctl.aside(work, self._done)
+        self.ctl.aside(lambda: _try(lambda: instagram.connect(token, name)), self._checked)
 
-    def _done(self, got, _err) -> None:
-        link, why = got or (None, "저장하지 못했어요.")
+    def done(self, r) -> None:
+        self.over = True
+        super().done(r)
+
+    def _checked(self, got, _err) -> None:
+        if self.over:                       # 확인하는 사이에 취소했다
+            return
+        link, why = got
         if link is not None:
+            _, why = _try(lambda: instagram.keep(link))
+        if not why:
             self.link = link
             self.accept()
             return
         self.token.setEnabled(True)
         self._typed()
         self.state.setText(tr(why))
+
+
+def _try(work):
+    """(결과, 안 되는 까닭). 예외를 밖으로 내보내지 않는다: 스택이 기록에 남는다."""
+    try:
+        return work(), ""
+    except instagram.Refused as e:
+        return None, e.args[0]
+    except Exception as e:  # noqa: BLE001
+        return None, f"{tr('저장하지 못했어요.')} ({type(e).__name__})"

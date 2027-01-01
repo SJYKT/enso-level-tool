@@ -151,7 +151,13 @@ class PlayRow(QWidget):
         m = QMenu(self)
         m.addAction(tr("릴스로 다시 제작"), lambda: self.win.ctl.make(self.play))
         m.addAction(tr("녹화 원본 폴더 열기"), lambda: open_path(self.play.dir))
+        m.addSeparator()
+        m.addAction(tr("녹화 지우기"), self._delete).setEnabled(not self.win.ctl.using(self.play))
         m.exec(e.globalPos())
+
+    def _delete(self) -> None:
+        if ask(self.win, tr("'{name}' 녹화를 지울까요? 만든 릴스는 남아요.", name=self.play.title), tr("삭제"), tr("취소")):
+            self.win.ctl.delete(self.play)
 
 
 class MainWindow(QWidget):

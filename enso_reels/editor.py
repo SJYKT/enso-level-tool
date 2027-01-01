@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 from dataclasses import replace
+from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
@@ -22,7 +24,7 @@ from .reel_controls import PostBox, SubtitleBox
 from .reel_text import SAMPLE, Subtitle
 from .render import MAX_SECONDS
 from .timeline import Timeline, envelope
-from .ui import BackdropBox, Elided, RearBox, Swatch, app_icon, button, card, clock_text, label, say, slider
+from .ui import BackdropBox, Elided, RearBox, Swatch, app_icon, ask, button, card, clock_text, label, say, slider, tell
 
 STATS = ("dp", "acc", "combo")
 ACROSS = 7              # 한 줄에 놓는 색 수
@@ -277,6 +279,8 @@ class Editor(QWidget):
         v.addWidget(self.pub_status)
         self.make_btn = button("", self._make, "primary")
         v.addWidget(self.make_btn)
+        self.post_btn = button("만든 릴스 인스타에 올리기", self._post_made, tip="다시 만들지 않고, 만들어 둔 영상을 그대로 올려요")
+        v.addWidget(self.post_btn)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(8)
@@ -622,15 +626,33 @@ class Editor(QWidget):
             self.pages.currentWidget().ensureWidgetVisible(self.subs.warning)
             return
         if not self.post.check(n):
-            self._tab(2)
-            self.pages.currentWidget().ensureWidgetVisible(self.post.warning)
+            self._show_post_warning()
             return
         self.ctl.settings.used_template(self.edit.template, self.edit.subtitles, self.play.id)
         self._remember()
         snapshot = copy.deepcopy(self.edit)
-        snapshot.publish_to = self.post.account()
+        snapshot.publish_to = self.post.account() if self.post.send.isChecked() else ""
         self.post.send.setChecked(False)
         self.ctl.make(self.play, snapshot, copy.deepcopy(self.lay))
+
+    def _show_post_warning(self) -> None:
+        self._tab(2)
+        self.pages.currentWidget().ensureWidgetVisible(self.post.warning)
+
+    def _post_made(self) -> None:
+        """만들어 둔 영상을 그대로 올린다. 되돌릴 수 없으니 누를 때마다 물어본다."""
+        if not self.post.check(MAX_SECONDS, sending=True):
+            self._show_post_warning()
+            return
+        when = datetime.fromtimestamp(os.path.getmtime(self.play.made))
+        if not ask(self, tr("{time}에 만든 영상을 @{name} 계정에 올릴까요?\n그 뒤에 고친 것은 안 들어가요.",
+                            time=f"{when:%m-%d %H:%M}", name=self.post.account()), tr("올리기"), tr("취소")):
+            return
+        self._remember()
+        snapshot = copy.deepcopy(self.edit)
+        snapshot.publish_to = self.post.account()
+        if not self.ctl.post_made(self.play, snapshot):
+            tell(self, tr("만든 영상이 폴더에 없어요. 다시 제작해 주세요."), False)
 
     def _make_state(self, play_id: str) -> None:
         if play_id != self.play.id:
@@ -645,7 +667,10 @@ class Editor(QWidget):
         detail = (st or {}).get("publication_detail", "")
         self.pub_status.setText(tr(message) + ("\n" + detail if detail else ""))
         self.bar.setVisible(working)
-        self.after.setVisible(state in ("done", "publishing"))
+        made = not working and os.path.isdir(self.play.made)
+        self.after.setVisible(made)
+        self.post_btn.setVisible(made)
+        self.post_btn.setEnabled(state != "publishing")
         if working:
             self.bar.setValue(int(st["p"] * 100))
             self.make_btn.setText(tr("만드는 중… {n}%  (누르면 취소)", n=int(st["p"] * 100)))

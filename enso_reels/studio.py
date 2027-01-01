@@ -32,10 +32,10 @@ def look(settings: Settings, store: Store) -> dict:
 
 
 def waiting(settings: Settings, store: Store) -> list[str]:
-    """아직 안 가져온 녹화. 가져와도 곧 지워질 오래된 것은 뺀다 (Settings.keep)."""
-    ours = {os.path.basename(p.dir) for p in store.all()}
-    new = {os.path.basename(p.dir) for p in Store(os.path.join(root(), "recordings")).all()} - ours - set(settings.studio)
-    return [n for n in sorted(new | ours, reverse=True)[:settings.keep] if n in new]
+    """아직 안 가져온 녹화, 최근 것부터. 여기서 녹화한 것과 따로 Settings.keep 개까지 둔다."""
+    ours, taken = {os.path.basename(p.dir) for p in store.all()}, set(settings.studio)
+    new = {os.path.basename(p.dir) for p in Store(os.path.join(root(), "recordings")).all()} - ours - taken
+    return sorted(new, reverse=True)[:max(0, settings.keep - len(ours & taken))]
 
 
 def copy(name: str, store: Store, spare: int) -> None:

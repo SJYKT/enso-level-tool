@@ -55,8 +55,9 @@ class Settings:
         for k, v in data.items():
             if k in cls.__dataclass_fields__:
                 setattr(s, k, v)
-        s.templates = [t for t in s.templates if isinstance(t, dict) and isinstance(t.get("name"), str)
-                       and isinstance(t.get("cues"), list)] if isinstance(s.templates, list) else []
+        kinds = {"name": str, "play": str, "days": dict, "cues": list}
+        s.templates = [t for t in s.templates if isinstance(t, dict) and all(isinstance(t.get(k), v) for k, v in kinds.items())
+                       and all(type(n) is int for n in t["days"].values())] if isinstance(s.templates, list) else []
         s.tags = s.tags if isinstance(s.tags, dict) else {}
         return s
 
@@ -104,7 +105,7 @@ class Settings:
 
     def keep_template(self, name: str, cues: list[Subtitle], play: str) -> None:
         """같은 이름이 있으면 바꾼다."""
-        self._first(template(name, cues, play))
+        self._first(template(name, cues, play, self.template(name)))
 
     def drop_template(self, name: str) -> None:
         self.templates = [t for t in self.templates if t["name"] != name]

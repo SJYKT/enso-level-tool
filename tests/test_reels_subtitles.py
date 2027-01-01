@@ -18,7 +18,7 @@ from enso_reels.layout import BASIC, FILL, H, W, Layout
 from enso_reels.play import Edit, FPS, OSU, Play, frame_counts
 from enso_reels.player import Player
 from enso_reels.reel_controls import PostBox, SubtitleBox
-from enso_reels.reel_text import Post, Subtitle, day
+from enso_reels.reel_text import Post, Subtitle, day, from_template
 from enso_reels.render import Job, grab_frame
 from enso_reels.selftest import fake_play
 from enso_reels.settings import Settings
@@ -475,6 +475,47 @@ def test_publishing_is_told_and_logged(ctl, app, tmp_path, monkeypatch, link):
     assert notes == [("Instagram 자동 게시", instagram.STUCK)]
 
 
+def test_finished_reel_is_posted_without_making_it_again(ctl, app, tmp_path, monkeypatch):
+    p = fake_play(str(tmp_path), 3.5, "320x180")
+    (tmp_path / "made").mkdir()
+    video = tmp_path / "made" / "릴스.mp4"
+    video.write_bytes(Path(p.video_path).read_bytes())
+    p.made = str(video.parent)
+    asked, answer, sent, told = [], [False], [], []
+    monkeypatch.setattr(editor, "ask", lambda _w, text, *a: asked.append(text) or answer[0])
+    monkeypatch.setattr(editor, "tell", lambda _w, text, ok: told.append(text))
+    monkeypatch.setattr(ctl, "make", lambda *a: pytest.fail("다시 만들면 안 됨"))
+
+    def publish(made, post, target, stop, **kw):
+        sent.append((made.video, round(made.seconds, 1), made.note, post.caption, target))
+        return instagram.EXPIRED if len(sent) == 1 else instagram.SUCCESS
+    monkeypatch.setattr(instagram, "publish", publish)
+    ed = editor.Editor(ctl, p)
+    try:
+        ed.show()
+        assert ed.post_btn.isVisible()                  # 전에 만들어 둔 것도
+        ed.post_btn.click()
+        assert ed.pages.currentIndex() == 2 and ed.post.warning.text() and not asked
+        ed.post.target.setText("@owner")
+        ed.post.title.setText("제목")
+        ed.post_btn.click()
+        assert len(asked) == 1 and "@owner" in asked[0] and not sent
+        answer[0] = True
+        for result in (instagram.EXPIRED, instagram.SUCCESS):
+            ed.post_btn.click()
+            assert not ed.post_btn.isEnabled() and ed.ctl.jobs[p.id]["state"] == "publishing"
+            assert not ctl.post_made(p, ed.edit)        # 올리는 중에 또 올리지 않는다
+            assert wait(app, lambda: ed.post_btn.isEnabled()) and ed.pub_status.text() == result
+        assert sent == [(str(video), 3.5, "", "제목", "owner")] * 2 and not ed.post.send.isChecked()
+        assert not Edit.of(Play.load(p.dir)).publish_to
+        video.unlink()
+        ed.post_btn.click()
+        assert told == ["만든 영상이 폴더에 없어요. 다시 제작해 주세요."] and len(sent) == 2
+    finally:
+        ed.close()
+        app.processEvents()
+
+
 # ------------------------------------------------------------ 토큰 넣는 창
 def test_token_dialog_keeps_only_a_checked_token(ctl, app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QLineEdit
@@ -502,7 +543,22 @@ def test_token_dialog_keeps_only_a_checked_token(ctl, app, tmp_path, monkeypatch
     d.ok.click()
     assert wait(app, lambda: d.result() == d.DialogCode.Accepted)
     assert kept == [d.link] and asked[-1] == ("good", "owner")
-    assert "secret" not in str(ctl.log_lines)
+    d.deleteLater()
+
+    late = insta_dialog.TokenDialog(ctl, "owner")               # 확인하는 사이에 취소하면 저장하지 않는다
+    late.token.setText("good")
+    late.ok.click()
+    late.reject()
+    late.deleteLater()
+    assert wait(app, lambda: len(asked) == 4)
+    for _ in range(20):
+        app.processEvents()
+    monkeypatch.setattr(instagram, "keep", lambda link: 1 / 0)
+    d = insta_dialog.TokenDialog(ctl, "owner")
+    d.token.setText("good")
+    d.ok.click()
+    assert wait(app, lambda: d.ok.isEnabled()) and d.state.text() == "저장하지 못했어요. (ZeroDivisionError)" and d.link is None
+    assert len(kept) == 1 and "secret" not in str(ctl.log_lines) and "Traceback" not in str(ctl.log_lines)
     d.deleteLater()
 
     box = PostBox(Edit.of(Play(dir=str(tmp_path), duration=4)), "", ctl)
@@ -558,7 +614,7 @@ def test_subtitle_template_is_saved_loaded_and_counts_days(ctl, app, tmp_path, m
     assert box.pick.count() == 2 and box.text.toPlainText() == cues[0].text
     assert box.text.textCursor().selectedText() == "2"          # 바로 고쳐 적게
     box.load_btn.click()
-    assert not asked and day(cues[0]) == 2                      # 또 눌러도 더 늘지 않는다
+    assert not asked and day(cues) == 2                         # 또 눌러도 더 늘지 않는다
 
     box.text.setPlainText(cues[0].text.replace("Day 2", "Day 7"))
     play.edit = edit.saved(play)
@@ -567,7 +623,10 @@ def test_subtitle_template_is_saved_loaded_and_counts_days(ctl, app, tmp_path, m
     ctl.settings.used_template(edit.template, edit.subtitles, play.id)      # 그 판의 릴스를 만들었다
     _, edit, box = make_box(ctl, tmp_path, "third")
     box.load_btn.click()
-    assert day(edit.subtitles[0]) == 8
+    assert day(edit.subtitles) == 8
+    ctl.settings.used_template(edit.template, edit.subtitles, "third")
+    ctl.settings.used_template(edit.template, [Subtitle("Day 1")], "first")     # 전에 만든 것을 다시 만들어도
+    assert [day(from_template(ctl.settings.templates[0], x)) for x in ("first", "second", "third", "new")] == [1, 7, 8, 9]
 
     answer[0] = False                                   # 따로 적어 둔 글이 있으면 물어본다
     _, edit, box = make_box(ctl, tmp_path, "fourth", "내가 새로 쓴 글")
@@ -575,10 +634,12 @@ def test_subtitle_template_is_saved_loaded_and_counts_days(ctl, app, tmp_path, m
     assert len(asked) == 1 and edit.subtitles[0].text == "내가 새로 쓴 글" and not edit.template
     answer[0] = True
     box.load_btn.click()
-    assert day(edit.subtitles[0]) == 8
+    assert day(edit.subtitles) == 9
+    ctl.settings.used_template(edit.template, [Subtitle("Day 1")], "fourth")    # 새로 세기 시작하면 거기서부터
+    assert day(from_template(ctl.settings.templates[0], "new")) == 2
     box._drop()
     assert not ctl.settings.templates and not box.saved.isEnabled() and not Settings.load().templates
-    assert day(edit.subtitles[0]) == 8                  # 지금 편집하던 글은 남는다
+    assert day(edit.subtitles) == 9                     # 지금 편집하던 글은 남는다
 
 
 def test_templates_same_name_is_replaced_and_latest_comes_first(ctl, app, tmp_path, monkeypatch):
@@ -623,9 +684,9 @@ def test_broken_saved_settings_are_ignored():
     import os
     from enso_reels import paths
     os.makedirs(paths.config_dir(), exist_ok=True)
-    good = {"name": "a", "play": "", "cues": [{"text": "b"}]}
+    good = {"name": "a", "play": "", "days": {"x": 1}, "cues": [{"text": "b"}]}
     with open(os.path.join(paths.config_dir(), "settings.json"), "w", encoding="utf-8") as f:
-        json.dump({"templates": [good, 5, {"name": 3, "cues": []}, {"name": "x"}], "tags": {"그림": ["a", 5]}}, f)
+        json.dump({"templates": [good, 5, {**good, "name": 3}, {**good, "days": {"x": "1"}}, {"name": "x"}], "tags": {"그림": ["a", 5]}}, f)
     assert S.load().templates == [good]
     assert PostBox(Edit.of(Play(duration=4)), "", SimpleNamespace(settings=S.load())).groups["그림"].own == ["a"]
 
@@ -699,7 +760,10 @@ def test_look_used_here_later_is_kept(app, home, old, kept):
     Play(id=folder.name, dir=str(folder), duration=9).save()
     c = kept()
     assert c.settings.layout == {"dim": 55} and not c.settings.studio
-    assert wait(app, lambda: len(c.store.all()) == 5)
+    assert wait(app, lambda: len(c.settings.studio) == 5)
+    c.settings.keep = 3
+    c.store.prune(3, (), c.settings.studio)                                 # 여기서 녹화한 것과 따로 센다
+    assert [p.id[-5] for p in c.store.all()] == ["0", "5", "3", "2"] and c.store.all()[0].id == folder.name
 
 
 def test_studio_copy_that_fails_leaves_nothing_behind(app, home, old, kept, monkeypatch):
@@ -715,3 +779,23 @@ def test_nothing_to_take_over(app, home, kept):
     c = kept()
     app.processEvents()
     assert not c.settings.studio and not c.store.all() and not c.log_lines
+
+
+def test_recording_can_be_deleted(app, home, old, kept, monkeypatch):
+    from enso_reels import window
+    c = kept()
+    assert wait(app, lambda: len(c.store.all()) == 5 and len(c.settings.studio) == 6)
+    asked, answer, changed = [], [False], []
+    monkeypatch.setattr(window, "ask", lambda _w, text, *a: asked.append(text) or answer[0])
+    c.plays_changed.connect(lambda: changed.append(1))
+    p = c.store.all()[0]
+    row = window.PlayRow(SimpleNamespace(ctl=c, open_editor=None), p)
+    row._delete()
+    answer[0] = True
+    c.busy.add(p.dir)                       # 편집 창이 열려 있으면 안 지운다
+    row._delete()
+    assert Path(p.dir).is_dir() and len(asked) == 2 and not changed
+    c.busy.clear()
+    row._delete()
+    assert not Path(p.dir).exists() and changed == [1] and len(c.store.all()) == 4
+    row.deleteLater()

@@ -48,7 +48,13 @@ def fake(tmp_path, monkeypatch):
     put.count = tmp_path / "count"
     put.started = []
     real = tunnel.subprocess.Popen
-    monkeypatch.setattr(tunnel.subprocess, "Popen", lambda *a, **kw: put.started.append(real(*a, **kw)) or put.started[-1])
+
+    def popen(args, **kw):
+        p = real(args, **kw)
+        if args[0] == str(tmp_path / "cloudflared"):        # 앞선 시험이 뒤에서 마저 켜는 것은 빼고
+            put.started.append(p)
+        return p
+    monkeypatch.setattr(tunnel.subprocess, "Popen", popen)
     return put
 
 

@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from enso_tool import media
+
 from . import audio, finder, instagram, link, osu_web, paths, studio, tunnel
 from .lang import tr
 from .layout import PAGE, Layout
@@ -175,6 +177,8 @@ class Controller(QObject):
         def run():
             try:
                 res, err = work(), None
+            except Cancelled as e:
+                res, err = None, e
             except Exception as e:  # noqa: BLE001
                 res, err = None, e
                 self.log("".join(traceback.format_exception(e))[-1500:])
@@ -499,7 +503,7 @@ class Controller(QObject):
                     self._was_silent(take)
                 if take.black:
                     self._was_black()
-                self.store.prune(self.settings.keep, self._in_use() | {take.folder})
+                self.store.prune(self.settings.keep, self._in_use() | {take.folder}, self.settings.studio)
                 if play.game == OSU:
                     self.complete(play)
                 if take.want_make:
@@ -523,6 +527,16 @@ class Controller(QObject):
         if not self.settings.screen_capture:
             self.settings.screen_capture = True
             self.find_again()
+
+    def delete(self, play: Play) -> None:
+        """녹화를 지운다. 만든 릴스는 다른 폴더에 있어서 남는다."""
+        if not self.using(play):
+            self.store.delete(play.dir)
+            self.plays_changed.emit()
+
+    def using(self, play: Play) -> bool:
+        """편집하거나 만들거나 올리는 중인지."""
+        return play.dir in self._in_use() or play.id in self._publishing
 
     def _in_use(self) -> set[str]:
         out = set(self.busy) | {p.dir for p, _, _ in self._queue}
@@ -625,6 +639,18 @@ class Controller(QObject):
     def _note_page(self, errors: list[str]) -> None:
         for e in errors:
             self.log(f"osu! 누리집에서 못 받음: {e}")
+
+    def post_made(self, play: Play, edit: Edit) -> bool:
+        """만들어 둔 릴스를 다시 만들지 않고 그대로 올린다. 영상이 없으면 False."""
+        st = self.jobs.get(play.id)
+        videos = [f for f in os.listdir(play.made) if f.endswith(".mp4")] if os.path.isdir(play.made) else []
+        if self._closing or not videos or st and st["state"] in ("wait", "work", "publishing"):
+            return False
+        video = os.path.join(play.made, videos[0])
+        st = self.jobs[play.id] = {"p": 1.0, "state": "done", "error": "", "folder": play.made}
+        self._publish(play, st, Made(play.made, video, "", "", media.probe(video).duration_ms / 1000), edit)
+        self._make_state(play)
+        return True
 
     def _publish(self, play, st, made, edit):
         """제작이 끝난 바로 그 MP4만 전송한다. 게시 실패와 로컬 제작 성공은 별개다."""

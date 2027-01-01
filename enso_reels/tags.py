@@ -99,7 +99,7 @@ class Chip(QPushButton):
             return
         menu = QMenu(self)
         out = menu.addAction(tr("목록에서 빼기"))
-        if menu.exec(e.globalPos()) is out:
+        if menu.exec(e.globalPos()) == out:
             self.dropped.emit(self)
         menu.deleteLater()
 

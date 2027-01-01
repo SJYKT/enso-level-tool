@@ -262,16 +262,27 @@ def test_publish_is_repeated_only_when_meta_says_it_was_too_early(s):
     early = (400, {"error": {"code": 9007, "error_subcode": ig.NOT_READY, "message": "Media ID is not available"}})
     s.meta.publishes = [early, early, {"id": "84"}]
     assert s.run() == ig.SUCCESS and published(s) == ["600"] * 3
-    s.meta.publishes, s.meta.states = [early], [[DONE]] * 2
+
+
+def test_container_that_never_gets_ready_to_publish_is_replaced(s):
+    early = (400, {"error": {"code": 9007, "error_subcode": ig.NOT_READY, "message": "Media ID is not available"}})
+    s.meta.uploads, s.meta.states, s.meta.publishes = [TIMED_OUT], [[DONE], [DONE]], [early] * 6 + [{"id": "84"}]
+    assert s.run() == ig.SUCCESS and published(s) == ["600"] * 6 + ["601"]
+    s.meta.publishes, s.meta.states = [early], [[DONE]] * 3
     s.meta.calls.clear()
-    assert s.run() == ig.STUCK and published(s) == ["600"] * 6
+    assert s.run(link=False) == ig.STUCK and published(s) == ["600"] * 6 + ["601"] * 6 and not s.diag.attempted
+    assert s.diag.text() == "막힌 곳  최종 게시 · HTTP 400 · 9007/2207027\nMedia ID is not available"
 
 
-def test_refused_publish_is_told(s):
+@pytest.mark.parametrize("went", [True, False])
+def test_refused_publish_is_told_unless_it_went_through(s, went):
     s.meta.publishes = [(403, {"error": {"code": 4, "error_subcode": 2207051, "message": "Application request limit reached",
                                          "error_user_msg": "We restrict certain activity to protect our community."}})]
-    assert s.run() == ig.BLOCKED and len(published(s)) == 1
-    assert s.diag.text() == "막힌 곳  최종 게시 · HTTP 403 · 4/2207051\nWe restrict certain activity to protect our community."
+    s.meta.states = [[DONE, GOING, {"status_code": "PUBLISHED"} if went else DONE]]
+    assert s.run() == (ig.SUCCESS if went else ig.BLOCKED) and len(published(s)) == 1
+    if not went:
+        assert s.diag.text() == "막힌 곳  최종 게시 · HTTP 403 · 4/2207051\nWe restrict certain activity to protect our community."
+        assert s.diag.trail == ["최종 게시 · HTTP 403 · 4/2207051: We restrict certain activity to protect our community."]
 
 
 def test_already_published_is_not_sent_again(s):

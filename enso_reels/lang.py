@@ -148,6 +148,16 @@ TEXTS = {
         "Instagram could not process the video. Post the MP4 from the folder yourself.",
         "Instagram gagal memproses video. Kirim sendiri MP4 dari folder."),
 
+    "만든 릴스 인스타에 올리기": ("Post the finished reel", "Kirim reel yang sudah jadi"),
+    "다시 만들지 않고, 만들어 둔 영상을 그대로 올려요": (
+        "Posts the video you already made, without making it again", "Mengirim video yang sudah dibuat, tanpa membuat ulang"),
+    "{time}에 만든 영상을 @{name} 계정에 올릴까요?\n그 뒤에 고친 것은 안 들어가요.": (
+        "Post the video made at {time} to @{name}?\nChanges made after that are not included.",
+        "Kirim video yang dibuat {time} ke @{name}?\nPerubahan sesudahnya tidak ikut."),
+    "올리기": ("Post", "Kirim"),
+    "만든 영상이 폴더에 없어요. 다시 제작해 주세요.": (
+        "The finished video is no longer in its folder. Make it again.", "Video jadinya tidak ada lagi di folder. Buat ulang."),
+
     # 토큰 넣는 창
     "토큰 넣기": ("Add token", "Isi token"),
     "인스타 토큰": ("Instagram token", "Token Instagram"),
@@ -184,6 +194,9 @@ TEXTS = {
     "히트 사운드 없음": ("No hitsounds", "Tanpa hitsound"),
     "릴스로 다시 제작": ("Make the reel again", "Buat ulang reel"),
     "녹화 원본 폴더 열기": ("Open recording folder", "Buka folder rekaman"),
+    "녹화 지우기": ("Delete recording", "Hapus rekaman"),
+    "'{name}' 녹화를 지울까요? 만든 릴스는 남아요.": (
+        "Delete the recording of “{name}”? Finished reels stay.", "Hapus rekaman “{name}”? Reel yang jadi tetap ada."),
     "열기": ("Open", "Buka"),
     "종료": ("Quit", "Keluar"),
     "작업 표시줄에서 계속 켜져 있어요. 끄려면 아이콘 오른쪽 클릭 > 종료": (

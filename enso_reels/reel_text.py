@@ -80,32 +80,38 @@ def later(q: Subtitle, days: int) -> Subtitle:
     return replace(q, text=q.text[:a] + new + q.text[b:], marks=tuple((move(x), move(y), c) for x, y, c in q.marks))
 
 
-def day(q: Subtitle) -> int | None:
-    """글 안의 날수. 'Day 62' 면 62."""
-    m = DAYS.search(q.text)
-    return int(m[1] or m[2]) if m else None
+def day(cues: list[Subtitle]) -> int | None:
+    """자막에 적힌 날수. 'Day 62' 가 있으면 62."""
+    return next((int(m[1] or m[2]) for q in cues if (m := DAYS.search(q.text))), None)
 
 
 # ------------------------------------------------------------ 자막 템플릿
-def template(name: str, cues: list[Subtitle], play: str) -> dict:
-    """저장해 둘 자막 한 벌. play = 이것을 마지막으로 쓴 판."""
-    return {"name": name, "play": play, "cues": [asdict(replace(q, keep=False)) for q in cues if q.text.strip()]}
+def template(name: str, cues: list[Subtitle], play: str, old: dict | None = None) -> dict:
+    """저장해 둘 자막 한 벌. play = 이것을 마지막으로 쓴 판, days = 판마다 쓴 날수, old = 바꿀 템플릿."""
+    n, days = day(cues), (old or {}).get("days", {})
+    return {"name": name, "play": play, "days": days if n is None else {**days, play: n},
+            "cues": [asdict(replace(q, keep=False)) for q in cues if q.text.strip()]}
 
 
 def from_template(t: dict, play: str) -> list[Subtitle]:
-    """템플릿의 자막. 다음 판에 불러오면 'Day 3' 이 'Day 4' 가 된다."""
+    """템플릿의 자막. 처음 쓰는 판이면 'Day 3' 이 'Day 4' 가 된다."""
     cues = [Subtitle.load(d) for d in t["cues"]]
-    return cues if t.get("play") == play else [later(q, 1) for q in cues]
+    n = day(cues)
+    if n is None or play == t["play"]:
+        return cues
+    return [later(q, t["days"].get(play, n + 1) - n) for q in cues]
 
 
 def used(t: dict, cues: list[Subtitle], play: str) -> dict:
-    """그 템플릿으로 play 의 릴스를 만들었다: 날수를 고쳐 적은 것에 맞춰서, 다음에는 거기서 이어 센다."""
-    now, old = [day(q) for q in cues], [Subtitle.load(d) for d in t["cues"]]
-    new = []
-    for i, q in enumerate(old):
-        n = now[i] if i < len(now) and now[i] is not None else next((x for x in now if x is not None), None)
-        new.append(later(q, n - day(q)) if n is not None and day(q) is not None else q)
-    return template(t["name"], new, play)
+    """그 템플릿으로 play 의 릴스를 만들었다: 고쳐 적은 날수에서 이어 센다. 전에 만든 판을 다시 만든 것이면 그 판의 날수만 적는다."""
+    old = [Subtitle.load(d) for d in t["cues"]]
+    n, was = day(cues), day(old)
+    if n is None or was is None:
+        return t
+    new = {**t, "days": {**t["days"], play: n}}
+    if play == t["play"] or play not in t["days"]:
+        new |= {"play": play, "cues": [asdict(later(q, n - was)) for q in old]}
+    return new
 
 
 def tag_list(text: str) -> list[str]:

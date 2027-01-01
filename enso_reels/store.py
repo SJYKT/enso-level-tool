@@ -45,14 +45,14 @@ class Store:
     def delete(folder: str) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
-    def prune(self, keep: int, busy=()) -> None:
+    def prune(self, keep: int, busy=(), copied=()) -> None:
         """keep 개만 남기고 오래된 것부터 지운다. busy = 지금 쓰는 중인 폴더.
-        따로 녹화한 영상으로 만든 것은 (영상은 다른 곳에 있어서) 따로 센다."""
-        n = {True: 0, False: 0}
+        따로 녹화한 영상으로 만든 것(영상은 다른 곳에 있다)과 베껴 온 것(copied, 폴더 이름)은 따로 센다."""
+        n = {"own": 0, "video": 0, "copied": 0}
         for p in self.all():
-            own = not os.path.isabs(p.video)
-            n[own] += 1
-            if n[own] > keep and p.dir not in busy:
+            kind = "video" if os.path.isabs(p.video) else "copied" if os.path.basename(p.dir) in copied else "own"
+            n[kind] += 1
+            if n[kind] > keep and p.dir not in busy:
                 self.delete(p.dir)
 
     def clean(self, busy=()) -> None:
