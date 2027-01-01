@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import threading
 import time
+import traceback
 
 ROOT, OUT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), os.environ["LZ_OUT"]
 sys.path.insert(0, ROOT)
@@ -31,6 +33,21 @@ controller.Controller.log = lambda self, text: (say(self, text), put("log", text
 
 from PySide6.QtCore import QTimer  # noqa: E402
 
+beat, main = [0.0], threading.get_ident()
+
+
+def watch():
+    """화면 스레드가 0.4초 넘게 멈추면 어디에 있었는지 적는다."""
+    last = 0.0
+    while True:
+        time.sleep(0.1)
+        gap = time.perf_counter() - beat[0]
+        if beat[0] and gap > 0.4 and time.perf_counter() - last > 0.9:
+            last = time.perf_counter()
+            stack = traceback.format_stack(sys._current_frames()[main])
+            put("stall", [round(gap, 2), *(x.strip().replace("\n", " ").replace(ROOT, "") for x in stack[-5:])])
+
+
 made = window.MainWindow.__init__
 
 
@@ -52,6 +69,11 @@ def begin(self, c):
     self._poll.setInterval(50)
     self._poll.timeout.connect(poll)
     self._poll.start()
+    self._beat = QTimer(self)
+    self._beat.setInterval(50)
+    self._beat.timeout.connect(lambda: beat.__setitem__(0, time.perf_counter()))
+    self._beat.start()
+    threading.Thread(target=watch, daemon=True).start()
 
 
 window.MainWindow.__init__ = begin

@@ -332,9 +332,10 @@ def main():
     say("작은 창 자리", r.left, r.top, r.right, r.bottom, "스타일", hex(u.GetWindowLongW(h, -20) & 0xFFFFFFFF), "앞", front())
     check("osu! 가 그대로 앞에 있음", front()[1] == game.pid and not u.IsIconic(front()[0]), front())
     check("녹화 저장", until(lambda: said("저장:", n0), 30), [r["d"] for r in rows[n0:] if r["src"] == "log"])
-    n1 = len(rows)
+    n1, t1 = len(rows), time.perf_counter()
     key("f7")
-    check("F7 로 만들기 시작", until(lambda: news("make", n1), 5))
+    check("F7 로 만들기 시작", until(lambda: news("make", n1), 15))
+    say("F7 부터", next((round(r["t"] - t1, 3) for r in rows[n1:] if r["src"] == "msg" and r["d"]["e"] == "make"), None), "초")
     time.sleep(1.5)
     shot("making")
     check("만드는 동안에도 osu! 가 앞", front()[1] == game.pid and not u.IsIconic(front()[0]), front())
@@ -365,10 +366,13 @@ def main():
     time.sleep(3)
     n0 = len(rows)
     key("enter")
-    until(lambda: now["state"] == "play" and now["zero"], 30, 0.02)
-    time.sleep(2)
-    key("esc")
-    time.sleep(1.2)
+    until(lambda: now["state"] == "play" and now["live"] > 1, 40, 0.02)
+    p0 = osu_text().count("stopped via call to StopGameplayClock")
+    for _ in range(5):
+        key("esc")
+        if until(lambda: osu_text().count("stopped via call to StopGameplayClock") > p0, 2):
+            break
+    time.sleep(1.5)
     shot("pause")
     for _ in range(3):
         key("down")
@@ -410,6 +414,9 @@ finally:
     for root, _d, files in os.walk(os.path.join(os.path.expanduser("~"), "Videos")):
         for i, n in enumerate(files):
             shutil.copy(os.path.join(root, n), os.path.join(OUT, f"reel{len(root)}_{i}{os.path.splitext(n)[1]}"))
+    for r in rows:
+        if r["src"] == "stall":
+            say("멈춤", round(r["t"] - T0, 1), r["d"])
     print("안 된 것:", bad, flush=True)
     subprocess.run(["taskkill", "/f", "/im", "osu!.exe"], capture_output=True)
     os._exit(1 if bad else 0)

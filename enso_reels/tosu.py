@@ -28,7 +28,7 @@ WANT = ["client", "state", "resultsScreen",         # 필요한 것만 받는다
         {"field": "settings", "keys": ["background"]}, {"field": "folders", "keys": ["songs"]},
         {"field": "directPath", "keys": ["beatmapFile", "beatmapBackground", "beatmapAudio"]}]
 TRIES, AGAIN = 3, 5000  # 저절로 꺼지면 이만큼까지, 이만큼(ms) 뒤에 다시 켠다
-SLOW = 60               # 켠 지 이만큼(초) 지나도 못 읽으면 막힌 것 (tosu 는 osu! 를 켠 지 15초 뒤에 읽기 시작한다)
+SLOW = 90               # 켠 지 이만큼(초) 지나도 못 읽으면 막힌 것 (tosu 는 osu! 를 켠 지 15초 뒤에 읽기 시작한다)
 
 
 def source() -> str:
