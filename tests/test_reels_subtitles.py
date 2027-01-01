@@ -31,6 +31,7 @@ class OfflineSource(QObject):
     online = Signal(bool)
     changed = Signal()
     game = None
+    popup = None                    # 창 없이 켠 OsuSource 처럼
 
     def set_config(self, **kw):
         pass
