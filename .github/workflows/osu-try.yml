@@ -18,7 +18,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=repos/${{ github.repository }}/actions/runs/53203569065
+          run=repos/${{ github.repository }}/actions/runs/53203966582
           until [ "$(gh api $run --jq .status)" = completed ]; do sleep 15; done
           gh api $run --jq .conclusion | grep success
 
@@ -50,12 +50,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/get_ffmpeg.ps1
-      - name: The very ZIP that build.yml made (run of 93e04e7)
+      - name: The very ZIP that build.yml made (run of 8d42eaa)
         uses: actions/download-artifact@v4
         with:
           name: ENSO-Reels-win64
           path: zip
-          run-id: 53203569065
+          run-id: 53203966582
           github-token: ${{ github.token }}
       - name: osu!
         shell: bash
