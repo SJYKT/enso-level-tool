@@ -15,7 +15,9 @@ n = open({count!r}, "a+"); n.write("x"); n.flush(); n.seek(0); n = len(n.read())
 assert sys.argv[1:4] == ["tunnel", "--no-autoupdate", "--config"] and open(sys.argv[4]).read() == ""
 assert sys.argv[5] == "--url" and sys.argv[6].startswith("http://127.0.0.1:")
 def say(x): print("2027-01-01T00:00:00Z " + x, file=sys.stderr, flush=True)
+say("ERR Configuration file " + sys.argv[4] + " was empty")
 say("INF Requesting new quick Tunnel on trycloudflare.com...")
+if n <= {silent}: time.sleep(60)
 if {broken}:
     say("ERR failed to request quick Tunnel: 429 Too Many Requests")
     sys.exit(1)
@@ -40,9 +42,9 @@ def fake(tmp_path, monkeypatch):
     if sys.platform == "win32":
         pytest.skip("윈도우에서는 진짜로 시험한다")
 
-    def put(broken=False, late=0.0):
+    def put(broken=False, late=0.0, silent=0):
         exe = tmp_path / "cloudflared"
-        exe.write_text(FAKE.format(python=sys.executable, count=str(put.count), broken=broken, late=late))
+        exe.write_text(FAKE.format(python=sys.executable, count=str(put.count), broken=broken, late=late, silent=silent))
         exe.chmod(0o755)
         monkeypatch.setenv("ENSO_REELS_CLOUDFLARED", str(exe))
     put.count = tmp_path / "count"
@@ -56,6 +58,14 @@ def fake(tmp_path, monkeypatch):
         return p
     monkeypatch.setattr(tunnel.subprocess, "Popen", popen)
     return put
+
+
+@pytest.fixture
+def stop(monkeypatch):
+    """쉬는 시간이 짧은 Event."""
+    event = threading.Event()
+    monkeypatch.setattr(event, "wait", lambda s: time.sleep(0.05))
+    return event
 
 
 def get(port, path, **headers):
@@ -125,26 +135,38 @@ def test_share_opens_and_closes_everything(video, fake, monkeypatch):
         get(through.port, "/")
 
 
-def test_address_that_never_opens_is_replaced_once(video, fake, monkeypatch):
+def test_address_that_never_opens_is_replaced_once(video, fake, monkeypatch, stop):
     fake()
     monkeypatch.setattr(tunnel, "OPEN", 0.3)
     through(monkeypatch, lambda host: "number-2" in host)
-    stop = threading.Event()
-    monkeypatch.setattr(stop, "wait", lambda s: time.sleep(0.05))
     with tunnel.share(video, stop) as url:
         assert "words-number-2" in url
         assert [p.poll() is None for p in fake.started] == [False, True]
     assert all(p.poll() is not None for p in fake.started)
 
 
-def test_it_says_why_there_is_no_address(video, fake, monkeypatch):
+def test_it_asks_again_when_no_address_comes(video, fake, monkeypatch, stop):
+    fake(silent=2)
+    monkeypatch.setattr(tunnel, "START", 1)
+    through(monkeypatch)
+    with tunnel.share(video, stop) as url:
+        assert "words-number-3" in url and [p.poll() is None for p in fake.started] == [False, False, True]
+    fake.count.unlink()
+    fake(silent=3)
+    with pytest.raises(OSError, match="못 받음: INF Requesting new quick Tunnel"), tunnel.share(video, stop):
+        pass
+    assert len(fake.started) == 6 and all(p.poll() is not None for p in fake.started)
+
+
+def test_it_says_why_there_is_no_address(video, fake, monkeypatch, stop):
     monkeypatch.setenv("ENSO_REELS_CLOUDFLARED", video + ".none")
     monkeypatch.setattr(tunnel.paths, "data_file", lambda *a: video + ".none")
-    with pytest.raises(OSError, match="cloudflared 가 들어 있지 않음"), tunnel.share(video, threading.Event()):
+    with pytest.raises(OSError, match="cloudflared 가 들어 있지 않음"), tunnel.share(video, stop):
         pass
     fake(broken=True)
-    with pytest.raises(OSError, match="임시 주소를 못 받음: failed to request quick Tunnel: 429"), tunnel.share(video, threading.Event()):
+    with pytest.raises(OSError, match="임시 주소를 못 받음: failed to request quick Tunnel: 429"), tunnel.share(video, stop):
         pass
+    assert len(fake.started) == 3
 
 
 def test_stop_while_waiting_for_the_address(video, fake, monkeypatch):

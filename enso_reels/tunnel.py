@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import child, paths
 
-START, OPEN = 60, 60            # 주소를 받을 때까지, 밖에서 열릴 때까지 기다리는 시간(초)
+START, OPEN = 45, 60            # 주소를 받을 때까지, 밖에서 열릴 때까지 기다리는 시간(초)
 ADDRESS = re.compile(r"https://([a-z0-9-]+\.trycloudflare\.com)")
 
 
@@ -127,6 +127,19 @@ def _end(p: subprocess.Popen | None) -> None:
 
 
 def _tunnel(exe: str, port: int, tmp: str, stop: threading.Event) -> tuple[subprocess.Popen, str]:
+    """공개 주소를 받는다. 가끔 답이 없어서 (진짜 윈도우에서 아홉 번에 한 번) 세 번까지 켜 본다."""
+    left = 2
+    while True:
+        try:
+            return _start(exe, port, tmp, stop)
+        except OSError:
+            if not left or stop.is_set():
+                raise
+            left -= 1
+            stop.wait(3)
+
+
+def _start(exe: str, port: int, tmp: str, stop: threading.Event) -> tuple[subprocess.Popen, str]:
     """cloudflared 를 켜고 공개 주소를 받는다."""
     empty = os.path.join(tmp, "none.yml")       # 사용자의 ~/.cloudflared 설정이 있으면 quick tunnel 이 안 된다
     open(empty, "w").close()
@@ -141,7 +154,7 @@ def _tunnel(exe: str, port: int, tmp: str, stop: threading.Event) -> tuple[subpr
             said.put(raw.decode("utf-8", "replace"))
         said.put(None)
     threading.Thread(target=read, daemon=True).start()
-    host, on, trouble, end = "", False, "", time.monotonic() + START
+    host, on, trouble, last, end = "", False, "", "", time.monotonic() + START
     while not (host and on):
         try:
             line = said.get(timeout=0.5)
@@ -152,11 +165,12 @@ def _tunnel(exe: str, port: int, tmp: str, stop: threading.Event) -> tuple[subpr
             if found and found[1] != "api.trycloudflare.com":
                 host = found[1]
             on = on or "Registered tunnel connection" in line
-            if " ERR " in line or "failed" in line:
+            last = line.partition(" ")[2].strip()[:200] or last
+            if (" ERR " in line or "failed" in line) and "was empty" not in line:
                 trouble = line.split(" ERR ")[-1].strip()[:200]
         if line is None or time.monotonic() > end or stop.is_set():
             _end(p)
-            raise OSError("임시 주소를 못 받음: " + (trouble or "no answer"))
+            raise OSError("임시 주소를 못 받음: " + (trouble or last or "no answer"))
     return p, host
 
 
