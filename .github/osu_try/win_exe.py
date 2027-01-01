@@ -1,0 +1,119 @@
+"""만들어진 exe 를 그대로 진짜 osu! lazer 와 같이 돌려 본다 (잠깐 쓰는 것). win_exe.py osu!.exe "ENSO Reels.exe" ffmpeg폴더
+LZ_LATE=1 이면 osu! 가 켜진 뒤에 우리 프로그램을 켠다."""
+import ctypes
+import os
+import subprocess
+import sys
+import time
+from ctypes import wintypes as w
+
+import win_osu as t
+from win_osu import check, key, mouse, say, shot, u, until
+
+EXE, FFMPEG = os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+LOG = os.path.join(os.environ["APPDATA"], "ENSO Reels", "log.txt")
+LATE = bool(os.environ.get("LZ_LATE"))
+ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+u.EnumWindows.argtypes = (ENUM, w.LPARAM)
+u.GetWindowDisplayAffinity.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
+
+
+def log():
+    try:
+        with open(LOG, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def windows(pid):
+    """그 프로그램의 보이는 창들: (창, 자리, 글자, 화면 사진에서 빠지는지)."""
+    out = []
+
+    def one(h, _):
+        p = w.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and u.IsWindowVisible(h):
+            r, a = w.RECT(), w.DWORD()
+            u.GetWindowRect(h, ctypes.byref(r))
+            u.GetWindowDisplayAffinity(h, ctypes.byref(a))
+            out.append((h, (r.left, r.top, r.right, r.bottom), hex(u.GetWindowLongW(h, -20) & 0xFFFFFFFF), a.value))
+        return True
+    u.EnumWindows(ENUM(one), 0)
+    return out
+
+
+def tosu():
+    r = subprocess.run(["tasklist", "/fi", "imagename eq tosu.exe", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+    return [x for x in r.splitlines() if "tosu.exe" in x]
+
+
+def play():
+    """노래 고르는 화면에서 한 판 (박자에 맞춰 누르기만 한다)."""
+    a, b = t.osu_text().count("entered SoloPlayer"), t.osu_text().count("entered SoloResultsScreen")
+    key("enter")
+    until(lambda: t.osu_text().count("entered SoloPlayer") > a, 40, 0.05)
+    t0 = time.perf_counter()
+    mouse(u.GetSystemMetrics(0) / 2, u.GetSystemMetrics(1) / 2)
+    i = 0
+    while time.perf_counter() < t0 + 60 and t.osu_text().count("entered SoloResultsScreen") == b:
+        while time.perf_counter() < t0 + i * 0.5:
+            time.sleep(0.002)
+        key("zx"[i % 2])
+        i += 1
+    return t.osu_text().count("entered SoloResultsScreen") > b
+
+
+def main():
+    osz = t.prepare()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "ENSO_REELS"))}
+    app = None
+    if not LATE:
+        app = subprocess.Popen([EXE, "--tray"], env=env)
+        time.sleep(6)
+    game = t.start_osu(osz)
+    check("메인 메뉴", until(lambda: "entered MainMenu" in t.osu_text(), 150, 1), t.screen_line())
+    if LATE:
+        time.sleep(5)
+        app = subprocess.Popen([EXE], env=env)
+    t0 = time.perf_counter()
+    say("osu!", game.pid, "프로그램", app.pid, "늦게 켬" if LATE else "")
+    check("osu! 와 연결", until(lambda: "osu! 연결됨" in log(), 40), log()[-600:])
+    say("연결까지", round(time.perf_counter() - t0, 1), "초")
+    if LATE:
+        time.sleep(4)
+        say("우리 창", windows(app.pid), "앞", t.front())
+        shot("ours", 800)
+        for h, *_ in windows(app.pid):
+            u.PostMessageW(h, 0x10, 0, 0)            # 창을 닫으면 아이콘으로 들어간다
+        time.sleep(2)
+        check("창을 닫아도 켜져 있음", app.poll() is None, windows(app.pid))
+    time.sleep(14)                                   # tosu 는 osu! 가 켜지고 조금 뒤에 읽기 시작한다
+    say("tosu", tosu())
+    t.to_songs()
+    if t.bad:
+        return
+    check("클리어", play(), t.screen_line())
+    check("녹화됨", until(lambda: "클리어: PP" in log(), 10), log()[-700:])
+    time.sleep(1.5)
+    w1 = windows(app.pid)
+    check("작은 창이 보임", len(w1) == 1, w1)
+    check("녹화와 사진에서는 빠짐", w1 and w1[0][3] == 0x11)
+    check("osu! 가 그대로 앞에 있음", t.front()[1] == game.pid, t.front())
+    shot("result", 480)
+    check("저장", until(lambda: "저장:" in log(), 40), log()[-400:])
+    key("f7")
+    check("릴스 완성", until(lambda: "릴스 완성" in log(), 150), log()[-500:])
+    check("작은 창이 그대로", len(windows(app.pid)) == 1, windows(app.pid))
+    subprocess.run(["taskkill", "/pid", str(game.pid)], capture_output=True)
+    if not until(lambda: game.poll() is not None, 20):
+        game.kill()
+    check("osu! 를 끄면 알아챔", until(lambda: "osu! 연결 끊김" in log(), 10))
+    check("tosu 도 꺼짐", until(lambda: not tosu(), 5), tosu())
+    check("프로그램은 그대로 켜져 있음", app.poll() is None)
+    os.environ["PATH"] = FFMPEG + os.pathsep + os.environ["PATH"]
+    print(log(), flush=True)
+    app.kill()
+
+
+t.run(main)

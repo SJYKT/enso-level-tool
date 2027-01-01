@@ -276,7 +276,8 @@ def play(miss=(10,)):
     return n0
 
 
-def main():
+def prepare():
+    """osu! 의 첫 설정을 건너뛰게 적고, 맵 파일을 만든다."""
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, "game.ini"), "w") as f:
         f.write("ShowFirstRunSetup = False\nMenuVoice = False\nMenuMusic = False\nVersion = 2026.1231.0-lazer\nReleaseStream = Lazer\n")
@@ -287,21 +288,18 @@ def main():
                                       "UseRelativeMode": False, "Sensitivity": 1.0, "Enabled": True}]}, f)
     osz = os.path.join(OUT, "test.osz")
     make_map(osz)
-    threading.Thread(target=listen, daemon=True).start()
-    env = {**os.environ, "ENSO_REELS_TOSU": TOSU, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    app = subprocess.Popen([sys.executable, os.path.join(HERE, "win_app.py"), "--tray"], env=env,
-                           stdout=open(os.path.join(OUT, "app.out"), "wb"), stderr=subprocess.STDOUT)
+    return osz
+
+
+def start_osu(osz):
     game = subprocess.Popen([OSU, osz], cwd=os.path.dirname(OSU), env={**os.environ, "OSU_EXTERNAL_UPDATE_PROVIDER": "1"})
     # 그래픽카드가 없어서 osu! 가 높은 우선순위로 CPU 를 다 써 버린다. 보통 PC 처럼 반은 남겨 둔다
-    n = os.cpu_count()
-    k32.SetProcessAffinityMask(w.HANDLE(int(game._handle)), ctypes.c_size_t((1 << max(1, n // 2)) - 1))
-    say("osu!", game.pid, "프로그램", app.pid, "CPU", n)
-    check("메인 메뉴", until(lambda: "entered MainMenu" in osu_text(), 150, 1), screen_line())
-    check("osu! 와 연결", until(lambda: said("osu! 연결됨"), 30), [r["d"] for r in rows if r["src"] == "log"])
-    check("tosu 가 읽음", until(lambda: any(r["src"] == "state" for r in rows), 60), ask("osu.tosu.log[-12:]"))
-    say("창", ask("osu.hello"), "앞", front(), "osu", game.pid)
-    time.sleep(3)
-    shot("menu")
+    k32.SetProcessAffinityMask(w.HANDLE(int(game._handle)), ctypes.c_size_t((1 << max(1, os.cpu_count() // 2)) - 1))
+    return game
+
+
+def to_songs():
+    """메인 메뉴에서 노래 고르는 화면으로."""
     sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
     for i in range(15):                             # 처음에는 로그인 창이 떠서 글쇠를 가져간다: 빈 곳을 누르면 닫힌다
         if "SoloSongSelect" in screen_line():
@@ -315,6 +313,23 @@ def main():
     check("노래 고르는 화면", "SoloSongSelect" in screen_line(), screen_line())
     time.sleep(3)
     shot("songs")
+
+
+def main():
+    osz = prepare()
+    threading.Thread(target=listen, daemon=True).start()
+    env = {**os.environ, "ENSO_REELS_TOSU": TOSU, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    app = subprocess.Popen([sys.executable, os.path.join(HERE, "win_app.py"), "--tray"], env=env,
+                           stdout=open(os.path.join(OUT, "app.out"), "wb"), stderr=subprocess.STDOUT)
+    game = start_osu(osz)
+    say("osu!", game.pid, "프로그램", app.pid, "CPU", os.cpu_count())
+    check("메인 메뉴", until(lambda: "entered MainMenu" in osu_text(), 150, 1), screen_line())
+    check("osu! 와 연결", until(lambda: said("osu! 연결됨"), 30), [r["d"] for r in rows if r["src"] == "log"])
+    check("tosu 가 읽음", until(lambda: any(r["src"] == "state" for r in rows), 60), ask("osu.tosu.log[-12:]"))
+    say("창", ask("osu.hello"), "앞", front(), "osu", game.pid)
+    time.sleep(3)
+    shot("menu")
+    to_songs()
     if bad:
         return
     say("녹화 방법", [r["d"] for r in rows if r["src"] == "log"][-6:])
@@ -402,38 +417,42 @@ def main():
     app.kill()
 
 
-code = 0
-try:
-    main()
-except Exception:  # noqa: BLE001
-    traceback.print_exc()
-    shot("error")
-    bad.append("오류")
-finally:
-    say("로그", [r["d"] for r in rows if r["src"] in ("log", "error")])
-    for p in (osu_log(), *(os.path.join(os.environ["APPDATA"], "ENSO Reels", x) for x in ("log.txt", "settings.json"))):
-        if p and os.path.isfile(p):
-            shutil.copy(p, OUT)
-    for root, _d, files in os.walk(os.path.join(os.environ["LOCALAPPDATA"], "ENSO Reels")):
-        for n in files:
-            if n.endswith((".json", ".mkv", ".env", ".log", ".jpg")):
-                shutil.copy(os.path.join(root, n), os.path.join(OUT, os.path.basename(root) + "_" + n))
-    for root, _d, files in os.walk(os.path.join(os.path.expanduser("~"), "Videos")):
-        for i, n in enumerate(files):
-            shutil.copy(os.path.join(root, n), os.path.join(OUT, f"reel{len(root)}_{i}{os.path.splitext(n)[1]}"))
+def run(main):
     try:
-        reel = max((os.path.join(r, n) for r, _d, f in os.walk(os.path.join(os.path.expanduser("~"), "Videos")) for n in f if n.endswith(".mp4")),
-                   key=os.path.getmtime)
-        for t in (4, 12, 20.5):
-            p = os.path.join(OUT, f"reel_{t}.jpg")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", reel, "-frames:v", "1", p])
-            small(Image.open(p), f"reel{int(t)}", 360)
-        print(subprocess.run(["ffmpeg", "-hide_banner", "-i", reel], capture_output=True, text=True, encoding="utf-8").stderr[-900:], flush=True)
+        main()
     except Exception:  # noqa: BLE001
         traceback.print_exc()
-    for r in rows:
-        if r["src"] == "stall":
-            say("멈춤", round(r["t"] - T0, 1), r["d"])
-    print("안 된 것:", bad, flush=True)
-    subprocess.run(["taskkill", "/f", "/im", "osu!.exe"], capture_output=True)
-    os._exit(1 if bad else 0)
+        shot("error")
+        bad.append("오류")
+    finally:
+        say("로그", [r["d"] for r in rows if r["src"] in ("log", "error")])
+        for p in (osu_log(), *(os.path.join(os.environ["APPDATA"], "ENSO Reels", x) for x in ("log.txt", "settings.json"))):
+            if p and os.path.isfile(p):
+                shutil.copy(p, OUT)
+        for root, _d, files in os.walk(os.path.join(os.environ["LOCALAPPDATA"], "ENSO Reels")):
+            for n in files:
+                if n.endswith((".json", ".mkv", ".env", ".log", ".jpg")):
+                    shutil.copy(os.path.join(root, n), os.path.join(OUT, os.path.basename(root) + "_" + n))
+        for root, _d, files in os.walk(os.path.join(os.path.expanduser("~"), "Videos")):
+            for i, n in enumerate(files):
+                shutil.copy(os.path.join(root, n), os.path.join(OUT, f"reel{len(root)}_{i}{os.path.splitext(n)[1]}"))
+        try:
+            reel = max((os.path.join(r, n) for r, _d, f in os.walk(os.path.join(os.path.expanduser("~"), "Videos")) for n in f if n.endswith(".mp4")),
+                       key=os.path.getmtime)
+            for t in (4, 12, 20.5):
+                p = os.path.join(OUT, f"reel_{t}.jpg")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", reel, "-frames:v", "1", p])
+                small(Image.open(p), f"reel{int(t)}", 360)
+            print(subprocess.run(["ffmpeg", "-hide_banner", "-i", reel], capture_output=True, text=True, encoding="utf-8").stderr[-900:], flush=True)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        for r in rows:
+            if r["src"] == "stall":
+                say("멈춤", round(r["t"] - T0, 1), r["d"])
+        print("안 된 것:", bad, flush=True)
+        subprocess.run(["taskkill", "/f", "/im", "osu!.exe"], capture_output=True)
+        os._exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    run(main)

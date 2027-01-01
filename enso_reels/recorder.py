@@ -171,8 +171,8 @@ class VideoRecorder:
     def running(self) -> bool:
         return self._p is not None and self._p.poll() is None
 
-    def stop(self, timeout: float = 15.0) -> bool:
-        """녹화를 끝내고 파일을 닫는다. 잘 끝났으면 True."""
+    def stop(self, timeout: float = 60.0) -> bool:
+        """녹화를 끝내고 파일을 닫는다. 잘 끝났으면 True. 느린 PC 는 밀린 압축을 마저 하느라 오래 걸린다 (여기서 끊으면 판이 통째로 없어진다)."""
         if self._p is None:
             return False
         try:

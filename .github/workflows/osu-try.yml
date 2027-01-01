@@ -9,25 +9,26 @@ permissions:
   contents: read
 
 jobs:
-  win:
+  exe:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, mode: "" }
-          - { os: windows-2022, mode: "Borderless" }
+          - { os: windows-2025, mode: "", late: "" }
+          - { os: windows-2022, mode: "Borderless", late: "1" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       LZ_OUT: C:\lz\out
       LZ_MODE: ${{ matrix.mode }}
+      LZ_LATE: ${{ matrix.late }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-reels.txt
+      - run: pip install -r requirements-reels.txt pyinstaller
       - name: ffmpeg, tosu
         shell: pwsh
         env:
@@ -35,7 +36,17 @@ jobs:
         run: |
           .github/scripts/get_ffmpeg.ps1
           .github/scripts/get_tosu.ps1
-          "$PWD\ffmpeg" >> $env:GITHUB_PATH
+      - name: Build (same as build.yml)
+        run: >
+          pyinstaller --noconfirm --windowed --name "ENSO Reels" --icon enso_reels/icon.ico
+          --add-binary "ffmpeg/ffmpeg.exe;."
+          --add-data "ffmpeg/FFMPEG_LICENSE.txt;."
+          --add-data "THIRD_PARTY.md;."
+          --add-data "enso_reels/fonts;enso_reels/fonts"
+          --add-data "enso_reels/bridge;enso_reels/bridge"
+          --add-data "tosu/tosu.exe;enso_reels/bin"
+          --add-data "tosu/TOSU_LICENSE.txt;."
+          run_enso_reels.py
       - name: osu!
         shell: bash
         run: |
@@ -44,7 +55,7 @@ jobs:
           cd /c/lz/osu && /c/Windows/System32/tar.exe -xf ../osu.zip lib/app && ls lib/app | grep -iE '^osu'
       - name: Try
         shell: pwsh
-        run: python .github/osu_try/win_osu.py "C:\lz\osu\lib\app\osu!.exe" tosu\tosu.exe
+        run: python .github/osu_try/win_exe.py "C:\lz\osu\lib\app\osu!.exe" "dist\ENSO Reels\ENSO Reels.exe" ffmpeg
       - if: always()
         uses: actions/upload-artifact@v4
         with:
