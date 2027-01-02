@@ -2,9 +2,12 @@ __pycache__/
 *.pyc
 build/
 dist/
+selftest.txt
 *.spec.bak
 .venv/
 ffmpeg/
+tosu/
+cloudflared/
 *.ensz
 *.olz
 *.osz

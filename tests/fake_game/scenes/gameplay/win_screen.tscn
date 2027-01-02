@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[node name="WinScreen" type="Control"]
+
+[node name="Buttons" type="VBoxContainer" parent="."]
+
+[node name="Restart" type="Button" parent="Buttons"]
+text = "RESTART"
+
+[node name="BackToMenu" type="Button" parent="Buttons"]
+text = "BACK TO MENU"
