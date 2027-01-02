@@ -148,6 +148,9 @@ TEXTS = {
     "인스타그램이 이 계정의 게시를 막고 있어요. 인스타 앱에서 알림을 확인해 주세요.": (
         "Instagram is blocking posts from this account. Check the notifications in the Instagram app.",
         "Instagram memblokir kiriman dari akun ini. Periksa notifikasi di aplikasi Instagram."),
+    "영상이 길어서 인스타 서버가 처리를 못 끝냈어요. '막히면 임시 주소로 다시 올리기'를 켜고 다시 올려 주세요.": (
+        "Instagram's server ran out of time on this long video. Turn on “If blocked, retry via a temporary link” and post again.",
+        "Server Instagram kehabisan waktu untuk video panjang ini. Nyalakan “Jika gagal, lewat tautan sementara” lalu posting lagi."),
     "Instagram에서 동영상 처리를 완료하지 못했어요. 폴더의 MP4를 직접 올려 주세요.": (
         "Instagram could not process the video. Post the MP4 from the folder yourself.",
         "Instagram gagal memproses video. Kirim sendiri MP4 dari folder."),

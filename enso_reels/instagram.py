@@ -5,7 +5,7 @@ https://developers.facebook.com/documentation/instagram-platform/content-publish
 
 MP4 를 바로 올리면(rupload) Meta 서버는 그 요청 안에서 영상을 끝까지 처리해 보고 답한다. 그러다 33초쯤 지나면 처리하던 중이라도
 '400 ProcessingFailedError' 라고 답한다 (2026년 10월부터, 30fps 로 40초쯤 되는 릴스부터). 그래도 처리는 이어져서 조금 뒤에 다 되는 때가
-많으니 그 답만 보고 그만두지 않고 컨테이너에 물어본다. 그래도 안 되면 잠깐만 여는 주소(tunnel)에서 Instagram 이 직접 받아 가게 하고,
+많으니 그 답만 보고 그만두지 않고 컨테이너에 물어보고, 아직이면 같은 컨테이너에 한 번 더 보낸다. 그래도 안 되면 잠깐만 여는 주소(tunnel)에서 Instagram 이 직접 받아 가게 하고,
 그것도 안 되면 처음부터 한 번 더 올려 본다."""
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ LIMIT = "게시 한도에 도달했어요. 나중에 다시 시도해 주세요.
 INVALID = "완성된 영상의 길이, 크기 또는 형식이 Instagram 조건에 맞지 않아요."
 OTHER = "등록된 계정과 게시할 아이디가 달라 전송을 중단했어요."
 STUCK = "Instagram에서 동영상 처리를 완료하지 못했어요. 폴더의 MP4를 직접 올려 주세요."
+STUCK_LINK = "영상이 길어서 인스타 서버가 처리를 못 끝냈어요. '막히면 임시 주소로 다시 올리기'를 켜고 다시 올려 주세요."
 WRONG_COPY = "토큰을 다시 복사해서 붙여 넣어 주세요."
 NO_ACCOUNT = "이 토큰으로 볼 수 있는 인스타 계정이 없어요. pages_show_list 권한과 페이스북 페이지 연결을 확인해 주세요."
 
@@ -214,6 +215,7 @@ class _Session:
         self.user, self.token, self.stop, self.diag = user, token, stop, diag
         self.say = say or (lambda text, **kw: None)
         self.ask = ask or _ask
+        self.odd: set[str] = set()  # 처리 중이라면서 잘못됐다고 적힌 단계 (기록에 한 번만)
         self.sent = False           # 최종 게시를 보낸 뒤에는 중단해도 없던 일이 안 된다
 
     def check(self) -> None:
@@ -306,7 +308,8 @@ class _Session:
         return False
 
     def look(self, container: str) -> str:
-        """컨테이너의 상태. 올리거나 처리하다 잘못된 것은 아직 IN_PROGRESS 라고 해도 ERROR 로 본다."""
+        """컨테이너의 상태. 33초 제한에 걸린 것은 단계(video_status)에 error 라고 적히고도 처리가 이어져 FINISHED 가 되므로
+        status_code 만 믿는다."""
         try:
             data = self.graph(f"{container}?fields=status_code,status,video_status")
         except Refused as e:                        # video_status 를 안 주는 때가 있다 (서브코드 2207065)
@@ -314,9 +317,11 @@ class _Session:
                 raise
             data = self.graph(f"{container}?fields=status_code,status")
         state, video = str(data.get("status_code")), data.get("video_status")
-        phases = [p for p in video.values() if isinstance(p, dict)] if isinstance(video, dict) else []
-        if state == "IN_PROGRESS" and any(p.get("status") == "error" for p in phases):
-            state = "ERROR"
+        for name, phase in video.items() if state == "IN_PROGRESS" and isinstance(video, dict) else ():
+            if isinstance(phase, dict) and phase.get("status") == "error" and re.fullmatch("[a-z_]{3,30}", name) \
+                    and f"{container} {name}" not in self.odd:
+                self.odd.add(f"{container} {name}")
+                self.diag.trail.append(f"{self.diag.stage}: IN_PROGRESS, {name} error")
         if state in DEAD:
             d, text = self.diag, data.get("status")
             found = re.search(r"\b2207\d{3}\b", text) if isinstance(text, str) else None
@@ -353,7 +358,16 @@ class _Session:
         live.append(made)
         fine = self.upload(where, video)
         self.say("인스타가 영상을 처리하는 중…")
-        return self.ready(live, 600 if fine else patience)
+        if (done := self.ready(live, 600 if fine else patience)) or fine or made not in live:
+            return done
+        try:                        # 아직 처리 중이면 같은 곳에 다시 보낸다: 앞에서 해 둔 것이 있어 금방 끝나기도 한다
+            self.upload(where, video)
+        except Refused as e:
+            if e.args[0] in (CANCELLED, EXPIRED):
+                raise
+            self.diag.note()
+        self.say("인스타가 영상을 처리하는 중…")
+        return self.ready(live, patience)
 
     def by_link(self, share, video: str, caption: str, live: list[str]) -> str:
         """잠깐 여는 주소를 알려 주고 Instagram 이 받아 가게 한다. 앞에 올린 것이 그새 다 되면 그것을 쓴다."""
@@ -458,7 +472,7 @@ def publish(made, post: Post, target: str, stop: Event, *, ask=None, credentials
         s.account(target)
         s.quota()
         live: list[str] = []        # 아직 처리되고 있을 수 있는 것들. 먼저 다 된 것 하나만 게시한다
-        ways = [lambda: s.direct(made.video, post.caption, live, 60), lambda: s.direct(made.video, post.caption, live, 240)]
+        ways = [lambda: s.direct(made.video, post.caption, live, 60), lambda: s.direct(made.video, post.caption, live, 180)]
         if share is not None:
             ways.insert(1, lambda: s.by_link(share, made.video, post.caption, live))
         for way in ways:
@@ -467,7 +481,7 @@ def publish(made, post: Post, target: str, stop: Event, *, ask=None, credentials
                 if result := s.send(done):
                     return result
                 live.remove(done)
-        return STUCK
+        return STUCK if share is not None else STUCK_LINK
     except Refused as e:
         if s is not None and e.args[0] not in (CANCELLED, OTHER):
             diag.note()

@@ -176,7 +176,7 @@ def test_reel_still_processing_after_the_servers_timeout_is_published(s):
 
 
 @pytest.mark.parametrize("dead", [ERROR, {"status_code": "EXPIRED"},
-                                  {**GOING, "video_status": {"uploading_phase": {"status": "complete"}, "processing_phase": {"status": "error"}}}])
+                                  {"status_code": "ERROR", "video_status": {"processing_phase": {"status": "error"}}}])
 def test_dead_container_is_replaced_by_a_link(s, dead):
     s.meta.uploads, s.meta.states = [TIMED_OUT], [[dead], [GOING, DONE]]
     assert s.run() == ig.SUCCESS and published(s) == ["601"]
@@ -184,8 +184,24 @@ def test_dead_container_is_replaced_by_a_link(s, dead):
     assert s.meta.calls[5][3] == {"media_type": "REELS", "video_url": LINK, "caption": s.post.caption}
 
 
+def test_phase_error_while_in_progress_is_waited_for(s):
+    """33초 제한에 걸린 뒤의 진짜 답: 단계에는 error, 전체는 IN_PROGRESS. 버리지 않고 기다리면 다 된다."""
+    odd = {**GOING, "status": "In Progress: Media is still being processed.",
+           "video_status": {"uploading_phase": {"status": "complete"}, "processing_phase": {"status": "error"}}}
+    s.meta.uploads, s.meta.states = [TIMED_OUT], [[odd, odd, odd, DONE]]
+    assert s.run(link=False) == ig.SUCCESS and published(s) == ["600"] and s.meta.kinds().count("upload") == 1
+    assert sum("processing_phase error" in x for x in s.diag.trail) == 1
+
+
+@pytest.mark.parametrize("second", [{"success": True}, TIMED_OUT, (403, {"debug_info": {"message": "not in the status to upload a video"}})])
+def test_slow_container_gets_the_same_video_again(s, second):
+    s.meta.uploads, s.meta.states = [TIMED_OUT, second], [[GOING] * 8 + [DONE]]
+    assert s.run() == ig.SUCCESS and published(s) == ["600"]
+    assert s.meta.kinds().count("upload") == 2 and s.meta.kinds().count("make") == 1 and s.opened == []
+
+
 def test_first_upload_may_finish_while_the_link_is_open(s):
-    s.meta.uploads, s.meta.states = [TIMED_OUT], [[GOING] * 9 + [DONE], [GOING]]
+    s.meta.uploads, s.meta.states = [TIMED_OUT], [[GOING] * 16 + [DONE], [GOING]]
     assert s.run() == ig.SUCCESS and published(s) == ["600"]
     assert s.opened == ["open", "closed"] and s.meta.kinds().count("make") == 2
 
@@ -226,7 +242,7 @@ def test_gives_up_in_the_end_and_says_why(s):
 def test_endless_processing_is_bounded(s):
     s.meta.uploads, s.meta.states = [TIMED_OUT], [[GOING]] * 4
     assert s.run() == ig.STUCK and published(s) == []
-    assert sum(s.stop.waits) == 60 + 600 + 600 + 240
+    assert sum(s.stop.waits) == 60 + 60 + 600 + 600 + 180 + 180
     assert s.diag.text().startswith("막힌 곳  MP4 업로드 · HTTP 400 · ProcessingFailedError\nRequest processing failed")
 
 
@@ -270,7 +286,7 @@ def test_container_that_never_gets_ready_to_publish_is_replaced(s):
     assert s.run() == ig.SUCCESS and published(s) == ["600"] * 6 + ["601"]
     s.meta.publishes, s.meta.states = [early], [[DONE]] * 3
     s.meta.calls.clear()
-    assert s.run(link=False) == ig.STUCK and published(s) == ["600"] * 6 + ["601"] * 6 and not s.diag.attempted
+    assert s.run(link=False) == ig.STUCK_LINK and published(s) == ["600"] * 6 + ["601"] * 6 and not s.diag.attempted
     assert s.diag.text() == "막힌 곳  최종 게시 · HTTP 400 · 9007/2207027\nMedia ID is not available"
 
 
